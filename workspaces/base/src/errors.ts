@@ -1,0 +1,63 @@
+import { BaseError, ConflictError, ErrorDef, ServiceUnavailableError } from '@leyyo/core';
+
+/**
+ * The database could not be reached, the connection broke, the pool had no free connection in
+ * time or the statement timed out; retrying later may help.
+ */
+@ErrorDef({
+  message: 'SQL database {{database}} is unavailable ({{op}})',
+  fqn: 'leyyo.sql.SqlUnavailableError',
+})
+export class SqlUnavailableError extends ServiceUnavailableError {}
+
+/** The database refused the user or the password. */
+@ErrorDef({
+  message: 'SQL database {{database}} refused the credentials ({{op}})',
+  fqn: 'leyyo.sql.SqlAuthenticationError',
+})
+export class SqlAuthenticationError extends ServiceUnavailableError {}
+
+/** A unique, foreign key, not-null or check constraint failed. */
+@ErrorDef({
+  message: 'SQL database {{database}} rejected the statement: a constraint failed ({{op}})',
+  fqn: 'leyyo.sql.SqlConstraintError',
+})
+export class SqlConstraintError extends ConflictError {}
+
+/** A deadlock or a serialization failure; retrying may help. */
+@ErrorDef({
+  message: 'SQL database {{database}} stopped the statement for a deadlock ({{op}})',
+  fqn: 'leyyo.sql.SqlDeadlockError',
+})
+export class SqlDeadlockError extends ConflictError {}
+
+/** The database code raised an error on purpose; the message is the database's. */
+@ErrorDef({
+  message: 'SQL database {{database}} raised an error ({{op}})',
+  fqn: 'leyyo.sql.SqlRaisedError',
+})
+export class SqlRaisedError extends BaseError {}
+
+/** The statement is wrong: its syntax, an unknown table or column, wrong types. */
+@ErrorDef({
+  message: 'SQL database {{database}} could not run the statement ({{op}})',
+  fqn: 'leyyo.sql.SqlQueryError',
+})
+export class SqlQueryError extends BaseError {}
+
+/** Any other failure of the database or its library. */
+@ErrorDef({
+  message: 'SQL database {{database}} failed ({{op}})',
+  fqn: 'leyyo.sql.SqlDatabaseError',
+})
+export class SqlDatabaseError extends BaseError {}
+
+/** One of the error classes of the package; a driver maps the errors of its library to them. */
+export type SqlErrorClass =
+  | typeof SqlUnavailableError
+  | typeof SqlAuthenticationError
+  | typeof SqlConstraintError
+  | typeof SqlDeadlockError
+  | typeof SqlRaisedError
+  | typeof SqlQueryError
+  | typeof SqlDatabaseError;

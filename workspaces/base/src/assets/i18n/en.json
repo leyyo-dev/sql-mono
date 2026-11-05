@@ -1,0 +1,11 @@
+{
+  "leyyo.sql.error": {
+    "SqlUnavailableError": "SQL database {{database}} is unavailable ({{op}})",
+    "SqlAuthenticationError": "SQL database {{database}} refused the credentials ({{op}})",
+    "SqlConstraintError": "SQL database {{database}} rejected the statement: a constraint failed ({{op}})",
+    "SqlDeadlockError": "SQL database {{database}} stopped the statement for a deadlock ({{op}})",
+    "SqlRaisedError": "SQL database {{database}} raised an error ({{op}})",
+    "SqlQueryError": "SQL database {{database}} could not run the statement ({{op}})",
+    "SqlDatabaseError": "SQL database {{database}} failed ({{op}})"
+  }
+}

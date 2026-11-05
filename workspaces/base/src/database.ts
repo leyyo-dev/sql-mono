@@ -1,0 +1,163 @@
+import { BaseError, DeveloperError } from '@leyyo/core';
+import {
+  SqlDatabaseError,
+  SqlRaisedError,
+  SqlUnavailableError,
+  type SqlErrorClass,
+} from './errors.ts';
+
+/**
+ * The parameters of a statement, written as the database writes them: an array for positional
+ * ones (`$1`, `?`), an object for named ones (`@name`, `:name`).
+ */
+export type SqlParams = readonly unknown[] | Readonly<Record<string, unknown>>;
+
+/** What `execute` gives back, the same for every driver. */
+export interface SqlResult<R = Record<string, unknown>> {
+  /** The rows as the library gives them; empty for a statement that returns none. */
+  readonly rows: R[];
+  /** The rows inserted, updated or deleted; `0` for a select. */
+  readonly affected: number;
+}
+
+const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+
+/**
+ * A named connection to a SQL database, usually a pool. Drivers extend it; the lifecycle opens it
+ * at bootstrap and closes it at shutdown.
+ */
+export abstract class SqlDatabase<N = unknown> {
+  /** The name of the connection, unique among the SQL connections of the process. */
+  readonly name: string;
+  /** The driver, e.g. `postgres`. */
+  readonly tech: string;
+  private _native: N | undefined;
+
+  /**
+   * Takes the driver and the name.
+   * @throws {DeveloperError} `leyyo.sql.invalid-name`.
+   */
+  protected constructor(tech: string, name: string | undefined) {
+    const given = name ?? 'default';
+    if (!NAME.test(given)) {
+      throw new DeveloperError('leyyo.sql.invalid-name', 'A SQL connection name is kebab-case', {
+        name: given,
+      });
+    }
+    this.tech = tech;
+    this.name = given;
+  }
+
+  /**
+   * The client of the driver's library (a pool, a database handle), for what Leyyo does not offer.
+   * @throws {DeveloperError} `leyyo.sql.not-connected` before `connect`.
+   */
+  get native(): N {
+    if (this._native === undefined) {
+      throw new DeveloperError(
+        'leyyo.sql.not-connected',
+        'The native client exists once the connection is open',
+        { database: this.name },
+      );
+    }
+    return this._native;
+  }
+
+  /** Whether the connection is open. */
+  get isConnected(): boolean {
+    return this._native !== undefined;
+  }
+
+  /**
+   * Opens the connection; the lifecycle calls it at bootstrap. Does nothing when it is open.
+   * @throws {SqlUnavailableError} and the other error classes, mapped from the library's error.
+   */
+  async connect(): Promise<void> {
+    if (this._native !== undefined) {
+      return;
+    }
+    try {
+      this._native = await this.open();
+    } catch (e) {
+      throw this.mapError(e, 'connect');
+    }
+  }
+
+  /**
+   * Closes the connection; the lifecycle calls it at shutdown. Does nothing when it is closed.
+   * @throws {SqlDatabaseError} and the other error classes, mapped from the library's error.
+   */
+  async close(): Promise<void> {
+    const native = this._native;
+    if (native === undefined) {
+      return;
+    }
+    this._native = undefined;
+    try {
+      await this.shut(native);
+    } catch (e) {
+      throw this.mapError(e, 'close');
+    }
+  }
+
+  /**
+   * Runs one statement with its parameters on a connection of the pool.
+   * @throws {SqlUnavailableError} when the connection is not open, and the other error classes,
+   * mapped from the library's error.
+   */
+  async execute<R = Record<string, unknown>>(
+    sql: string,
+    params?: SqlParams,
+  ): Promise<SqlResult<R>> {
+    const native = this._native;
+    if (native === undefined) {
+      throw new SqlUnavailableError({ database: this.name, op: 'execute' });
+    }
+    try {
+      return await this.run<R>(native, sql, params);
+    } catch (e) {
+      throw this.mapError(e, 'execute');
+    }
+  }
+
+  /**
+   * Turns an error of the library into an error class of the package, the original as its cause;
+   * for errors of the native client. An error of the platform comes back as it is.
+   */
+  mapError(e: unknown, op = 'execute'): BaseError {
+    if (e instanceof BaseError) {
+      return e;
+    }
+    const cls = this.errorClassOf(e) ?? SqlDatabaseError;
+    const constraint = this.constraintOf(e);
+    const params = {
+      database: this.name,
+      op,
+      ...(constraint === undefined ? {} : { constraint }),
+    };
+    if (cls === SqlRaisedError && e instanceof Error && e.message !== '') {
+      return SqlRaisedError.from(e, e.message, params);
+    }
+    return cls.from(e, params);
+  }
+
+  /**
+   * The constraint that failed, when the library tells it; the `constraint` field of the error by
+   * default (pg, mysql2).
+   */
+  protected constraintOf(e: unknown): string | undefined {
+    if (typeof e !== 'object' || e === null || !('constraint' in e)) {
+      return undefined;
+    }
+    return typeof e.constraint === 'string' ? e.constraint : undefined;
+  }
+
+  /** Creates the client of the library and checks that the database answers. */
+  protected abstract open(): Promise<N>;
+  /** Closes the client of the library. */
+  protected abstract shut(native: N): Promise<void>;
+  /** Runs one statement. */
+  protected abstract run<R>(native: N, sql: string, params?: SqlParams): Promise<SqlResult<R>>;
+  /** The error class of a library error; `undefined` for `SqlDatabaseError`. */
+  protected abstract errorClassOf(e: unknown): SqlErrorClass | undefined;
+}

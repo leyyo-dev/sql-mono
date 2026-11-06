@@ -1,4 +1,4 @@
-import { DeveloperError } from '@leyyo/core';
+import { attachGuard, DeveloperError } from '@leyyo/core';
 import type { SqlDatabase } from './database.ts';
 import { sqls, type SqlPoolImpl } from './pool.ts';
 
@@ -88,11 +88,17 @@ export class SqlSetup<
 
   /**
    * Creates the connection and adds it to the pool; it opens at bootstrap.
-   * @throws {DeveloperError} `leyyo.sql.missing-options` without `.sql(...)`,
+   * @throws {DeveloperError} `leyyo.core.pool.attach-in-construction`,
+   * `leyyo.core.pool.attach-from-package` (`attachGuard`), `leyyo.sql.missing-options` without `.sql(...)`,
    * `leyyo.sql.attached`, `leyyo.sql.duplicate-name` and the checks of the connection.
    */
   attach(): D {
     this._assertOpen();
+    attachGuard.check({
+      kind: 'SQL connection',
+      name: this._name ?? 'default',
+      owner: '@leyyo/sql',
+    });
     if (this._options.sql === undefined) {
       throw new DeveloperError(
         'leyyo.sql.missing-options',

@@ -13,7 +13,10 @@ The developer tools (version, commit, publish, banner) come from the global leyy
   of every package, and a dev dependency for its own tests.
 - `@leyyo/sql` is a peer dependency of every driver, linked with `"*"` as a dev dependency.
 - The library of a driver is installed by that driver only and re-exported from it (`pg` from
-  `@leyyo/sql-postgres`). SQLite uses the built-in `node:sqlite`.
+  `@leyyo/sql-postgres`, `mysql2/promise`, `mssql`, `oracledb`). SQLite uses the built-in
+  `node:sqlite`.
+- `@leyyo/sql-knex` installs and re-exports `knex`; it never depends on a driver, which the
+  application chooses. Its tests use the drivers as dev dependencies.
 - No package reads environment variables; the application passes the options.
 - There is no `sql-contracts` and no `sql-types`.
 - Inside this repository packages resolve to their source through the `@leyyo/sql-mono`
@@ -38,8 +41,14 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - Vitest; tests live in each package's `test/` folder as `*.test.ts`, with hierarchical ids.
 - Test runs are quiet: console output shows only for failing tests.
 - Every driver runs the shared suite of `@leyyo/sql/testing` (`sqlSuite`). SQLite runs it always,
-  in memory; PostgreSQL runs it when `POSTGRES_URL` is set
-  (`postgres://user:password@host:port/database`) and is skipped otherwise.
+  in memory; the server drivers run it when their URL is set and are skipped otherwise:
+  `POSTGRES_URL`, `MYSQL_URL`, `MSSQL_URL`, `ORACLE_URL`, each
+  `{scheme}://user:password@host:port/database` (the service name for Oracle). Oracle runs in thin
+  mode, or in thick mode when `ORACLE_CLIENT_DIR` names the folder of Instant Client. The knex
+  tests run on the same URLs.
+- A local run, in throwaway containers:
+  `postgres:16-alpine`, `mysql:8.4`, `mcr.microsoft.com/mssql/server:2022-latest` (amd64) and
+  `gvenzl/oracle-free:23-slim`.
 
 ## Before committing
 

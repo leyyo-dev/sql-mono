@@ -1,6 +1,7 @@
 # leyyo/sql-mono design
 
-Status: agreed, 2026-11-01. No open questions; the decisions of the first review are in section 11.
+Status: agreed, 2026-11-01; MySQL, MSSQL, Oracle and knex added 2026-11-07. No open questions; the
+decisions are in section 11.
 
 ## 1. Goal and scope
 
@@ -16,7 +17,8 @@ Out of scope, for good or for now:
 
 - **Environment variables.** The application reads its config and passes the values; no package
   reads `process.env`.
-- **Query builders, ORMs, migrations, repositories.** samet-it/db-mono has them; this does not.
+- **ORMs, migrations, repositories.** samet-it/db-mono has them; this does not. Knex is offered as
+  a package on top of a connection (section 12), never inside a driver.
 - **Transactions, streams, batches.** The application uses `native` (see `todo.md`).
 - **Metrics, health endpoints, ping loops.**
 
@@ -48,14 +50,15 @@ a setup never attached stops the start, nothing attached on import.
 | `workspaces/sqlite`   | `@leyyo/sql-sqlite`   | `x-be-component` | `node:sqlite` (built in, no dependency) |
 | `workspaces/mysql`    | `@leyyo/sql-mysql`    | `x-be-component` | `mysql2`                                |
 | `workspaces/mssql`    | `@leyyo/sql-mssql`    | `x-be-component` | `mssql` (tedious)                       |
-| `workspaces/oracle`   | `@leyyo/sql-oracle`   | `x-be-component` | `oracledb` (thin mode)                  |
+| `workspaces/oracle`   | `@leyyo/sql-oracle`   | `x-be-component` | `oracledb` (thin, or thick on request)  |
+| `workspaces/knex`     | `@leyyo/sql-knex`     | `x-be-component` | `knex` (section 12)                     |
 
 - No `sql-types` and no `sql-contracts`: nothing is shared with front ends.
 - `@leyyo/core` and `@leyyo/sql` are peer dependencies of every driver.
 - A driver is the only package that installs its library, and re-exports it (`prv.3.2`), so the
   application never adds `pg` to its own package.json.
 - `@leyyo/sql` never imports a driver or a library.
-- Drivers talk to the database library directly; no knex.
+- Drivers talk to the database library directly; knex is a package of its own on top of them.
 - Inside the repository packages resolve to their source through the `@leyyo/sql-mono` condition.
 
 ## 4. Setup
@@ -108,7 +111,12 @@ interface SqlFileOptions {
   error.
 - Oracle's `database` is the service name; an Easy Connect string or a TNS alias goes to
   `.oracle({ connectString })` instead, and then `host` and `database` are not required.
-- MSSQL's named instance (`instanceName`) and `encrypt` go to `.mssql(...)`.
+- MSSQL's named instance (`instanceName`) and `trustServerCertificate` go to `.mssql(...)`;
+  `ssl` sets `options.encrypt`.
+- Oracle runs in oracledb's thin mode, with nothing to install. `.instantClient({ libDir })` switches
+  it to thick mode on Oracle Instant Client, which servers before 12.1 and some features need. The
+  mode belongs to the process: once one connection loads the client every Oracle connection is
+  thick, all name the same folder, and a client cannot be loaded after a thin connection opened.
 - Values come from the application's config; the packages read no environment variables.
 
 ## 6. DI and the pool
@@ -158,10 +166,13 @@ interface SqlResult<R> {
   never depends on it.
 - `execute` takes one statement and its parameters, takes a connection of the pool, runs it and
   gives the connection back. Its errors are mapped (section 8).
-- **Parameters are written as the database writes them**: `$1` for PostgreSQL, `?` for MySQL and
-  SQLite, `@name` for MSSQL, `:name` for Oracle. `SqlParams` is an array for positional and an
+- **Parameters are written as the database writes them**: `$1` for PostgreSQL, `?` or `:name` for
+  MySQL and SQLite, `@name` for MSSQL (an array binds `@p0`, `@p1`, ...), `:name` or `:1` for
+  Oracle. `SqlParams` is an array for positional and an
   object for named parameters. No rewriting of SQL, so a statement copied from the database's own
   tools runs as it is.
+- Oracle statements commit on their own (`autoCommit`); MSSQL counts a statement that returns a
+  record set as a read (`affected` 0).
 - Rows come back as the library gives them (column names as the database returns them, its own
   value types); only the envelope (`rows`, `affected`) is the same.
 - Whatever `execute` does not cover (transactions, streams, prepared statements, bulk loads,
@@ -204,11 +215,11 @@ Each driver has a mapper from its library's errors to these classes; the origina
   (`POSTGRES_URL`, `MYSQL_URL`, `MSSQL_URL`, `ORACLE_URL`) and are skipped otherwise; only the
   tests read the environment.
 
-## 10. Phase 1
+## 10. Phases
 
-`@leyyo/sql`, `@leyyo/sql-postgres` and `@leyyo/sql-sqlite` together, so the base class is shaped
-by two databases that differ (a pooled server and an in-process file, `prv.4.1`). MySQL, MSSQL and
-Oracle follow (see `todo.md`).
+1. `@leyyo/sql`, `@leyyo/sql-postgres` and `@leyyo/sql-sqlite` together, so the base class is
+   shaped by two databases that differ (a pooled server and an in-process file, `prv.4.1`).
+2. `@leyyo/sql-mysql`, `@leyyo/sql-mssql`, `@leyyo/sql-oracle` and `@leyyo/sql-knex` (2026-11-07).
 
 ## 11. Decisions
 
@@ -220,3 +231,34 @@ Taken on 2026-11-01:
 3. **Authentication status.** `SqlAuthenticationError` extends `ServiceUnavailableError` (503).
 4. **SQLite library.** `node:sqlite`, built in, no dependency. It is synchronous; `execute` stays
    async for the same signature as the other drivers.
+5. **Oracle mode** (2026-11-07). Thin mode by default; `.instantClient({ libDir })` is optional and
+   switches the process to thick mode.
+6. **Knex** (2026-11-07). A package of its own, `@leyyo/sql-knex`, built on a connection of the
+   pool (section 12).
+
+## 12. Knex
+
+```ts
+const kx = SqlKnex.create()
+  .database('main')
+  .knex({ searchPath: ['app'] })
+  .attach();
+
+await kx.native('users').where({ id: 7 }); // PostgreSQL, MySQL, Oracle: on the connection's pool
+await kx.execute(kx.native('users').where({ id: 7 }).update({ name: 'Ada' })); // every driver
+```
+
+- `.database(ref)` takes the connection as its name in `sqls`, a DI token or the connection itself
+  (`prv.6.3`); it is resolved at bootstrap by `SqlKnexHost`, so the order of setup does not
+  matter. A missing one stops the start.
+- `.knex(options)` takes knex's own config without `connection` and `pool`; the client follows the
+  connection's `tech` (`pg`, `mysql2`, `mssql`, `oracledb`, `better-sqlite3`) unless it is given.
+- Knexes have their own pool, `knexes.get(name)`, and `@InjectKnex(name?)`; names are kebab-case,
+  `default` without one.
+- `native` is created on first use, once the connection is open. On PostgreSQL, MySQL and Oracle it
+  runs on the connection's own pool (knex's `connectionPool`), so `await`, transactions and
+  streams work and the pool stays the connection's: knex never closes it. On MSSQL and SQLite knex
+  cannot take the pool and only builds queries.
+- `execute(query)` runs a query, a raw statement or a schema change on every driver through the
+  connection's `execute`, in the database's own placeholders, with the error classes of section 8.
+  Errors of `await kx.native(...)` are the library's; `kx.database.mapError(e)` maps them.

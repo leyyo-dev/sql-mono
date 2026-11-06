@@ -24,7 +24,11 @@
   "workspaces": [
     "workspaces/base",
     "workspaces/sqlite",
-    "workspaces/postgres"
+    "workspaces/postgres",
+    "workspaces/mysql",
+    "workspaces/mssql",
+    "workspaces/oracle",
+    "workspaces/knex"
   ],
   "engines": {
     "node": ">=26"

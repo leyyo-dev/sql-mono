@@ -1,0 +1,69 @@
+{
+  "name": "@leyyo/sql-oracle",
+  "version": "4.1.6",
+  "description": "The Oracle driver of the Leyyo SQL base, on oracledb in thick mode with Oracle Instant Client",
+  "keywords": [
+    "leyyo",
+    "sql",
+    "database",
+    "oracle",
+    "typescript",
+    "x-be-component",
+    "x-mr-child"
+  ],
+  "homepage": "https://github.com/leyyonet/sql-mono#readme",
+  "bugs": {
+    "url": "https://github.com/leyyonet/sql-mono/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/leyyonet/sql-mono.git",
+    "directory": "workspaces/oracle"
+  },
+  "license": "ISC",
+  "author": {
+    "name": "Mustafa Yelmer"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "@leyyo/sql-mono": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
+    "test": "vitest run",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --check .",
+    "format:fix": "prettier --write .",
+    "test:fix": "vitest run --update",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "check": "npm run x:type && npm run lint && npm run format && npm run test",
+    "fix": "npm run format:fix && npm run lint:fix",
+    "clean": "rimraf dist",
+    "clean:all": "rimraf dist",
+    "x:type": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@leyyo/core": "^4.1.52",
+    "@leyyo/sql": "^4.1.0"
+  },
+  "devDependencies": {
+    "@leyyo/core": "^4.1.52",
+    "@leyyo/sql": "*"
+  },
+  "dependencies": {
+    "oracledb": "^26.0.0",
+    "@types/oracledb": "^26.0.1"
+  }
+}

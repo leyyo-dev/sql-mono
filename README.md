@@ -34,15 +34,19 @@ workspaces share one version.
 | base      | `workspaces/base`     | `@leyyo/sql`          | the SQL base and the shared driver tests       |
 | sqlite    | `workspaces/sqlite`   | `@leyyo/sql-sqlite`   | the SQLite driver, on the built-in node:sqlite |
 | postgres  | `workspaces/postgres` | `@leyyo/sql-postgres` | the PostgreSQL driver, on pg                   |
+| mysql     | `workspaces/mysql`    | `@leyyo/sql-mysql`    | the MySQL driver, on mysql2                    |
+| mssql     | `workspaces/mssql`    | `@leyyo/sql-mssql`    | the SQL Server driver, on mssql                |
+| oracle    | `workspaces/oracle`   | `@leyyo/sql-oracle`   | the Oracle driver, on oracledb                 |
+| knex      | `workspaces/knex`     | `@leyyo/sql-knex`     | knex on a connection of any driver             |
 
 ## Commands
 
-| Command                    | What it does                                                              |
-| -------------------------- | ------------------------------------------------------------------------- |
-| `npm run check`            | typecheck, lint, format check, knip and the tests                         |
-| `npm run build`            | builds every workspace into its `dist/`                                   |
-| `npm test`                 | runs the tests; the PostgreSQL suite runs only when `POSTGRES_URL` is set |
-| `npm run test:dist`        | runs the tests against the built `dist/` output                           |
-| `npm run fix`              | formats and fixes lint problems                                           |
-| `leyyo commit "<message>"` | commits everything, raising the version of every workspace when needed    |
-| `leyyo publish`            | pushes, tests, builds and publishes every workspace the registry lacks    |
+| Command                    | What it does                                                           |
+| -------------------------- | ---------------------------------------------------------------------- |
+| `npm run check`            | typecheck, lint, format check, knip and the tests                      |
+| `npm run build`            | builds every workspace into its `dist/`                                |
+| `npm test`                 | runs the tests; a server's suite runs only when its URL is set         |
+| `npm run test:dist`        | runs the tests against the built `dist/` output                        |
+| `npm run fix`              | formats and fixes lint problems                                        |
+| `leyyo commit "<message>"` | commits everything, raising the version of every workspace when needed |
+| `leyyo publish`            | pushes, tests, builds and publishes every workspace the registry lacks |

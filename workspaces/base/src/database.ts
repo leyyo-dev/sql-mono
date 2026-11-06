@@ -135,8 +135,9 @@ export abstract class SqlDatabase<N = unknown> {
       op,
       ...(constraint === undefined ? {} : { constraint }),
     };
-    if (cls === SqlRaisedError && e instanceof Error && e.message !== '') {
-      return SqlRaisedError.from(e, e.message, params);
+    const raised = cls === SqlRaisedError ? this.raisedMessageOf(e) : undefined;
+    if (raised !== undefined && raised !== '') {
+      return SqlRaisedError.from(e, raised, params);
     }
     return cls.from(e, params);
   }
@@ -150,6 +151,14 @@ export abstract class SqlDatabase<N = unknown> {
       return undefined;
     }
     return typeof e.constraint === 'string' ? e.constraint : undefined;
+  }
+
+  /**
+   * The message of an error the database code raised on purpose; the message of the error by
+   * default. A driver strips what the library adds around it (codes, stack lines).
+   */
+  protected raisedMessageOf(e: unknown): string | undefined {
+    return e instanceof Error ? e.message : undefined;
   }
 
   /** Creates the client of the library and checks that the database answers. */

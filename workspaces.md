@@ -5,3 +5,4 @@
 - @leyyo/sql-mssql
 - @leyyo/sql-postgres
 - @leyyo/sql-sqlite
+- @leyyo/sql-knex

@@ -96,3 +96,45 @@ non-critical health check, `sql-<name>` (`ping`), and `sqlMetrics` measures the 
 
 `result` is `ok` or `error`. `ping` is not measured, and the SQL text never becomes a label.
 Without `@leyyo/app-infra` nothing is measured.
+
+<!-- lists:start -->
+
+## Environment variables
+
+None: the package reads no environment variable.
+
+## Errors
+
+The error classes the package defines.
+
+| Error                    | Extends                   | Message                                                                        |
+| ------------------------ | ------------------------- | ------------------------------------------------------------------------------ |
+| `SqlAuthenticationError` | `ServiceUnavailableError` | SQL database {{database}} refused the credentials ({{op}})                     |
+| `SqlConstraintError`     | `ConflictError`           | SQL database {{database}} rejected the statement: a constraint failed ({{op}}) |
+| `SqlDatabaseError`       | `BaseError`               | SQL database {{database}} failed ({{op}})                                      |
+| `SqlDeadlockError`       | `ConflictError`           | SQL database {{database}} stopped the statement for a deadlock ({{op}})        |
+| `SqlQueryError`          | `BaseError`               | SQL database {{database}} could not run the statement ({{op}})                 |
+| `SqlRaisedError`         | `BaseError`               | SQL database {{database}} raised an error ({{op}})                             |
+| `SqlUnavailableError`    | `ServiceUnavailableError` | SQL database {{database}} is unavailable ({{op}})                              |
+
+## Developer error codes
+
+The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
+
+| Code                        | Message                                              |
+| --------------------------- | ---------------------------------------------------- |
+| `leyyo.sql.attached`        | This SQL setup is already attached; create a new one |
+| `leyyo.sql.duplicate-name`  | A SQL connection of this name is already attached    |
+| `leyyo.sql.invalid-name`    | A SQL connection name is kebab-case                  |
+| `leyyo.sql.missing-options` | A SQL setup needs .configure(...) before .attach()   |
+| `leyyo.sql.not-attached`    | A SQL setup was created but never attached           |
+| `leyyo.sql.not-found`       | No SQL connection of this name                       |
+| `leyyo.sql.not-open`        | The native client exists once the connection is open |
+| `leyyo.sql.repeated-option` | .configure() can be called once on a SQL setup       |
+| `leyyo.sql.wrong-class`     | The SQL connection of this name is of another class  |
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

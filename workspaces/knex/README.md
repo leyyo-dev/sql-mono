@@ -73,3 +73,38 @@ class UserService {
   `sqlKnexTypes.register(type, { client, isPooled, config, packageName, load })` and adds its
   options to `SqlKnexTypes` (`declare module '@leyyo/sql-knex'`). This creates nothing, so it is
   not an attach. leyyo/newsql-mono registers `cockroachdb`, `yugabytedb` and `tidb` this way.
+
+<!-- lists:start -->
+
+## Environment variables
+
+None: the package reads no environment variable.
+
+## Errors
+
+The package defines no error classes.
+
+## Developer error codes
+
+The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
+
+| Code                             | Message                                                           |
+| -------------------------------- | ----------------------------------------------------------------- |
+| `leyyo.sql.ambiguous-share`      | Several SQL connections have the parameters of this knex          |
+| `leyyo.sql.invalid-name`         | A knex name is kebab-case                                         |
+| `leyyo.sql.knex.attached`        | This knex setup is already attached; create a new one             |
+| `leyyo.sql.knex.duplicate-name`  | A knex of this name is already attached                           |
+| `leyyo.sql.knex.duplicate-type`  | A knex database type of this name is already registered           |
+| `leyyo.sql.knex.missing-driver`  | The knex type ${type} needs ${entry.packageName}; install it      |
+| `leyyo.sql.knex.missing-options` | A knex setup needs .configure(...) before .attach()               |
+| `leyyo.sql.knex.not-attached`    | A knex setup was created but never attached                       |
+| `leyyo.sql.knex.not-found`       | No knex of this name                                              |
+| `leyyo.sql.knex.not-resolved`    | The SQL connection of a knex is known once the application starts |
+| `leyyo.sql.knex.repeated-option` | .${method}() can be called once on a knex setup                   |
+| `leyyo.sql.knex.unknown-type`    | No knex database type of this name                                |
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

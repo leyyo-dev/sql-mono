@@ -71,3 +71,41 @@ Parameters are positional (`$1`, `$2`, ...). `native` is pg's `Pool`; transactio
 through it (`main.native.connect()`), and `main.mapError(e)` turns its errors into the error
 classes of `@leyyo/sql`. Where `.native(...)` and the options set the same thing, the options win
 and a warning is logged.
+
+<!-- lists:start -->
+
+## Environment variables
+
+| Key                                 | Type                 | Default    | Secret | Aliases      |
+| ----------------------------------- | -------------------- | ---------- | ------ | ------------ |
+| `SQL_POSTGRES_HOST`                 | text                 | (required) |        | `PGHOST`     |
+| `SQL_POSTGRES_PORT`                 | integer \| undefined | (optional) |        | `PGPORT`     |
+| `SQL_POSTGRES_DATABASE`             | text                 | (required) |        | `PGDATABASE` |
+| `SQL_POSTGRES_USER`                 | text                 | (required) |        | `PGUSER`     |
+| `SQL_POSTGRES_PASSWORD`             | text \| undefined    | (optional) | secret |              |
+| `SQL_POSTGRES_POOL_MIN`             | integer \| undefined | (optional) |        |              |
+| `SQL_POSTGRES_POOL_MAX`             | integer \| undefined | (optional) |        |              |
+| `SQL_POSTGRES_POOL_IDLE_TIMEOUT_MS` | integer \| undefined | (optional) |        |              |
+| `SQL_POSTGRES_CONNECT_TIMEOUT_MS`   | integer \| undefined | (optional) |        |              |
+| `SQL_POSTGRES_STATEMENT_TIMEOUT_MS` | integer \| undefined | (optional) |        |              |
+| `SQL_POSTGRES_SSL`                  | boolean \| undefined | (optional) |        |              |
+
+Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
+
+## Errors
+
+The package defines no error classes.
+
+## Developer error codes
+
+The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
+
+| Code                              | Message                                                          |
+| --------------------------------- | ---------------------------------------------------------------- |
+| `leyyo.sql.postgres.named-params` | PostgreSQL takes positional parameters ($1, $2, ...) as an array |
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

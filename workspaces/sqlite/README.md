@@ -48,3 +48,28 @@ await cache.execute('SELECT * FROM items WHERE id = :id', { id: 1 });
 
 Statements run synchronously in the process; `native` is the `DatabaseSync` of `node:sqlite`.
 `RAISE(...)` in a trigger comes out as `SqlRaisedError` with its message.
+
+<!-- lists:start -->
+
+## Environment variables
+
+| Key                       | Type    | Default    | Secret | Aliases |
+| ------------------------- | ------- | ---------- | ------ | ------- |
+| `SQL_SQLITE_FILE`         | text    | (required) |        |         |
+| `SQL_SQLITE_IS_READ_ONLY` | boolean | false      |        |         |
+
+Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
+
+## Errors
+
+The package defines no error classes.
+
+## Developer error codes
+
+The package defines no developer error codes.
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

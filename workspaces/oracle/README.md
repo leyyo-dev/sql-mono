@@ -64,3 +64,46 @@ await main.execute('UPDATE users SET name = :name WHERE id = :id', { id: 7, name
   rows as objects with the column names as Oracle returns them (upper case unless quoted).
   Transactions go through `native` (oracledb's `Pool`), and `main.mapError(e)` turns its errors
   into the error classes of `@leyyo/sql`; `RAISE_APPLICATION_ERROR` keeps its own message.
+
+<!-- lists:start -->
+
+## Environment variables
+
+| Key                               | Type                 | Default    | Secret | Aliases |
+| --------------------------------- | -------------------- | ---------- | ------ | ------- |
+| `SQL_ORACLE_HOST`                 | text \| undefined    | (optional) |        |         |
+| `SQL_ORACLE_PORT`                 | integer \| undefined | (optional) |        |         |
+| `SQL_ORACLE_DATABASE`             | text \| undefined    | (optional) |        |         |
+| `SQL_ORACLE_CONNECT_STRING`       | text \| undefined    | (optional) |        |         |
+| `SQL_ORACLE_USER`                 | text                 | (required) |        |         |
+| `SQL_ORACLE_PASSWORD`             | text \| undefined    | (optional) | secret |         |
+| `SQL_ORACLE_POOL_MIN`             | integer \| undefined | (optional) |        |         |
+| `SQL_ORACLE_POOL_MAX`             | integer \| undefined | (optional) |        |         |
+| `SQL_ORACLE_POOL_IDLE_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
+| `SQL_ORACLE_CONNECT_TIMEOUT_MS`   | integer \| undefined | (optional) |        |         |
+| `SQL_ORACLE_STATEMENT_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
+| `SQL_ORACLE_SSL`                  | boolean \| undefined | (optional) |        |         |
+| `SQL_ORACLE_LIB_DIR`              | text \| undefined    | (optional) |        |         |
+
+Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
+
+## Errors
+
+The package defines no error classes.
+
+## Developer error codes
+
+The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
+
+| Code                               | Message                                                                        |
+| ---------------------------------- | ------------------------------------------------------------------------------ |
+| `leyyo.sql.oracle.client-dir`      | Every Oracle connection of a process uses the same Instant Client folder       |
+| `leyyo.sql.oracle.client-load`     | Oracle Instant Client could not be loaded from the folder                      |
+| `leyyo.sql.oracle.client-mode`     | Instant Client cannot be loaded after an Oracle connection opened in thin mode |
+| `leyyo.sql.oracle.missing-connect` | An Oracle connection needs host and database, or connectString                 |
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

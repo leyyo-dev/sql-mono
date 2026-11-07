@@ -62,3 +62,37 @@ Parameters are `?` (an array) or `:name` (an object; `namedPlaceholders` is on u
 `@leyyo/sql`. `pool.min` is mysql2's `maxIdle`, `statementTimeoutMs` the `timeout` of every
 `execute`. Where `.native(...)` and the options set the same thing, the options win and a warning
 is logged.
+
+<!-- lists:start -->
+
+## Environment variables
+
+| Key                              | Type                 | Default    | Secret | Aliases |
+| -------------------------------- | -------------------- | ---------- | ------ | ------- |
+| `SQL_MYSQL_HOST`                 | text                 | (required) |        |         |
+| `SQL_MYSQL_PORT`                 | integer \| undefined | (optional) |        |         |
+| `SQL_MYSQL_DATABASE`             | text                 | (required) |        |         |
+| `SQL_MYSQL_USER`                 | text                 | (required) |        |         |
+| `SQL_MYSQL_PASSWORD`             | text \| undefined    | (optional) | secret |         |
+| `SQL_MYSQL_POOL_MIN`             | integer \| undefined | (optional) |        |         |
+| `SQL_MYSQL_POOL_MAX`             | integer \| undefined | (optional) |        |         |
+| `SQL_MYSQL_POOL_IDLE_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
+| `SQL_MYSQL_CONNECT_TIMEOUT_MS`   | integer \| undefined | (optional) |        |         |
+| `SQL_MYSQL_STATEMENT_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
+| `SQL_MYSQL_SSL`                  | boolean \| undefined | (optional) |        |         |
+
+Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
+
+## Errors
+
+The package defines no error classes.
+
+## Developer error codes
+
+The package defines no developer error codes.
+
+## Literals
+
+The package defines no literals.
+
+<!-- lists:end -->

@@ -1,4 +1,5 @@
 import { Injectable, OnBootstrap, OnShutdown, packageGuard } from '@leyyo/core';
+import { sqlMetrics } from './metrics.ts';
 import { sqls, type SqlPoolImpl } from './pool.ts';
 
 // The pool with the methods the package uses itself.
@@ -10,7 +11,7 @@ const checked = new Set<string>();
 /**
  * Puts the SQL connections into the lifecycle: they open at bootstrap and close at shutdown.
  * When the application has imported `@leyyo/app-infra`, every connection gets a non-critical
- * health check, `sql-<name>`. Joins the application when the package is imported; never
+ * health check, `sql-<name>`, and `sqlMetrics` measures the statements. Joins the application when the package is imported; never
  * call it yourself.
  */
 @Injectable()
@@ -23,7 +24,7 @@ export class SqlHost {
   async connect(): Promise<void> {
     databasePool.verify();
     await Promise.all(databasePool.list().map((d) => d.connect()));
-    await this._registerChecks();
+    await this._attachInfra();
   }
 
   /** Closes every connection; one that fails to close does not keep the others open. */
@@ -33,14 +34,15 @@ export class SqlHost {
   }
 
   /**
-   * A check per connection, when the application has imported `@leyyo/app-infra`; it is never
-   * loaded from here, so an application without it gets no infra endpoints.
+   * A check per connection and the metrics of `sqlMetrics`, when the application has imported
+   * `@leyyo/app-infra`; it is never loaded from here, so an application without it gets no infra endpoints.
    */
-  private async _registerChecks(): Promise<void> {
+  private async _attachInfra(): Promise<void> {
     if (!packageGuard.has('@leyyo/app-infra')) {
       return;
     }
     const infra = await import('@leyyo/app-infra');
+    sqlMetrics.attach(infra.metrics);
     for (const connection of databasePool.list()) {
       const name = `sql-${connection.name}`;
       if (!checked.has(name)) {

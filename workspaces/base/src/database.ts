@@ -5,6 +5,7 @@ import {
   SqlUnavailableError,
   type SqlErrorClass,
 } from './errors.ts';
+import { sqlMetrics, type SqlQueryResult } from './metrics.ts';
 
 /**
  * The parameters of a statement, written as the database writes them: an array for positional
@@ -109,6 +110,30 @@ export abstract class SqlDatabase<N = unknown> {
     sql: string,
     params?: SqlParams,
   ): Promise<SqlResult<R>> {
+    const startedAt = performance.now();
+    let result: SqlQueryResult = 'error';
+    try {
+      const answer = await this._execute<R>(sql, params);
+      result = 'ok';
+      return answer;
+    } finally {
+      sqlMetrics.executed(this.name, result, (performance.now() - startedAt) / 1000);
+    }
+  }
+
+  /**
+   * The health check of the database: runs `pingSql` on a connection of the pool; not measured.
+   * @throws {SqlUnavailableError} when the connection is not open, and the other error classes,
+   * mapped from the library's error.
+   */
+  async ping(): Promise<void> {
+    await this._execute(this.pingSql);
+  }
+
+  /** The statement of `ping`; `SELECT 1` by default, a driver whose SQL needs more changes it. */
+  protected readonly pingSql: string = 'SELECT 1';
+
+  private async _execute<R>(sql: string, params?: SqlParams): Promise<SqlResult<R>> {
     const native = this._native;
     if (native === undefined) {
       throw new SqlUnavailableError({ database: this.name, op: 'execute' });
@@ -119,18 +144,6 @@ export abstract class SqlDatabase<N = unknown> {
       throw this.mapError(e, 'execute');
     }
   }
-
-  /**
-   * The health check of the database: runs `pingSql` on a connection of the pool.
-   * @throws {SqlUnavailableError} when the connection is not open, and the other error classes,
-   * mapped from the library's error.
-   */
-  async ping(): Promise<void> {
-    await this.execute(this.pingSql);
-  }
-
-  /** The statement of `ping`; `SELECT 1` by default, a driver whose SQL needs more changes it. */
-  protected readonly pingSql: string = 'SELECT 1';
 
   /**
    * Turns an error of the library into an error class of the package, the original as its cause;

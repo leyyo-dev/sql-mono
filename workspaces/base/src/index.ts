@@ -13,6 +13,7 @@ export {
 } from './errors.ts';
 export { SqlHost } from './host.ts';
 export { InjectSql } from './inject.ts';
+export { sqlMetrics, type MetricFactory, type SqlMetrics, type SqlQueryResult } from './metrics.ts';
 export { sqls, type SqlDatabaseClass, type SqlPool } from './pool.ts';
 export {
   SqlSetup,

@@ -63,3 +63,17 @@ Errors: `SqlUnavailableError` and `SqlAuthenticationError` (503), `SqlConstraint
 `SqlDatabaseError` for anything else. The original error is the cause.
 
 `@leyyo/sql/testing` has `sqlSuite`, the tests every driver passes.
+
+## Health and metrics
+
+When the application has imported `@leyyo/app-infra`, `SqlHost` gives every connection a
+non-critical health check, `sql-<name>` (`ping`), and `sqlMetrics` measures the statements of
+`execute` on the metrics endpoint:
+
+| Metric                       | Labels                 |
+| ---------------------------- | ---------------------- |
+| `sql_queries_total`          | `connection`, `result` |
+| `sql_query_duration_seconds` | `connection`           |
+
+`result` is `ok` or `error`. `ping` is not measured, and the SQL text never becomes a label.
+Without `@leyyo/app-infra` nothing is measured.

@@ -1,4 +1,4 @@
-import { BaseError, config, DeveloperError, type ConfigClass, type ConfigRef } from '@leyyo/core';
+import { BaseError, DeveloperError, sourceSettings, type SourceSettings } from '@leyyo/core';
 import {
   SqlDatabaseError,
   SqlRaisedError,
@@ -28,18 +28,9 @@ export const SQL_DEFAULT_NAME = 'main';
 
 /**
  * Where a connection takes its settings from, given by its setup: the options themselves, or the
- * config section to read them from at bootstrap.
+ * config section to read them from at bootstrap (`SourceSettings` of `@leyyo/core`).
  */
-export type SqlSettings<O extends object, C extends object> =
-  | { readonly options: O }
-  | {
-      /** What `.configure(...)` was given. */
-      readonly ref: ConfigRef<C>;
-      /** The driver's own config class, which the reference must name. */
-      readonly own: ConfigClass<C>;
-      /** The section read: the driver's own, or its fork for a named connection. */
-      readonly section: ConfigClass<C>;
-    };
+export type SqlSettings<O extends object, C extends object> = SourceSettings<O, C>;
 
 /**
  * What only the packages of leyyo use of a connection (`nam.1.6`), e.g. `@leyyo/sql-knex` to
@@ -256,18 +247,8 @@ export abstract class SqlBase<N = unknown, O extends object = object, C extends 
   }
 
   private _optionsOf(settings: SqlSettings<O, C>): O {
-    if ('options' in settings) {
-      return settings.options;
-    }
-    const named = config.classOf(settings.ref);
-    if (named !== settings.own) {
-      throw new DeveloperError(
-        'leyyo.sql.wrong-config',
-        `.configure(...) of a ${this.tech} connection takes its own config, ${settings.own.name}`,
-        { database: this.name, expected: settings.own.name, actual: named.name },
-      );
-    }
-    return this.toOptions(config.get(settings.section));
+    const read = sourceSettings.read(settings, { area: 'sql', name: this.name });
+    return 'options' in read ? read.options : this.toOptions(read.config);
   }
 
   /** Creates the client of the library from the options and checks that the database answers. */

@@ -1,10 +1,8 @@
 import {
   attachGuard,
-  configOptionsOf,
   DeveloperError,
   Field,
-  forkConfig,
-  getFqn,
+  sourceSettings,
   type ConfigClass,
   type ConfigRef,
 } from '@leyyo/core';
@@ -73,9 +71,6 @@ export type SqlFactory<D extends SqlBase, O extends object, C extends object, L>
   name: string,
   native: L | undefined,
 ) => D;
-
-// One fork per driver config and connection name, so a name read again finds the same section.
-const forks = new Map<ConfigClass, Map<string, ConfigClass>>();
 
 /**
  * What only the packages of leyyo use of a setup (`nam.1.6`).
@@ -205,52 +200,7 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
 
   /** Options for an object; the driver's config (or its fork for the name) for a reference. */
   private _settingsOf(value: O | ConfigRef<C>): SqlSettings<O, C> {
-    if (typeof value === 'object') {
-      return { options: value };
-    }
-    const own = this._own;
-    if (own === undefined) {
-      throw new DeveloperError(
-        'leyyo.sql.no-config',
-        'This SQL driver has no config; give .configure(...) its options',
-        { name: this._name },
-      );
-    }
-    return { ref: value, own, section: this._sectionOf(own) };
-  }
-
-  /**
-   * The driver's config for `main`; a fork of it for another name, made once, with the name added
-   * to the prefix and the FQN, so its keys are known before the load.
-   */
-  private _sectionOf(own: ConfigClass<C>): ConfigClass<C> {
-    if (this._name === SQL_DEFAULT_NAME) {
-      return own;
-    }
-    const byName = forks.get(own) ?? new Map<string, ConfigClass>();
-    forks.set(own, byName);
-    const known = byName.get(this._name);
-    if (known !== undefined) {
-      return known as ConfigClass<C>;
-    }
-    const options = configOptionsOf(own);
-    const fqn = getFqn(own) ?? own.name;
-    if (options === undefined) {
-      throw new DeveloperError('leyyo.sql.no-config', `${fqn} is not a @Config class`, {
-        name: this._name,
-      });
-    }
-    const words = this._name.split('-');
-    const pascal = words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join('');
-    const forkFqn = fqn.endsWith('Config')
-      ? `${fqn.slice(0, -6)}${pascal}Config`
-      : `${fqn}${pascal}`;
-    const fork = forkConfig(own, forkFqn, {
-      prefix: `${options.prefix}_${words.join('_').toUpperCase()}`,
-      ...(options.path === undefined ? {} : { path: `${options.path}.${this._name}` }),
-    });
-    byName.set(this._name, fork);
-    return fork;
+    return sourceSettings.of(value, this._own, { area: 'sql', name: this._name }, SQL_DEFAULT_NAME);
   }
 
   private _assertOpen(): void {

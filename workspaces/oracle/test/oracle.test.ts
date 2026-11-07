@@ -133,4 +133,16 @@ describe('[3.1] error mapping', () => {
     expect(duplicate).toBeInstanceOf(SqlConstraintError);
     expect(duplicate.params['constraint']).toBeUndefined();
   });
+
+  it('[3.1.7] thick mode: a lost contact, and a code with an unknown number, are unavailable', () => {
+    const db = SqlOracle.create().configure(SQL).attach();
+    const lost = oracleError(
+      { errorNum: 12547, code: 'NJS-500' },
+      'NJS-500: connection to Oracle Database was closed or broken',
+    );
+    expect(db.mapError(lost)).toBeInstanceOf(SqlUnavailableError);
+    expect(db.mapError(oracleError({ errorNum: 99999, code: 'NJS-503' }))).toBeInstanceOf(
+      SqlUnavailableError,
+    );
+  });
 });

@@ -130,6 +130,8 @@ const ERROR_NUMS: Readonly<Record<number, SqlErrorClass>> = {
   12541: SqlUnavailableError,
   12543: SqlUnavailableError,
   12545: SqlUnavailableError,
+  // TNS: lost contact, what thick mode gives for a server that cannot be reached
+  12547: SqlUnavailableError,
   // invalid SQL statement, missing keywords and expressions, invalid identifier, unknown table,
   // invalid number or date, value too large, PL/SQL compilation
   900: SqlQueryError,
@@ -249,9 +251,14 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
 
   protected errorClassOf(e: unknown): SqlErrorClass | undefined {
     const num = this._numOf(e);
-    if (num !== undefined) {
-      return num >= USER_NUMS.first && num <= USER_NUMS.last ? SqlRaisedError : ERROR_NUMS[num];
+    if (num !== undefined && num >= USER_NUMS.first && num <= USER_NUMS.last) {
+      return SqlRaisedError;
     }
+    const byNum = num === undefined ? undefined : ERROR_NUMS[num];
+    if (byNum !== undefined) {
+      return byNum;
+    }
+    // A number the map does not know may still come with a code of oracledb (NJS-500, ...).
     const code = this._fieldOf(e, 'code');
     if (typeof code === 'string' && UNAVAILABLE_CODES.has(code)) {
       return SqlUnavailableError;

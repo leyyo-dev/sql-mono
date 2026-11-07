@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { DeveloperError } from '@leyyo/core';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { config, DeveloperError, envSource } from '@leyyo/core';
 import {
   SqlAuthenticationError,
   SqlConstraintError,
@@ -11,36 +11,25 @@ import {
   sqls,
 } from '@leyyo/sql';
 import { sqlSuite } from '@leyyo/sql/testing';
-import { OracleDatabase, type OracleSqlOptions } from '@leyyo/sql-oracle';
+import { SqlOracle, SqlOracleConfig, type SqlOracleOptions } from '@leyyo/sql-oracle';
 
-// Runs against a real server when ORACLE_URL is set (oracle://user:password@host:port/service),
-// in thin mode, or in thick mode when ORACLE_CLIENT_DIR names the folder of Instant Client;
-// skipped otherwise.
-const url = process.env['ORACLE_URL'];
-const clientDir = process.env['ORACLE_CLIENT_DIR'];
+// Runs against a real server when SQL_ORACLE_HOST or SQL_ORACLE_CONNECT_STRING is set, with the
+// other SQL_ORACLE_* keys of its config: in thin mode, or in thick mode when SQL_ORACLE_LIB_DIR
+// names the folder of Instant Client; skipped otherwise.
+const isSet =
+  process.env['SQL_ORACLE_HOST'] !== undefined ||
+  process.env['SQL_ORACLE_CONNECT_STRING'] !== undefined;
 
-/** The options of `.sql(...)` from a connection URL. */
-function optionsOf(value: string): OracleSqlOptions {
-  const parsed = new URL(value);
-  return {
-    host: parsed.hostname,
-    ...(parsed.port === '' ? {} : { port: Number(parsed.port) }),
-    database: parsed.pathname.slice(1),
-    user: decodeURIComponent(parsed.username),
-    password: decodeURIComponent(parsed.password),
-  };
-}
+const SQL: SqlOracleOptions = { host: 'localhost', database: 'xe', user: 'x', password: 'x' };
 
-const SQL: OracleSqlOptions = { host: 'localhost', database: 'xe', user: 'x', password: 'x' };
+describe.skipIf(!isSet)('[2] Oracle server', () => {
+  beforeAll(() => {
+    config.load({ sources: [envSource()] });
+  });
 
-describe.skipIf(url === undefined)('[2] Oracle server', () => {
   sqlSuite(2, {
-    attach: (name) => {
-      const setup = OracleDatabase.create(name).sql(optionsOf(url ?? ''));
-      return (
-        clientDir === undefined ? setup : setup.instantClient({ libDir: clientDir })
-      ).attach();
-    },
+    // The suite names its connections; the values come from the loaded config.
+    attach: (name) => SqlOracle.create(name).configure(config.get(SqlOracleConfig)).attach(),
     dialect: {
       create: (t) =>
         `CREATE TABLE ${t} (id NUMBER PRIMARY KEY, name VARCHAR2(100) NOT NULL UNIQUE)`,
@@ -63,7 +52,7 @@ describe('[3.1] error mapping', () => {
     Object.assign(new Error(message), fields);
 
   it('[3.1.1] maps the error numbers of Oracle', () => {
-    const db = OracleDatabase.create().sql(SQL).attach();
+    const db = SqlOracle.create().configure(SQL).attach();
     const cases: [number, unknown][] = [
       [1, SqlConstraintError],
       [2291, SqlConstraintError],
@@ -86,7 +75,7 @@ describe('[3.1] error mapping', () => {
   });
 
   it('[3.1.2] RAISE_APPLICATION_ERROR keeps its own message; a constraint keeps its name', () => {
-    const db = OracleDatabase.create().sql(SQL).attach();
+    const db = SqlOracle.create().configure(SQL).attach();
     const raised = db.mapError(
       oracleError({ errorNum: 20001 }, 'ORA-20001: stock is too low\nORA-06512: at line 1'),
       'order',
@@ -100,7 +89,7 @@ describe('[3.1] error mapping', () => {
   });
 
   it('[3.1.3] errors of oracledb itself, by their code', () => {
-    const db = OracleDatabase.create().sql(SQL).attach();
+    const db = SqlOracle.create().configure(SQL).attach();
     expect(db.mapError(oracleError({ code: 'NJS-503' }))).toBeInstanceOf(SqlUnavailableError);
     expect(db.mapError(oracleError({ code: 'DPI-1080' }))).toBeInstanceOf(SqlUnavailableError);
     expect(db.mapError(oracleError({}, 'ORA-12541: Cannot connect. No listener'))).toBeInstanceOf(
@@ -108,27 +97,32 @@ describe('[3.1] error mapping', () => {
     );
   });
 
-  it('[3.1.4] needs a host and a service, or a connect string', () => {
-    const missing = (): unknown =>
-      OracleDatabase.create().sql({ user: 'x', password: 'x' }).attach();
-    expect(missing).toThrow(DeveloperError);
-    const db = OracleDatabase.create()
-      .sql({ user: 'x', password: 'x' })
-      .oracle({ connectString: 'db.example.com/orclpdb' })
+  it('[3.1.4] needs a host and a service, or a connect string', async () => {
+    const missing = SqlOracle.create().configure({ user: 'x', password: 'x' }).attach();
+    await expect(missing.connect()).rejects.toThrow(DeveloperError);
+    sqls.$testReset();
+    const db = SqlOracle.create()
+      .configure({ user: 'x', password: 'x', connectString: '127.0.0.1:1/x' })
       .attach();
-    expect(db.name).toBe('default');
+    // Nothing listens there: the connect string is taken, and only the server is missing.
+    const error = await db.connect().then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(error).toBeDefined();
+    expect(error).not.toBeInstanceOf(DeveloperError);
   });
 
   it('[3.1.5] a server that cannot be reached stops connect', async () => {
-    const db = OracleDatabase.create()
-      .sql({ ...SQL, host: '127.0.0.1', port: 1, connectTimeoutMs: 1000 })
+    const db = SqlOracle.create()
+      .configure({ ...SQL, host: '127.0.0.1', port: 1, connectTimeoutMs: 1000 })
       .attach();
     await expect(db.connect()).rejects.toThrow(SqlUnavailableError);
     expect(db.isConnected).toBe(false);
   });
 
   it('[3.1.6] a unique index the rows already break is a constraint error without a name', () => {
-    const db = OracleDatabase.create().sql(SQL).attach();
+    const db = SqlOracle.create().configure(SQL).attach();
     const duplicate = db.mapError(
       oracleError(
         { errorNum: 1452, code: 'ORA-01452' },

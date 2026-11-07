@@ -1,8 +1,8 @@
 import { logger } from '@leyyo/core';
 import {
   SqlAuthenticationError,
+  SqlBase,
   SqlConstraintError,
-  SqlDatabase,
   SqlDeadlockError,
   SqlQueryError,
   SqlRaisedError,
@@ -11,27 +11,22 @@ import {
   type SqlErrorClass,
   type SqlParams,
   type SqlResult,
-  type SqlServerOptions,
-  type SqlSetupOptions,
+  type SqlSettings,
 } from '@leyyo/sql';
 import mysql from 'mysql2/promise';
 import type { Pool, PoolOptions, QueryOptions } from 'mysql2/promise';
+import { SqlMysqlConfig, type SqlMysqlOptions } from './config.ts';
 
-/** Options a MySQL setup collects, by setup method. */
-export interface MysqlSetupOptions extends SqlSetupOptions<SqlServerOptions> {
-  readonly mysql?: PoolOptions;
-}
-
-/** The setup of `MysqlDatabase`: `.sql(...)`, `.mysql(...)`, `.attach()`. */
-export class MysqlSetup extends SqlSetup<MysqlDatabase, SqlServerOptions, MysqlSetupOptions> {
-  /**
-   * The pool options of mysql2 (`ssl` details, `charset`, `timezone`, ...). Where `.sql(...)`
-   * sets the same thing, `.sql(...)` wins and a warning is logged at attach.
-   */
-  mysql(options: PoolOptions): this {
-    return this.set('mysql', options);
-  }
-}
+/**
+ * The setup of `SqlMysql`: `.configure(...)`, `.native(...)` with mysql2's pool options (`ssl`
+ * details, `charset`, `timezone`, ...), `.attach()`.
+ */
+export class SqlMysqlSetup extends SqlSetup<
+  SqlMysql,
+  SqlMysqlOptions,
+  SqlMysqlOptions,
+  PoolOptions
+> {}
 
 /** Error numbers of the server (`errno`). */
 const ERRNOS: Readonly<Record<number, SqlErrorClass>> = {
@@ -102,26 +97,35 @@ const CONSTRAINT_MESSAGES = [
 
 /**
  * A MySQL (or MariaDB) database through a mysql2 pool:
- * `MysqlDatabase.create('main').sql({ host, database, user, password }).attach()`. Parameters are
- * `?` (an array) or `:name` (an object).
+ * `SqlMysql.create().configure(SQL_MYSQL_CONFIG).attach()` reads `SQL_MYSQL_*`,
+ * `.configure({ host, database, user, password })` takes the options. Parameters are `?` (an
+ * array) or `:name` (an object).
  */
-export class MysqlDatabase extends SqlDatabase<Pool> {
-  private readonly _config: PoolOptions;
-  private readonly _timeoutMs: number | undefined;
+export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
+  private readonly _library: PoolOptions;
+  private _timeoutMs: number | undefined;
 
   /** The setup of a MySQL database. */
-  static create(name?: string): MysqlSetup {
-    return new MysqlSetup(name, (o, n) => new MysqlDatabase(n, o));
+  static create(name?: string): SqlMysqlSetup {
+    return new SqlMysqlSetup(
+      name,
+      (settings, n, library) => new SqlMysql(n, settings, library),
+      SqlMysqlConfig,
+    );
   }
 
-  protected constructor(name: string | undefined, options: Readonly<MysqlSetupOptions>) {
-    super('mysql', name);
-    this._config = this._configOf(options);
-    this._timeoutMs = options.sql?.statementTimeoutMs;
+  protected constructor(
+    name: string,
+    settings: SqlSettings<SqlMysqlOptions, SqlMysqlOptions>,
+    library: PoolOptions | undefined,
+  ) {
+    super('mysql', name, settings, library);
+    this._library = library ?? {};
   }
 
-  protected async open(): Promise<Pool> {
-    const pool = mysql.createPool(this._config);
+  protected async open(options: SqlMysqlOptions): Promise<Pool> {
+    this._timeoutMs = options.statementTimeoutMs;
+    const pool = mysql.createPool(this._configOf(options));
     try {
       await pool.query('SELECT 1');
     } catch (e) {
@@ -174,11 +178,9 @@ export class MysqlDatabase extends SqlDatabase<Pool> {
     return undefined;
   }
 
-  /** The pool config: `.mysql(...)` with the options of `.sql(...)` over it. */
-  private _configOf(options: Readonly<MysqlSetupOptions>): PoolOptions {
-    const own = options.mysql ?? {};
-    // attach() checks that .sql(...) was called.
-    const sql = options.sql ?? { host: '', database: '', user: '', password: '' };
+  /** The pool config: `.native(...)` with the options over it. */
+  private _configOf(sql: SqlMysqlOptions): PoolOptions {
+    const own = this._library;
     const leyyo: PoolOptions = {
       host: sql.host,
       database: sql.database,
@@ -192,7 +194,7 @@ export class MysqlDatabase extends SqlDatabase<Pool> {
     };
     const overridden = Object.keys(leyyo).filter((k) => own[k as keyof PoolOptions] !== undefined);
     if (overridden.length > 0) {
-      logger.named(this).warn('Options of .mysql(...) are overridden by .sql(...)', {
+      logger.named(this).warn('Options of .native(...) are overridden by the options', {
         database: this.name,
         options: overridden,
       });

@@ -1,43 +1,29 @@
-import { attachGuard, container, DeveloperError, Token } from '@leyyo/core';
-import { SqlDatabase, sqls, type SqlResult } from '@leyyo/sql';
+import { isDeepStrictEqual } from 'node:util';
+import { attachGuard, DeveloperError, logger } from '@leyyo/core';
+import { sqls, type SqlBase, type SqlResult } from '@leyyo/sql';
 import knex, { type Knex } from 'knex';
+import {
+  sqlKnexTypes,
+  type SqlKnexTypeEntry,
+  type SqlKnexType,
+  type SqlKnexTypes,
+} from './registry.ts';
 
-/** The SQL connection a knex is built on: its name in `sqls`, a DI token, or the connection. */
-export type SqlKnexRef = string | Token<SqlDatabase> | SqlDatabase;
-
-/** The options of `.knex(...)`: knex's own config, without what the SQL connection owns. */
-export type SqlKnexOptions = Omit<Knex.Config, 'connection' | 'connectionPool' | 'pool'>;
+/** What `.native(...)` takes: knex's own config, without what the SQL connection owns. */
+export type SqlKnexNative = Omit<Knex.Config, 'connection' | 'connectionPool' | 'pool'>;
 
 /** What `execute` runs: a query, a raw statement or a schema change of the knex. */
 export type SqlKnexQuery = Knex.QueryBuilder | Knex.Raw | Knex.SchemaBuilder;
 
-/**
- * The knex client of each driver of `@leyyo/sql`, by its `tech`, with the drivers of
- * leyyo/newsql-mono: CockroachDB and YugabyteDB extend the PostgreSQL driver, TiDB the MySQL one.
- */
-const CLIENTS: Readonly<Record<string, string>> = {
-  postgres: 'pg',
-  mysql: 'mysql2',
-  mssql: 'mssql',
-  oracle: 'oracledb',
-  sqlite: 'better-sqlite3',
-  cockroachdb: 'cockroachdb',
-  yugabytedb: 'pg',
-  tidb: 'mysql2',
-};
-
-/**
- * The drivers whose pool knex runs its queries on (a pg `Pool`, a mysql2 `Pool`, an oracledb
- * pool as `native`); on the others it only builds them.
- */
-const POOLED = new Set(['postgres', 'mysql', 'oracle', 'cockroachdb', 'yugabytedb', 'tidb']);
+/** The name of a knex created without one. */
+const DEFAULT_NAME = 'main';
 
 /** The pool of the knexes, with the methods the package uses itself; not exported from the package. */
 export class SqlKnexPoolImpl implements SqlKnexPool {
   private readonly _knexes = new Map<string, SqlKnex>();
   private readonly _pending = new Set<object>();
 
-  get(name = 'default'): SqlKnex {
+  get(name = DEFAULT_NAME): SqlKnex {
     const found = this._knexes.get(name);
     if (found === undefined) {
       throw new DeveloperError('leyyo.sql.knex.not-found', 'No knex of this name', { name });
@@ -45,7 +31,7 @@ export class SqlKnexPoolImpl implements SqlKnexPool {
     return found;
   }
 
-  find(name = 'default'): SqlKnex | undefined {
+  find(name = DEFAULT_NAME): SqlKnex | undefined {
     return this._knexes.get(name);
   }
 
@@ -80,10 +66,11 @@ export class SqlKnexPoolImpl implements SqlKnexPool {
   }
 
   /**
-   * Stops the start when a setup was never attached, and resolves the connection of every knex.
+   * Stops the start when a setup was never attached, and opens or shares the connection of every
+   * knex.
    * @throws {DeveloperError} `leyyo.sql.knex.not-attached` and the errors of `SqlKnex.resolve`.
    */
-  verify(): void {
+  async verify(): Promise<void> {
     if (this._pending.size > 0) {
       throw new DeveloperError(
         'leyyo.sql.knex.not-attached',
@@ -91,16 +78,19 @@ export class SqlKnexPoolImpl implements SqlKnexPool {
         { count: this._pending.size },
       );
     }
-    for (const item of this._knexes.values()) {
-      item.resolve();
-    }
+    await Promise.all([...this._knexes.values()].map((i) => i.resolve()));
+  }
+
+  /** Closes the connections the knexes own; one that fails does not keep the others open. */
+  async close(): Promise<void> {
+    await Promise.allSettled([...this._knexes.values()].map((i) => i.close()));
   }
 }
 
 /** The knexes of the process, by name. */
 export interface SqlKnexPool {
   /**
-   * The knex of the name (`default` when none is given).
+   * The knex of the name (`main` when none is given).
    * @throws {DeveloperError} `leyyo.sql.knex.not-found` when there is none.
    */
   get(name?: string): SqlKnex;
@@ -118,86 +108,99 @@ export const knexes: SqlKnexPool = new SqlKnexPoolImpl();
 // The pool with the methods the package uses itself.
 const knexPool = knexes as SqlKnexPoolImpl;
 
-/** Options a knex setup collects, by setup method. */
-interface SqlKnexSetupOptions {
-  readonly database?: SqlKnexRef;
-  readonly knex?: SqlKnexOptions;
+/** What `.configure(...)` was given: the database type and its options, if any. */
+interface SqlKnexGiven {
+  readonly type: string;
+  readonly entry: SqlKnexTypeEntry;
+  readonly options: object | undefined;
 }
 
 /**
- * The setup of a knex: `.database(ref)`, `.knex(...)`, `.attach()`. Each method is called at most
- * once; a setup is attached once, and one never attached stops the start.
+ * The setup of a knex: `.configure(type, options?)` (required), `.native(...)` (optional),
+ * `.attach()`. Each method is called at most once; a setup is attached once, and one never
+ * attached stops the start.
  */
 export class SqlKnexSetup {
-  private readonly _name: string | undefined;
-  private readonly _options: {
-    -readonly [K in keyof SqlKnexSetupOptions]: SqlKnexSetupOptions[K];
-  } = {};
+  private readonly _name: string;
+  private _given: SqlKnexGiven | undefined;
+  private _native: SqlKnexNative | undefined;
   private _isUsed = false;
 
   /** Takes the name given to `create`. */
   constructor(name: string | undefined) {
-    this._name = name;
+    this._name = name ?? DEFAULT_NAME;
     knexPool.track(this);
   }
 
   /**
-   * The SQL connection the knex runs on: its name in `sqls`, a DI token or the connection itself;
-   * resolved at bootstrap, so it may be attached later. Required.
-   * @throws {DeveloperError} `leyyo.sql.knex.repeated-option`, `leyyo.sql.knex.attached`.
+   * The database type and its options. Without options the driver's config is read at bootstrap
+   * (`.configure('postgres')` reads `SQL_POSTGRES_*`, a knex named `reports`
+   * `SQL_POSTGRES_REPORTS_*`).
+   * @throws {DeveloperError} `leyyo.sql.knex.unknown-type`, `leyyo.sql.knex.repeated-option`,
+   * `leyyo.sql.knex.attached`.
    */
-  database(ref: SqlKnexRef): this {
-    return this._set('database', ref);
+  configure<T extends SqlKnexType>(type: T, options?: SqlKnexTypes[T]): this {
+    this._assertOpen();
+    this._assertOnce(this._given, 'configure');
+    const entry = sqlKnexTypes.find(type);
+    if (entry === undefined) {
+      throw new DeveloperError(
+        'leyyo.sql.knex.unknown-type',
+        'No knex database type of this name',
+        {
+          type,
+          known: sqlKnexTypes.list(),
+        },
+      );
+    }
+    this._given = { type, entry, options };
+    return this;
   }
 
   /**
    * Knex's own config (`wrapIdentifier`, `postProcessResponse`, `searchPath`, `debug`, ...); the
-   * client comes from the connection's driver unless it is given here.
+   * client comes from the database type unless it is given here.
    * @throws {DeveloperError} `leyyo.sql.knex.repeated-option`, `leyyo.sql.knex.attached`.
    */
-  knex(options: SqlKnexOptions): this {
-    return this._set('knex', options);
+  native(options: SqlKnexNative): this {
+    this._assertOpen();
+    this._assertOnce(this._native, 'native');
+    this._native = options;
+    return this;
   }
 
   /**
-   * Creates the knex and adds it to the pool; its connection is resolved at bootstrap.
+   * Creates the knex and adds it to the pool; its connection is opened or shared at bootstrap.
    * @throws {DeveloperError} `leyyo.core.pool.attach-in-construction`,
    * `leyyo.core.pool.attach-from-package` (`attachGuard`), `leyyo.sql.knex.missing-options`
-   * without `.database(...)`, `leyyo.sql.knex.attached`, `leyyo.sql.knex.duplicate-name`,
+   * without `.configure(...)`, `leyyo.sql.knex.attached`, `leyyo.sql.knex.duplicate-name`,
    * `leyyo.sql.invalid-name`.
    */
   attach(): SqlKnex {
     this._assertOpen();
-    attachGuard.check({ kind: 'knex', name: this._name ?? 'default', owner: '@leyyo/sql-knex' });
-    const ref = this._options.database;
-    if (ref === undefined) {
+    attachGuard.check({ kind: 'knex', name: this._name, owner: '@leyyo/sql-knex' });
+    const given = this._given;
+    if (given === undefined) {
       throw new DeveloperError(
         'leyyo.sql.knex.missing-options',
-        'A knex setup needs .database(...) before .attach()',
-        { name: this._name ?? 'default', method: 'database' },
+        'A knex setup needs .configure(...) before .attach()',
+        { name: this._name, method: 'configure' },
       );
     }
     this._isUsed = true;
-    const item = new SqlKnex(this._name, ref, this._options.knex ?? {});
+    const item = new SqlKnex(this._name, given, this._native ?? {});
     knexPool.add(this, item);
     return item;
   }
 
-  /**
-   * Stores the options of one setup method.
-   * @throws {DeveloperError} `leyyo.sql.knex.repeated-option`, `leyyo.sql.knex.attached`.
-   */
-  private _set<K extends keyof SqlKnexSetupOptions>(key: K, value: SqlKnexSetupOptions[K]): this {
-    this._assertOpen();
-    if (Object.hasOwn(this._options, key)) {
+  private _assertOnce(value: unknown, method: string): void {
+    if (value !== undefined) {
       throw new DeveloperError(
         'leyyo.sql.knex.repeated-option',
-        `.${key}() can be called once on a knex setup`,
-        { method: key },
+        `.${method}() can be called once on a knex setup`,
+        { method },
       );
     }
-    this._options[key] = value;
-    return this;
   }
 
   private _assertOpen(): void {
@@ -213,18 +216,22 @@ export class SqlKnexSetup {
 const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 
 /**
- * Knex on a SQL connection of `@leyyo/sql`:
- * `SqlKnex.create().database('main').attach()`. On PostgreSQL, MySQL and Oracle (and CockroachDB,
- * YugabyteDB and TiDB of leyyo/newsql-mono) `native` runs its queries on the connection's own pool (`await kx.native('users')`, transactions, streams); on
- * MSSQL and SQLite it only builds them. `execute` runs a query on every driver, through the
- * connection's `execute`, with its error classes.
+ * Knex on a SQL database of a type: `SqlKnex.create().configure('postgres').attach()`. At
+ * bootstrap it loads the type's driver and opens a connection of its own with it, or shares the
+ * connection of an attached one with the same parameters. On PostgreSQL, MySQL and Oracle `native`
+ * runs its queries on the connection's own pool (`await kx.native('users')`, transactions,
+ * streams); on MSSQL and SQLite it only builds them. `execute` runs a query on every type, through
+ * the connection's `execute`, with its error classes.
  */
 export class SqlKnex {
   /** The name of the knex, unique among the knexes of the process. */
   readonly name: string;
-  private readonly _ref: SqlKnexRef;
-  private readonly _options: SqlKnexOptions;
-  private _database: SqlDatabase | undefined;
+  /** The database type, e.g. `postgres`. */
+  readonly type: string;
+  private readonly _given: SqlKnexGiven;
+  private readonly _options: SqlKnexNative;
+  private _database: SqlBase | undefined;
+  private _isOwned = false;
   private _native: Knex | undefined;
 
   /** The setup of a knex. */
@@ -236,23 +243,21 @@ export class SqlKnex {
    * Created by `SqlKnexSetup.attach()`; never call it yourself.
    * @throws {DeveloperError} `leyyo.sql.invalid-name`.
    */
-  constructor(name: string | undefined, ref: SqlKnexRef, options: SqlKnexOptions) {
-    const given = name ?? 'default';
-    if (!NAME.test(given)) {
-      throw new DeveloperError('leyyo.sql.invalid-name', 'A knex name is kebab-case', {
-        name: given,
-      });
+  constructor(name: string, given: SqlKnexGiven, options: SqlKnexNative) {
+    if (!NAME.test(name)) {
+      throw new DeveloperError('leyyo.sql.invalid-name', 'A knex name is kebab-case', { name });
     }
-    this.name = given;
-    this._ref = ref;
+    this.name = name;
+    this.type = given.type;
+    this._given = given;
     this._options = options;
   }
 
   /**
-   * The SQL connection of the knex.
+   * The SQL connection of the knex: its own, or the attached one it shares.
    * @throws {DeveloperError} `leyyo.sql.knex.not-resolved` before bootstrap.
    */
-  get database(): SqlDatabase {
+  get database(): SqlBase {
     if (this._database === undefined) {
       throw new DeveloperError(
         'leyyo.sql.knex.not-resolved',
@@ -263,31 +268,25 @@ export class SqlKnex {
     return this._database;
   }
 
+  /** Whether the knex opened its connection itself, instead of sharing an attached one. */
+  get isOwned(): boolean {
+    return this._isOwned;
+  }
+
   /**
    * The knex instance, created on first use once the connection is open.
    * @throws {DeveloperError} `leyyo.sql.knex.not-resolved` before bootstrap,
-   * `leyyo.sql.not-connected` while the connection is closed, `leyyo.sql.knex.unknown-client` for
-   * a driver without a knex client.
+   * `leyyo.sql.not-open` while the connection is closed.
    */
   get native(): Knex {
     if (this._native === undefined) {
       const database = this.database;
-      const tech = database.tech;
-      const client = this._options.client ?? CLIENTS[tech];
-      if (client === undefined) {
-        throw new DeveloperError(
-          'leyyo.sql.knex.unknown-client',
-          'No knex client is known for this driver; give one in .knex({ client })',
-          { name: this.name, tech },
-        );
-      }
-      const pool = POOLED.has(tech)
-        ? { connectionPool: database.native as Knex.ConnectionPool }
-        : {};
+      const { entry } = this._given;
+      const pool = entry.isPooled ? { connectionPool: database.native as Knex.ConnectionPool } : {};
       this._native = knex({
-        useNullAsDefault: tech === 'sqlite',
+        useNullAsDefault: entry.client === 'better-sqlite3',
         ...this._options,
-        client,
+        client: this._options.client ?? entry.client,
         ...pool,
       });
     }
@@ -313,27 +312,72 @@ export class SqlKnex {
   }
 
   /**
-   * Finds the SQL connection; `SqlKnexHost` calls it at bootstrap.
-   * @throws {DeveloperError} `leyyo.sql.not-found` for a name without a connection,
-   * `leyyo.sql.knex.not-a-database` for a token or an object that is not a SQL connection.
+   * Loads the driver of the type and makes the connection: an attached connection of the driver
+   * with the same parameters (options and `.native(...)`) is shared, otherwise the knex opens one
+   * of its own. `SqlKnexHost` calls it at bootstrap, after the config is loaded.
+   * @throws {DeveloperError} `leyyo.sql.knex.missing-driver` when the driver is not installed,
+   * `leyyo.sql.ambiguous-share` when several attached connections match, the errors of the
+   * driver's config and of its connect.
    */
-  resolve(): void {
+  async resolve(): Promise<void> {
     if (this._database !== undefined) {
       return;
     }
-    if (typeof this._ref === 'string') {
-      this._database = sqls.get(this._ref);
-      return;
-    }
-    const value: unknown = this._ref instanceof Token ? container.get(this._ref) : this._ref;
-    if (!(value instanceof SqlDatabase)) {
+    const { type, entry, options } = this._given;
+    let driver;
+    try {
+      driver = await entry.load();
+    } catch (e) {
       throw new DeveloperError(
-        'leyyo.sql.knex.not-a-database',
-        'A knex was given something that is not a SQL connection',
-        { name: this.name, ...(this._ref instanceof Token ? { token: this._ref.toString() } : {}) },
+        'leyyo.sql.knex.missing-driver',
+        `The knex type ${type} needs ${entry.packageName}; install it`,
+        {
+          name: this.name,
+          type,
+          packageName: entry.packageName,
+          reason: e instanceof Error ? e.message : String(e),
+        },
       );
     }
-    this._database = value;
+    const own = driver
+      .create(this.name)
+      .configure(options ?? entry.config)
+      .$leyyo.build();
+    const wanted = own.$leyyo.options();
+    const matches = sqls
+      .list()
+      .filter(
+        (d) =>
+          d.constructor === own.constructor &&
+          isDeepStrictEqual(d.$leyyo.options(), wanted) &&
+          d.$leyyo.library === undefined,
+      );
+    if (matches.length > 1) {
+      throw new DeveloperError(
+        'leyyo.sql.ambiguous-share',
+        'Several SQL connections have the parameters of this knex',
+        { name: this.name, connections: matches.map((d) => d.name) },
+      );
+    }
+    const shared = matches[0];
+    if (shared !== undefined) {
+      this._database = shared;
+      logger.named(this).info('A knex shares a SQL connection', {
+        knex: this.name,
+        connection: shared.name,
+      });
+      return;
+    }
+    await own.connect();
+    this._database = own;
+    this._isOwned = true;
+  }
+
+  /** Closes the connection the knex owns; a shared one is closed by its own lifecycle. */
+  async close(): Promise<void> {
+    if (this._isOwned) {
+      await this._database?.close();
+    }
   }
 
   /** The statements of a query in the database's own placeholders. */

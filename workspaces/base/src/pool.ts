@@ -1,11 +1,11 @@
 import { DeveloperError } from '@leyyo/core';
-import type { SqlDatabase } from './database.ts';
+import { SQL_DEFAULT_NAME, type SqlBase } from './base.ts';
 
 /**
  * A class of SQL connections, abstract ones included. Only its prototype and name are needed, so
  * classes with a protected constructor (every driver) fit too.
  */
-export interface SqlDatabaseClass<D extends SqlDatabase> {
+export interface SqlBaseClass<D extends SqlBase> {
   /** The prototype every connection of the class has. */
   readonly prototype: D;
   /** The class name, for messages. */
@@ -15,39 +15,36 @@ export interface SqlDatabaseClass<D extends SqlDatabase> {
 /** The SQL connections of the process, by name. */
 export interface SqlPool {
   /**
-   * The connection of the name (`default` when none is given).
+   * The connection of the name (`main` when none is given).
    * @throws {DeveloperError} `leyyo.sql.not-found` when there is none.
    */
-  get(name?: string): SqlDatabase;
+  get(name?: string): SqlBase;
   /**
-   * The connection of the name, typed by its class (`default` when no name is given).
+   * The connection of the name, typed by its class (`main` when no name is given).
    * @throws {DeveloperError} `leyyo.sql.not-found` when there is none, `leyyo.sql.wrong-class`
    * when it is of another class.
    */
-  get<D extends SqlDatabase>(cls: SqlDatabaseClass<D>, name?: string): D;
+  get<D extends SqlBase>(cls: SqlBaseClass<D>, name?: string): D;
   /** The connection of the name, or `undefined`. */
-  find(name?: string): SqlDatabase | undefined;
+  find(name?: string): SqlBase | undefined;
   /** Every connection, in the order they were attached. */
-  list(): SqlDatabase[];
+  list(): SqlBase[];
   /** Only for tests: forgets every connection and setup without closing them. */
   $testReset(): void;
 }
 
 /** The pool with the methods the package uses itself; not exported from the package. */
 export class SqlPoolImpl implements SqlPool {
-  private readonly _databases = new Map<string, SqlDatabase>();
+  private readonly _databases = new Map<string, SqlBase>();
   private readonly _pending = new Set<object>();
 
   /** The connection of the name. */
-  get(name?: string): SqlDatabase;
+  get(name?: string): SqlBase;
   /** The connection of the name, typed by its class. */
-  get<D extends SqlDatabase>(cls: SqlDatabaseClass<D>, name?: string): D;
-  get<D extends SqlDatabase>(
-    clsOrName?: string | SqlDatabaseClass<D>,
-    name?: string,
-  ): SqlDatabase | D {
+  get<D extends SqlBase>(cls: SqlBaseClass<D>, name?: string): D;
+  get<D extends SqlBase>(clsOrName?: string | SqlBaseClass<D>, name?: string): SqlBase | D {
     const cls = typeof clsOrName === 'string' ? undefined : clsOrName;
-    const given = (typeof clsOrName === 'string' ? clsOrName : name) ?? 'default';
+    const given = (typeof clsOrName === 'string' ? clsOrName : name) ?? SQL_DEFAULT_NAME;
     const found = this._databases.get(given);
     if (found === undefined) {
       throw new DeveloperError('leyyo.sql.not-found', 'No SQL connection of this name', {
@@ -64,11 +61,11 @@ export class SqlPoolImpl implements SqlPool {
     return found;
   }
 
-  find(name = 'default'): SqlDatabase | undefined {
+  find(name = SQL_DEFAULT_NAME): SqlBase | undefined {
     return this._databases.get(name);
   }
 
-  list(): SqlDatabase[] {
+  list(): SqlBase[] {
     return [...this._databases.values()];
   }
 
@@ -82,11 +79,16 @@ export class SqlPoolImpl implements SqlPool {
     this._pending.add(setup);
   }
 
+  /** Forgets a setup that was built outside the pool (`SqlSetup.$leyyo.build()`). */
+  untrack(setup: object): void {
+    this._pending.delete(setup);
+  }
+
   /**
    * Adds an attached connection.
    * @throws {DeveloperError} `leyyo.sql.duplicate-name`.
    */
-  add(setup: object, database: SqlDatabase): void {
+  add(setup: object, database: SqlBase): void {
     this._pending.delete(setup);
     if (this._databases.has(database.name)) {
       throw new DeveloperError(

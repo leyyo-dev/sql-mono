@@ -4,7 +4,7 @@ import {
   SqlConstraintError,
   SqlQueryError,
   SqlUnavailableError,
-  type SqlDatabase,
+  type SqlBase,
   type SqlParams,
 } from '@leyyo/sql';
 
@@ -30,7 +30,7 @@ export interface SqlSuiteDialect {
 /** What the suite runs on. */
 export interface SqlSuiteTarget {
   /** Creates an attached, unopened connection; the name is unique per call. */
-  readonly attach: (name: string) => SqlDatabase;
+  readonly attach: (name: string) => SqlBase;
   /** The statements of the database. */
   readonly dialect: SqlSuiteDialect;
 }
@@ -44,7 +44,7 @@ export function sqlSuite(file: number, target: SqlSuiteTarget): void {
   const suffix = `${String(process.pid)}-${String(Date.now())}`;
   const table = `leyyo_suite_${suffix.replace('-', '_')}`;
   const { dialect } = target;
-  let db: SqlDatabase;
+  let db: SqlBase;
 
   beforeAll(async () => {
     db = target.attach(`suite-${suffix}`);

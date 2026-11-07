@@ -30,20 +30,35 @@ The MySQL (and MariaDB) driver of `@leyyo/sql`, on `mysql2`. Applications import
 promise API of mysql2) from here and never install it themselves.
 
 ```ts
-import { MysqlDatabase } from '@leyyo/sql-mysql';
+import { SQL_MYSQL_CONFIG, SqlMysql } from '@leyyo/sql-mysql';
 
-const main = MysqlDatabase.create()
-  .sql({ host, port: 3306, database, user, password, pool: { max: 20 }, ssl: true })
-  .mysql({ ssl: { rejectUnauthorized: false }, timezone: 'Z' }) // mysql2's own pool options
+const main = SqlMysql.create()
+  .configure(SQL_MYSQL_CONFIG) // SQL_MYSQL_*
+  .native({ ssl: { rejectUnauthorized: false }, timezone: 'Z' }) // mysql2's own pool options
   .attach();
 
 await main.execute('UPDATE users SET name = ? WHERE id = ?', ['Ada', 7]);
 await main.execute('UPDATE users SET name = :name WHERE id = :id', { id: 7, name: 'Ada' });
 ```
 
+| Key                                              | Field                |
+| ------------------------------------------------ | -------------------- |
+| `SQL_MYSQL_HOST`                                 | `host`               |
+| `SQL_MYSQL_PORT`                                 | `port`               |
+| `SQL_MYSQL_DATABASE`                             | `database`           |
+| `SQL_MYSQL_USER`                                 | `user`               |
+| `SQL_MYSQL_PASSWORD`                             | `password` (secret)  |
+| `SQL_MYSQL_POOL_MIN`, `_MAX`, `_IDLE_TIMEOUT_MS` | `pool`               |
+| `SQL_MYSQL_CONNECT_TIMEOUT_MS`                   | `connectTimeoutMs`   |
+| `SQL_MYSQL_STATEMENT_TIMEOUT_MS`                 | `statementTimeoutMs` |
+| `SQL_MYSQL_SSL`                                  | `ssl`                |
+
+mysql2 reads no environment variable of its own, so the keys have no aliases. The options are
+the same without a config: `.configure({ host, port: 3306, database, user, password })`.
+
 Parameters are `?` (an array) or `:name` (an object; `namedPlaceholders` is on unless
-`.mysql(...)` turns it off). `native` is mysql2's promise `Pool`; transactions go through it
+`.native(...)` turns it off). `native` is mysql2's promise `Pool`; transactions go through it
 (`main.native.getConnection()`), and `main.mapError(e)` turns its errors into the error classes of
 `@leyyo/sql`. `pool.min` is mysql2's `maxIdle`, `statementTimeoutMs` the `timeout` of every
-`execute`. Where `.mysql(...)` and `.sql(...)` set the same option, `.sql(...)` wins and a warning
+`execute`. Where `.native(...)` and the options set the same thing, the options win and a warning
 is logged.

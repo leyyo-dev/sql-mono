@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { config, envSource } from '@leyyo/core';
 import {
   SqlAuthenticationError,
   SqlConstraintError,
@@ -11,32 +12,22 @@ import {
   type SqlServerOptions,
 } from '@leyyo/sql';
 import { sqlSuite } from '@leyyo/sql/testing';
-import { MysqlDatabase } from '@leyyo/sql-mysql';
+import { SqlMysql, SqlMysqlConfig } from '@leyyo/sql-mysql';
 
-// Runs against a real server when MYSQL_URL is set (mysql://user:password@host:port/database);
-// skipped otherwise.
-const url = process.env['MYSQL_URL'];
-
-/** The options of `.sql(...)` from a connection URL. */
-function optionsOf(value: string): SqlServerOptions {
-  const parsed = new URL(value);
-  return {
-    host: parsed.hostname,
-    ...(parsed.port === '' ? {} : { port: Number(parsed.port) }),
-    database: parsed.pathname.slice(1),
-    user: decodeURIComponent(parsed.username),
-    password: decodeURIComponent(parsed.password),
-  };
-}
+// Runs against a real server when SQL_MYSQL_HOST is set, with the other SQL_MYSQL_* keys of its
+// config; skipped otherwise.
+const isSet = process.env['SQL_MYSQL_HOST'] !== undefined;
 
 const SQL: SqlServerOptions = { host: 'localhost', database: 'x', user: 'x', password: 'x' };
 
-describe.skipIf(url === undefined)('[2] MySQL server', () => {
+describe.skipIf(!isSet)('[2] MySQL server', () => {
+  beforeAll(() => {
+    config.load({ sources: [envSource()] });
+  });
+
   sqlSuite(2, {
-    attach: (name) =>
-      MysqlDatabase.create(name)
-        .sql(optionsOf(url ?? ''))
-        .attach(),
+    // The suite names its connections; the values come from the loaded config.
+    attach: (name) => SqlMysql.create(name).configure(config.get(SqlMysqlConfig)).attach(),
     dialect: {
       create: (t) => `CREATE TABLE ${t} (id INT PRIMARY KEY, name VARCHAR(100) NOT NULL UNIQUE)`,
       drop: (t) => `DROP TABLE ${t}`,
@@ -58,7 +49,7 @@ describe('[3.1] error mapping', () => {
     Object.assign(new Error(message), fields);
 
   it('[3.1.1] maps the error numbers of the server', () => {
-    const db = MysqlDatabase.create().sql(SQL).attach();
+    const db = SqlMysql.create().configure(SQL).attach();
     const cases: [number, unknown][] = [
       [1062, SqlConstraintError],
       [1452, SqlConstraintError],
@@ -79,7 +70,7 @@ describe('[3.1] error mapping', () => {
   });
 
   it('[3.1.2] SIGNAL keeps its message; a constraint keeps its name', () => {
-    const db = MysqlDatabase.create().sql(SQL).attach();
+    const db = SqlMysql.create().configure(SQL).attach();
     const raised = db.mapError(mysqlError({ errno: 1644 }, 'stock is too low'), 'order');
     expect(raised).toBeInstanceOf(SqlRaisedError);
     expect(raised.message).toBe('stock is too low');
@@ -97,7 +88,7 @@ describe('[3.1] error mapping', () => {
   });
 
   it('[3.1.3] socket errors and lost connections are SqlUnavailableError', () => {
-    const db = MysqlDatabase.create().sql(SQL).attach();
+    const db = SqlMysql.create().configure(SQL).attach();
     expect(db.mapError(mysqlError({ code: 'ECONNREFUSED' }))).toBeInstanceOf(SqlUnavailableError);
     expect(db.mapError(mysqlError({ code: 'PROTOCOL_CONNECTION_LOST' }))).toBeInstanceOf(
       SqlUnavailableError,
@@ -105,8 +96,8 @@ describe('[3.1] error mapping', () => {
   });
 
   it('[3.1.4] a server that cannot be reached stops connect', async () => {
-    const db = MysqlDatabase.create()
-      .sql({ ...SQL, host: '127.0.0.1', port: 1, connectTimeoutMs: 1000 })
+    const db = SqlMysql.create()
+      .configure({ ...SQL, host: '127.0.0.1', port: 1, connectTimeoutMs: 1000 })
       .attach();
     await expect(db.connect()).rejects.toThrow(SqlUnavailableError);
     expect(db.isConnected).toBe(false);

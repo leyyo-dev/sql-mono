@@ -1,0 +1,35 @@
+import { Config, Field, Host, Port, Secret } from '@leyyo/core';
+import { SqlPoolConfig, type SqlServerOptions } from '@leyyo/sql';
+
+/** The FQN of `SqlMssqlConfig`, its token in `.configure(...)`. */
+export const SQL_MSSQL_CONFIG = 'leyyo.sql.mssql.SqlMssqlConfig';
+
+/** The options of an MSSQL connection. */
+export type SqlMssqlOptions = SqlServerOptions;
+
+/**
+ * The config of an MSSQL connection, `SQL_MSSQL_*`, read only when a connection uses it
+ * (`.configure(SQL_MSSQL_CONFIG)`). mssql reads no environment variable of its own, so there are
+ * no aliases.
+ */
+@Config(SQL_MSSQL_CONFIG, { prefix: 'SQL_MSSQL', onDemand: true })
+export class SqlMssqlConfig implements SqlMssqlOptions {
+  /** `SQL_MSSQL_HOST`. */
+  @Field('text') @Host() host!: string;
+  /** `SQL_MSSQL_PORT`. */
+  @Field('integer | undefined') @Port() port: number | undefined;
+  /** `SQL_MSSQL_DATABASE`. */
+  @Field('text') database!: string;
+  /** `SQL_MSSQL_USER`. */
+  @Field('text') user!: string;
+  /** `SQL_MSSQL_PASSWORD`. */
+  @Field('text') @Secret() password!: string;
+  /** `SQL_MSSQL_POOL_MIN`, `_POOL_MAX`, `_POOL_IDLE_TIMEOUT_MS`. */
+  @Field(SqlPoolConfig) pool!: SqlPoolConfig;
+  /** `SQL_MSSQL_CONNECT_TIMEOUT_MS`. */
+  @Field('integer | undefined') connectTimeoutMs: number | undefined;
+  /** `SQL_MSSQL_STATEMENT_TIMEOUT_MS`. */
+  @Field('integer | undefined') statementTimeoutMs: number | undefined;
+  /** `SQL_MSSQL_SSL`. */
+  @Field('boolean | undefined') ssl: boolean | undefined;
+}

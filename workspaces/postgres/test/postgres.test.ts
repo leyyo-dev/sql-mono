@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { config, envSource } from '@leyyo/core';
 import {
   SqlAuthenticationError,
   SqlConstraintError,
@@ -11,32 +12,22 @@ import {
   type SqlServerOptions,
 } from '@leyyo/sql';
 import { sqlSuite } from '@leyyo/sql/testing';
-import { PostgresDatabase } from '@leyyo/sql-postgres';
+import { SqlPostgres, SqlPostgresConfig } from '@leyyo/sql-postgres';
 
-// Runs against a real server when POSTGRES_URL is set
-// (postgres://user:password@host:port/database); skipped otherwise.
-const url = process.env['POSTGRES_URL'];
-
-/** The options of `.sql(...)` from a connection URL. */
-function optionsOf(value: string): SqlServerOptions {
-  const parsed = new URL(value);
-  return {
-    host: parsed.hostname,
-    ...(parsed.port === '' ? {} : { port: Number(parsed.port) }),
-    database: parsed.pathname.slice(1),
-    user: decodeURIComponent(parsed.username),
-    password: decodeURIComponent(parsed.password),
-  };
-}
+// Runs against a real server when SQL_POSTGRES_HOST is set, with the other SQL_POSTGRES_* keys of its
+// config; skipped otherwise.
+const isSet = process.env['SQL_POSTGRES_HOST'] !== undefined || process.env['PGHOST'] !== undefined;
 
 const SQL: SqlServerOptions = { host: 'localhost', database: 'x', user: 'x', password: 'x' };
 
-describe.skipIf(url === undefined)('[2] PostgreSQL server', () => {
+describe.skipIf(!isSet)('[2] PostgreSQL server', () => {
+  beforeAll(() => {
+    config.load({ sources: [envSource()] });
+  });
+
   sqlSuite(2, {
-    attach: (name) =>
-      PostgresDatabase.create(name)
-        .sql(optionsOf(url ?? ''))
-        .attach(),
+    // The suite names its connections; the values come from the loaded config.
+    attach: (name) => SqlPostgres.create(name).configure(config.get(SqlPostgresConfig)).attach(),
     dialect: {
       create: (t) => `CREATE TABLE ${t} (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)`,
       drop: (t) => `DROP TABLE ${t}`,
@@ -58,7 +49,7 @@ describe('[3.1] error mapping', () => {
     Object.assign(new Error('pg failed'), fields);
 
   it('[3.1.1] maps SQLSTATE codes and their classes', () => {
-    const db = PostgresDatabase.create().sql(SQL).attach();
+    const db = SqlPostgres.create().configure(SQL).attach();
     const cases: [string, unknown][] = [
       ['23505', SqlConstraintError],
       ['23503', SqlConstraintError],
@@ -79,7 +70,7 @@ describe('[3.1] error mapping', () => {
   });
 
   it('[3.1.2] RAISE EXCEPTION keeps its message; a constraint keeps its name', () => {
-    const db = PostgresDatabase.create().sql(SQL).attach();
+    const db = SqlPostgres.create().configure(SQL).attach();
     const raised = db.mapError(
       Object.assign(new Error('stock is too low'), { code: 'P0001' }),
       'order',
@@ -91,7 +82,7 @@ describe('[3.1] error mapping', () => {
   });
 
   it('[3.1.3] socket errors and broken connections are SqlUnavailableError', () => {
-    const db = PostgresDatabase.create().sql(SQL).attach();
+    const db = SqlPostgres.create().configure(SQL).attach();
     expect(db.mapError(pgError({ code: 'ECONNREFUSED' }))).toBeInstanceOf(SqlUnavailableError);
     expect(db.mapError(new Error('Connection terminated unexpectedly'))).toBeInstanceOf(
       SqlUnavailableError,
@@ -99,8 +90,8 @@ describe('[3.1] error mapping', () => {
   });
 
   it('[3.1.4] a server that cannot be reached stops connect', async () => {
-    const db = PostgresDatabase.create()
-      .sql({ ...SQL, host: '127.0.0.1', port: 1, connectTimeoutMs: 1000 })
+    const db = SqlPostgres.create()
+      .configure({ ...SQL, host: '127.0.0.1', port: 1, connectTimeoutMs: 1000 })
       .attach();
     await expect(db.connect()).rejects.toThrow(SqlUnavailableError);
     expect(db.isConnected).toBe(false);

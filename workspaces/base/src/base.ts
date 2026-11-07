@@ -1,4 +1,4 @@
-import { BaseError, DeveloperError } from '@leyyo/core';
+import { BaseError, config, DeveloperError, type ConfigClass, type ConfigRef } from '@leyyo/core';
 import {
   SqlDatabaseError,
   SqlRaisedError,
@@ -23,23 +23,63 @@ export interface SqlResult<R = Record<string, unknown>> {
 
 const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 
+/** The name of a connection created without one. */
+export const SQL_DEFAULT_NAME = 'main';
+
 /**
- * A named connection to a SQL database, usually a pool. Drivers extend it; the lifecycle opens it
- * at bootstrap and closes it at shutdown.
+ * Where a connection takes its settings from, given by its setup: the options themselves, or the
+ * config section to read them from at bootstrap.
  */
-export abstract class SqlDatabase<N = unknown> {
+export type SqlSettings<O extends object, C extends object> =
+  | { readonly options: O }
+  | {
+      /** What `.configure(...)` was given. */
+      readonly ref: ConfigRef<C>;
+      /** The driver's own config class, which the reference must name. */
+      readonly own: ConfigClass<C>;
+      /** The section read: the driver's own, or its fork for a named connection. */
+      readonly section: ConfigClass<C>;
+    };
+
+/**
+ * What only the packages of leyyo use of a connection (`nam.1.6`), e.g. `@leyyo/sql-knex` to
+ * share an attached connection.
+ * @internal
+ */
+export interface SqlBaseLeyyo<O> {
+  /** The options of the connection, read from its config on the first call (after the load). */
+  options(): O;
+  /** What `.native(...)` gave the driver; `undefined` without it. */
+  readonly library: unknown;
+}
+
+/**
+ * A named connection to a SQL database, usually a pool. Drivers extend it with the type of their
+ * library's client (`N`), their options interface (`O`) and their config interface (`C`, the
+ * options by default); the lifecycle opens it at bootstrap and closes it at shutdown.
+ */
+export abstract class SqlBase<N = unknown, O extends object = object, C extends object = O> {
   /** The name of the connection, unique among the SQL connections of the process. */
   readonly name: string;
   /** The driver, e.g. `postgres`. */
   readonly tech: string;
   private _native: N | undefined;
+  private readonly _settings: SqlSettings<O, C>;
+  private readonly _libraryGiven: unknown;
+  private _resolved: O | undefined;
+  private _leyyo: SqlBaseLeyyo<O> | undefined;
 
   /**
-   * Takes the driver and the name.
+   * Takes the driver, the name, where the settings come from and what `.native(...)` gave.
    * @throws {DeveloperError} `leyyo.sql.invalid-name`.
    */
-  protected constructor(tech: string, name: string | undefined) {
-    const given = name ?? 'default';
+  protected constructor(
+    tech: string,
+    name: string | undefined,
+    settings: SqlSettings<O, C>,
+    library?: unknown,
+  ) {
+    const given = name ?? SQL_DEFAULT_NAME;
     if (!NAME.test(given)) {
       throw new DeveloperError('leyyo.sql.invalid-name', 'A SQL connection name is kebab-case', {
         name: given,
@@ -47,16 +87,27 @@ export abstract class SqlDatabase<N = unknown> {
     }
     this.tech = tech;
     this.name = given;
+    this._settings = settings;
+    this._libraryGiven = library;
+  }
+
+  /**
+   * The view of the connection for the packages of leyyo.
+   * @internal
+   */
+  get $leyyo(): SqlBaseLeyyo<O> {
+    this._leyyo ??= { options: () => this._options(), library: this._libraryGiven };
+    return this._leyyo;
   }
 
   /**
    * The client of the driver's library (a pool, a database handle), for what Leyyo does not offer.
-   * @throws {DeveloperError} `leyyo.sql.not-connected` before `connect`.
+   * @throws {DeveloperError} `leyyo.sql.not-open` before the connection is open.
    */
   get native(): N {
     if (this._native === undefined) {
       throw new DeveloperError(
-        'leyyo.sql.not-connected',
+        'leyyo.sql.not-open',
         'The native client exists once the connection is open',
         { database: this.name },
       );
@@ -70,15 +121,19 @@ export abstract class SqlDatabase<N = unknown> {
   }
 
   /**
-   * Opens the connection; the lifecycle calls it at bootstrap. Does nothing when it is open.
-   * @throws {SqlUnavailableError} and the other error classes, mapped from the library's error.
+   * Opens the connection; the lifecycle calls it at bootstrap. Does nothing when it is open. A
+   * config section given to `.configure(...)` is read here, after the config is loaded.
+   * @throws {ConfigLoadError} when the section's values are missing or wrong,
+   * {DeveloperError} `leyyo.sql.wrong-config` when the reference names another section,
+   * {SqlUnavailableError} and the other error classes, mapped from the library's error.
    */
   async connect(): Promise<void> {
     if (this._native !== undefined) {
       return;
     }
+    const options = this._options();
     try {
-      this._native = await this.open();
+      this._native = await this.open(options);
     } catch (e) {
       throw this.mapError(e, 'connect');
     }
@@ -186,8 +241,37 @@ export abstract class SqlDatabase<N = unknown> {
     return e instanceof Error ? e.message : undefined;
   }
 
-  /** Creates the client of the library and checks that the database answers. */
-  protected abstract open(): Promise<N>;
+  /**
+   * The options of a config: the config itself by default, since the config class implements the
+   * options interface (`C` = `O`). A driver whose config differs (`dsr.3.5`) turns it here.
+   */
+  protected toOptions(values: C): O {
+    return values as unknown as O;
+  }
+
+  /** The options, resolved once. */
+  private _options(): O {
+    this._resolved ??= this._optionsOf(this._settings);
+    return this._resolved;
+  }
+
+  private _optionsOf(settings: SqlSettings<O, C>): O {
+    if ('options' in settings) {
+      return settings.options;
+    }
+    const named = config.classOf(settings.ref);
+    if (named !== settings.own) {
+      throw new DeveloperError(
+        'leyyo.sql.wrong-config',
+        `.configure(...) of a ${this.tech} connection takes its own config, ${settings.own.name}`,
+        { database: this.name, expected: settings.own.name, actual: named.name },
+      );
+    }
+    return this.toOptions(config.get(settings.section));
+  }
+
+  /** Creates the client of the library from the options and checks that the database answers. */
+  protected abstract open(options: O): Promise<N>;
   /** Closes the client of the library. */
   protected abstract shut(native: N): Promise<void>;
   /** Runs one statement. */

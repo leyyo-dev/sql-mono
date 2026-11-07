@@ -26,7 +26,7 @@ type KnexAccessorDecorator = <This>(
 
 /**
  * Injects a knex of the pool, read on every access, so the order of setup and bootstrap does not
- * matter: `@InjectKnex('reports') accessor kx!: SqlKnex`. Without a name it is `default`; a
+ * matter: `@InjectKnex('reports') accessor kx!: SqlKnex`. Without a name it is `main`; a
  * missing knex throws on access.
  */
 export const InjectKnex = injectKnexDef.factory((name?: string): KnexAccessorDecorator => {

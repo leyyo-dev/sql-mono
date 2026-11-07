@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { SqlRaisedError, sqls } from '@leyyo/sql';
+import { config } from '@leyyo/core';
+import { SqlHost, SqlRaisedError, sqls } from '@leyyo/sql';
 import { sqlSuite } from '@leyyo/sql/testing';
-import { SqliteDatabase } from '@leyyo/sql-sqlite';
+import { SQL_SQLITE_CONFIG, SqlSqlite } from '@leyyo/sql-sqlite';
 
 // SQLite runs in memory, so the shared suite always runs.
 sqlSuite(2, {
-  attach: (name) => SqliteDatabase.create(name).sql({ file: ':memory:' }).attach(),
+  attach: (name) => SqlSqlite.create(name).configure({ file: ':memory:' }).attach(),
   dialect: {
     create: (t) => `CREATE TABLE ${t} (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)`,
     drop: (t) => `DROP TABLE ${t}`,
@@ -19,10 +20,11 @@ sqlSuite(2, {
 describe('[3.1] SQLite', () => {
   afterEach(() => {
     sqls.$testReset();
+    config.$testReset();
   });
 
   it('[3.1.1] takes named parameters', async () => {
-    const db = SqliteDatabase.create('named').sql({ file: ':memory:' }).attach();
+    const db = SqlSqlite.create('named').configure({ file: ':memory:' }).attach();
     await db.connect();
     const result = await db.execute<{ total: number }>('SELECT :a + :b AS total', { a: 1, b: 2 });
     expect(result.rows).toEqual([{ total: 3 }]);
@@ -30,7 +32,7 @@ describe('[3.1] SQLite', () => {
   });
 
   it('[3.1.2] RAISE in a trigger is SqlRaisedError with its message', async () => {
-    const db = SqliteDatabase.create('raised').sql({ file: ':memory:' }).attach();
+    const db = SqlSqlite.create('raised').configure({ file: ':memory:' }).attach();
     await db.connect();
     await db.execute('CREATE TABLE t (n INTEGER)');
     await db.execute(
@@ -43,5 +45,23 @@ describe('[3.1] SQLite', () => {
     expect(error).toBeInstanceOf(SqlRaisedError);
     expect((error as SqlRaisedError).message).toBe('n is negative');
     await db.close();
+  });
+
+  it('[3.1.3] reads SQL_SQLITE_* through its config at bootstrap', async () => {
+    const db = SqlSqlite.create().configure(SQL_SQLITE_CONFIG).attach();
+    const reports = SqlSqlite.create('reports').configure(SQL_SQLITE_CONFIG).attach();
+    const values: Record<string, string> = {
+      SQL_SQLITE_FILE: ':memory:',
+      SQL_SQLITE_REPORTS_FILE: ':memory:',
+      SQL_SQLITE_REPORTS_IS_READ_ONLY: 'true',
+    };
+    config.load({
+      sources: [{ name: 'env', keys: () => Object.keys(values), get: (key) => values[key] }],
+    });
+    const host = new SqlHost();
+    await host.connect();
+    expect((await db.execute<{ one: number }>('SELECT 1 AS one')).rows).toEqual([{ one: 1 }]);
+    expect(reports.isConnected).toBe(true);
+    await host.close();
   });
 });

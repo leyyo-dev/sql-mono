@@ -16,7 +16,7 @@ describe('[6.1] metrics', () => {
     const service = new MetricsService();
     sqlMetrics.attach(service);
     sqlMetrics.attach(service);
-    const db = FakeDatabase.create('main').sql({ file: ':memory:' }).attach();
+    const db = FakeDatabase.create('main').configure({ file: ':memory:' }).attach();
     await db.connect();
     await db.execute('SELECT 1');
     await db.execute('SELECT 2');

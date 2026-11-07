@@ -28,9 +28,14 @@ The code rules of leyyo/common-mono's `CONTRIBUTING.md` apply here as they are: 
 every export, `.ts` extensions in relative imports, `import type`, full strictness, no `any`,
 standard TC39 decorators, `@leyyo/core` imported first.
 
-- SQL databases are not providers (`prv.6.1`): a driver extends `SqlDatabase`, its setup
-  `SqlSetup`; `.attach()` adds the connection to the pool (`sqls.get(name)`, `@InjectSql`), and
-  `SqlHost` opens and closes them with the lifecycle.
+- SQL databases are not providers (`prv.6.1`); the drivers follow the leyyo `dsr` rule. A driver
+  `Sql{Driver}` extends `SqlBase<N, O, C>`, its setup `Sql{Driver}Setup` extends `SqlSetup`; it
+  has an options type `Sql{Driver}Options`, an on-demand config class `Sql{Driver}Config`
+  (`SQL_{DRIVER}_*`, the library's own variables as `@Alias`es, never for secrets) and its FQN
+  `SQL_{DRIVER}_CONFIG`. `.configure(...)` takes the options or the config, `.native(...)` the
+  library's own options; `.attach()` adds the connection to the pool (`sqls.get(name)`, `main`
+  without a name, `@InjectSql`), and `SqlHost` reads the config and opens and closes the
+  connections with the lifecycle.
 - A driver maps the errors of its library to the error classes of `@leyyo/sql` in `errorClassOf`.
 - Every package registers itself with `packageGuard` in `src/guard.ts`, the first import of its
   `index.ts`.
@@ -41,14 +46,14 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - Vitest; tests live in each package's `test/` folder as `*.test.ts`, with hierarchical ids.
 - Test runs are quiet: console output shows only for failing tests.
 - Every driver runs the shared suite of `@leyyo/sql/testing` (`sqlSuite`). SQLite runs it always,
-  in memory; the server drivers run it when their URL is set and are skipped otherwise:
-  `POSTGRES_URL`, `MYSQL_URL`, `MSSQL_URL`, `ORACLE_URL`, each
-  `{scheme}://user:password@host:port/database` (the service name for Oracle). Oracle runs in thin
-  mode, or in thick mode when `ORACLE_CLIENT_DIR` names the folder of Instant Client. The knex
-  tests run on the same URLs.
-- A local run, in throwaway containers:
-  `postgres:16-alpine`, `mysql:8.4`, `mcr.microsoft.com/mssql/server:2022-latest` (amd64) and
-  `gvenzl/oracle-free:23-slim`.
+  in memory; the server drivers run it through their own config when its host is set and are
+  skipped otherwise: `SQL_POSTGRES_HOST` (or `PGHOST`), `SQL_MYSQL_HOST`, `SQL_MSSQL_HOST`,
+  `SQL_ORACLE_HOST` (or `SQL_ORACLE_CONNECT_STRING`), with the other `SQL_{DRIVER}_*` keys of the
+  driver's README. Oracle runs in thin mode, or in thick mode when `SQL_ORACLE_LIB_DIR` names the
+  folder of Instant Client. The live knex tests read the same keys, through the drivers'
+  configs.
+- A local run, on the containers of `~/projects/manage/docker/README.md`, whose Env blocks give
+  the variables: `my-postgres`, `my-mysql`, `my-mssql` (SQL Server 2025, amd64) and `my-oracle`.
 
 ## Before committing
 

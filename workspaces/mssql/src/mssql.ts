@@ -1,8 +1,8 @@
 import { logger } from '@leyyo/core';
 import {
   SqlAuthenticationError,
+  SqlBase,
   SqlConstraintError,
-  SqlDatabase,
   SqlDeadlockError,
   SqlQueryError,
   SqlRaisedError,
@@ -11,28 +11,22 @@ import {
   type SqlErrorClass,
   type SqlParams,
   type SqlResult,
-  type SqlServerOptions,
-  type SqlSetupOptions,
+  type SqlSettings,
 } from '@leyyo/sql';
 import mssql from 'mssql';
 import type { config as MssqlConfig, ConnectionPool } from 'mssql';
+import { SqlMssqlConfig, type SqlMssqlOptions } from './config.ts';
 
-/** Options an MSSQL setup collects, by setup method. */
-export interface MssqlSetupOptions extends SqlSetupOptions<SqlServerOptions> {
-  readonly mssql?: Partial<MssqlConfig>;
-}
-
-/** The setup of `MssqlDatabase`: `.sql(...)`, `.mssql(...)`, `.attach()`. */
-export class MssqlSetup extends SqlSetup<MssqlDatabase, SqlServerOptions, MssqlSetupOptions> {
-  /**
-   * The config of mssql (`options.instanceName`, `options.trustServerCertificate`,
-   * `authentication`, ...). Where `.sql(...)` sets the same thing, `.sql(...)` wins and a warning
-   * is logged at attach.
-   */
-  mssql(options: Partial<MssqlConfig>): this {
-    return this.set('mssql', options);
-  }
-}
+/**
+ * The setup of `SqlMssql`: `.configure(...)`, `.native(...)` with the config of mssql
+ * (`options.instanceName`, `options.trustServerCertificate`, `authentication`, ...), `.attach()`.
+ */
+export class SqlMssqlSetup extends SqlSetup<
+  SqlMssql,
+  SqlMssqlOptions,
+  SqlMssqlOptions,
+  Partial<MssqlConfig>
+> {}
 
 /** Error numbers of SQL Server. */
 const NUMBERS: Readonly<Record<number, SqlErrorClass>> = {
@@ -93,24 +87,33 @@ const CONSTRAINT_MESSAGES = [/constraint ['"]([^'"]+)['"]/i, /unique index '([^'
 
 /**
  * A Microsoft SQL Server (or Azure SQL) database through an mssql connection pool:
- * `MssqlDatabase.create('main').sql({ host, database, user, password }).attach()`. Parameters are
- * named, `@name` (an object); an array binds `@p0`, `@p1`, ...
+ * `SqlMssql.create().configure(SQL_MSSQL_CONFIG).attach()` reads `SQL_MSSQL_*`,
+ * `.configure({ host, database, user, password })` takes the options. Parameters are named,
+ * `@name` (an object); an array binds `@p0`, `@p1`, ...
  */
-export class MssqlDatabase extends SqlDatabase<ConnectionPool> {
-  private readonly _config: MssqlConfig;
+export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
+  private readonly _library: Partial<MssqlConfig>;
 
   /** The setup of an MSSQL database. */
-  static create(name?: string): MssqlSetup {
-    return new MssqlSetup(name, (o, n) => new MssqlDatabase(n, o));
+  static create(name?: string): SqlMssqlSetup {
+    return new SqlMssqlSetup(
+      name,
+      (settings, n, library) => new SqlMssql(n, settings, library),
+      SqlMssqlConfig,
+    );
   }
 
-  protected constructor(name: string | undefined, options: Readonly<MssqlSetupOptions>) {
-    super('mssql', name);
-    this._config = this._configOf(options);
+  protected constructor(
+    name: string,
+    settings: SqlSettings<SqlMssqlOptions, SqlMssqlOptions>,
+    library: Partial<MssqlConfig> | undefined,
+  ) {
+    super('mssql', name, settings, library);
+    this._library = library ?? {};
   }
 
-  protected async open(): Promise<ConnectionPool> {
-    const pool = new mssql.ConnectionPool(this._config);
+  protected async open(options: SqlMssqlOptions): Promise<ConnectionPool> {
+    const pool = new mssql.ConnectionPool(this._configOf(options));
     // A connection of the pool that breaks emits on the pool; without a listener the process
     // would exit.
     pool.on('error', (e: unknown) => {
@@ -181,11 +184,9 @@ export class MssqlDatabase extends SqlDatabase<ConnectionPool> {
     return undefined;
   }
 
-  /** The config: `.mssql(...)` with the options of `.sql(...)` over it. */
-  private _configOf(options: Readonly<MssqlSetupOptions>): MssqlConfig {
-    const own = options.mssql ?? {};
-    // attach() checks that .sql(...) was called.
-    const sql = options.sql ?? { host: '', database: '', user: '', password: '' };
+  /** The config: `.native(...)` with the options over it. */
+  private _configOf(sql: SqlMssqlOptions): MssqlConfig {
+    const own = this._library;
     const leyyo: Partial<MssqlConfig> = {
       server: sql.host,
       database: sql.database,
@@ -210,7 +211,7 @@ export class MssqlDatabase extends SqlDatabase<ConnectionPool> {
       ...(sql.ssl !== undefined && own.options?.encrypt !== undefined ? ['options.encrypt'] : []),
     ];
     if (overridden.length > 0) {
-      logger.named(this).warn('Options of .mssql(...) are overridden by .sql(...)', {
+      logger.named(this).warn('Options of .native(...) are overridden by the options', {
         database: this.name,
         options: overridden,
       });

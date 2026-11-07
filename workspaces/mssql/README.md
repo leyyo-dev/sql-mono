@@ -30,19 +30,34 @@ The Microsoft SQL Server (and Azure SQL) driver of `@leyyo/sql`, on `mssql` (ted
 Applications import `mssql` from here and never install it themselves.
 
 ```ts
-import { MssqlDatabase } from '@leyyo/sql-mssql';
+import { SQL_MSSQL_CONFIG, SqlMssql } from '@leyyo/sql-mssql';
 
-const main = MssqlDatabase.create()
-  .sql({ host, port: 1433, database, user, password, pool: { max: 20 }, ssl: true })
-  .mssql({ options: { trustServerCertificate: true, instanceName: 'SQLEXPRESS' } }) // mssql's own config
+const main = SqlMssql.create()
+  .configure(SQL_MSSQL_CONFIG) // SQL_MSSQL_*
+  .native({ options: { trustServerCertificate: true, instanceName: 'SQLEXPRESS' } }) // mssql's own config
   .attach();
 
 await main.execute('UPDATE users SET name = @name WHERE id = @id', { id: 7, name: 'Ada' });
 await main.execute('SELECT * FROM users WHERE id = @p0', [7]);
 ```
 
+| Key                                              | Field                |
+| ------------------------------------------------ | -------------------- |
+| `SQL_MSSQL_HOST`                                 | `host`               |
+| `SQL_MSSQL_PORT`                                 | `port`               |
+| `SQL_MSSQL_DATABASE`                             | `database`           |
+| `SQL_MSSQL_USER`                                 | `user`               |
+| `SQL_MSSQL_PASSWORD`                             | `password` (secret)  |
+| `SQL_MSSQL_POOL_MIN`, `_MAX`, `_IDLE_TIMEOUT_MS` | `pool`               |
+| `SQL_MSSQL_CONNECT_TIMEOUT_MS`                   | `connectTimeoutMs`   |
+| `SQL_MSSQL_STATEMENT_TIMEOUT_MS`                 | `statementTimeoutMs` |
+| `SQL_MSSQL_SSL`                                  | `ssl`                |
+
+mssql reads no environment variable of its own, so the keys have no aliases. The options are the
+same without a config: `.configure({ host, port: 1433, database, user, password })`.
+
 Parameters are named, `@name` (an object); an array binds `@p0`, `@p1`, ... A statement that
 returns a record set counts as a read (`affected` is 0). `native` is mssql's `ConnectionPool`;
 transactions, typed inputs and bulk loads go through it, and `main.mapError(e)` turns its errors
-into the error classes of `@leyyo/sql`. `ssl` sets `options.encrypt`. Where `.mssql(...)` and
-`.sql(...)` set the same option, `.sql(...)` wins and a warning is logged.
+into the error classes of `@leyyo/sql`. `ssl` sets `options.encrypt`. Where `.native(...)` and the
+options set the same thing, the options win and a warning is logged.

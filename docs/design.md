@@ -30,16 +30,17 @@ are planned in leyyo/document-mono.
 Databases are not providers (`prv.6.1`): there may be several of a kind and each owns
 connections. sql-mono follows the shape of leyyo/document-mono instead:
 
-| document-mono   | sql-mono      | Role                                                        |
-| --------------- | ------------- | ----------------------------------------------------------- |
-| `DocumentStore` | `SqlDatabase` | abstract base of a connection; drivers extend it            |
-| `DocumentSetup` | `SqlSetup`    | the setup chain, ending with `.attach()`                    |
-| `documents`     | `sqls`        | the pool of attached connections, by name                   |
-| `DocumentHost`  | `SqlHost`     | joins the lifecycle: opens at bootstrap, closes at shutdown |
+| document-mono   | sql-mono   | Role                                                        |
+| --------------- | ---------- | ----------------------------------------------------------- |
+| `DocumentStore` | `SqlBase`  | abstract base of a connection; drivers extend it            |
+| `DocumentSetup` | `SqlSetup` | the setup chain, ending with `.attach()`                    |
+| `documents`     | `sqls`     | the pool of attached connections, by name                   |
+| `DocumentHost`  | `SqlHost`  | joins the lifecycle: opens at bootstrap, closes at shutdown |
 
 The setup keeps the rules of the provider chain where they fit (`prv.7`): a `create(name?)` per
 driver, setup and running in two classes, each setup method called once, a setup attached once,
-a setup never attached stops the start, nothing attached on import.
+a setup never attached stops the start, nothing attached on import. Since 2026-11-08 the drivers
+follow the leyyo `dsr` rule (decision 7).
 
 ## 3. Packages
 
@@ -64,26 +65,30 @@ a setup never attached stops the start, nothing attached on import.
 ## 4. Setup
 
 ```ts
-const main = PostgresDatabase.create()
-  .sql({ host, port, database, user, password, pool: { max: 20 } })
-  .pg({ ssl: { rejectUnauthorized: false } })
+const main = SqlPostgres.create().configure(SQL_POSTGRES_CONFIG).attach(); // SQL_POSTGRES_*
+
+const reports = SqlPostgres.create('reports')
+  .configure({ host, port, database, user, password, pool: { max: 20 } })
+  .native({ ssl: { rejectUnauthorized: false } })
   .attach();
 
-const reports = PostgresDatabase.create('reports').sql({ ... }).attach();
-
-const local = SqliteDatabase.create('cache').sql({ file: './data/cache.db' }).attach();
+const local = SqlSqlite.create('cache').configure({ file: './data/cache.db' }).attach();
 ```
 
 - `create(name?)`: the name is kebab-case and unique among all SQL connections of the process, not
-  only among those of one driver. Without a name it is `default`; a second one without a name is a
-  `DeveloperError`.
-- `.sql(options)`: the Leyyo options, defined on `SqlSetup`, the same type for every server
-  database (section 5).
-- The driver method takes the library's own options as they are (`.pg(...)`, `.mysql(...)`,
-  `.mssql(...)`, `.oracle(...)`); it holds what has no place in the common options. Where both set
-  the same thing, the common options win and the driver warns at startup.
-- `.attach()`: checks the required options, creates the connection, adds it to the pool and
-  returns it. The pool is opened by `SqlHost` at bootstrap; nothing connects before.
+  only among those of one driver. Without a name it is `main`; `create()` and `create('main')` are
+  the same name, and a second one is a `DeveloperError`.
+- `.configure(value)`, required and once: the options (section 5), or the driver's config, given
+  as its FQN (`SQL_POSTGRES_CONFIG`), the class or an arrow returning it. The config is read at
+  bootstrap, after the config is loaded; the reference must name the driver's own config
+  (`leyyo.sql.wrong-config`). A connection named other than `main` reads
+  `SQL_{DRIVER}_{NAME}_*` from a fork of the config that the setup makes for the name.
+- `.native(options)`, optional and once: the library's own options as they are (pg's pool config,
+  mysql2's pool options, mssql's config, `{ pool, client }` of oracledb, `node:sqlite`'s options);
+  it holds what has no place in the options. Where both set the same thing, the options win and
+  the driver warns at startup.
+- `.attach()`: checks that `.configure(...)` was called, creates the connection, adds it to the
+  pool and returns it. The pool is opened by `SqlHost` at bootstrap; nothing connects before.
 
 ## 5. Common options
 
@@ -97,7 +102,7 @@ interface SqlServerOptions {
   pool?: { min?: number; max?: number; idleTimeoutMs?: number };
   connectTimeoutMs?: number;
   statementTimeoutMs?: number;
-  ssl?: boolean; // the details go to the driver method
+  ssl?: boolean; // the details go to `.native(...)`
 }
 
 interface SqlFileOptions {
@@ -106,25 +111,30 @@ interface SqlFileOptions {
 }
 ```
 
-- Server databases (PostgreSQL, MySQL, MSSQL, Oracle) take `SqlServerOptions`; SQLite takes
-  `SqlFileOptions`. Each driver's setup narrows `.sql()` to its own one, so a wrong field is a type
-  error.
+- Each driver has its options type (`SqlPostgresOptions`, ...): the server databases (PostgreSQL,
+  MySQL, MSSQL, Oracle) take `SqlServerOptions`, SQLite `SqlFileOptions`, so a wrong field is a
+  type error.
+- Each driver has its config class, which implements its options: `SqlPostgresConfig` reads
+  `SQL_POSTGRES_HOST`, `SQL_POSTGRES_POOL_MAX`, ... It is an on-demand section, so an application
+  that gives options sets none of its keys. pg's own variables (`PGHOST`, `PGPORT`, `PGDATABASE`,
+  `PGUSER`) are its aliases; secrets have none. The other libraries read no variables of their
+  own. The packages never read `process.env` themselves.
 - Oracle's `database` is the service name; an Easy Connect string or a TNS alias goes to
-  `.oracle({ connectString })` instead, and then `host` and `database` are not required.
-- MSSQL's named instance (`instanceName`) and `trustServerCertificate` go to `.mssql(...)`;
+  `connectString` instead, and then `host` and `database` are not required.
+- MSSQL's named instance (`instanceName`) and `trustServerCertificate` go to `.native(...)`;
   `ssl` sets `options.encrypt`.
-- Oracle runs in oracledb's thin mode, with nothing to install. `.instantClient({ libDir })` switches
-  it to thick mode on Oracle Instant Client, which servers before 12.1 and some features need. The
-  mode belongs to the process: once one connection loads the client every Oracle connection is
-  thick, all name the same folder, and a client cannot be loaded after a thin connection opened.
-- Values come from the application's config; the packages read no environment variables.
+- Oracle runs in oracledb's thin mode, with nothing to install. `libDir` switches it to thick mode
+  on Oracle Instant Client, which servers before 12.1 and some features need; the other options of
+  `initOracleClient` go to `.native({ client })`. The mode belongs to the process: once one
+  connection loads the client every Oracle connection is thick, all name the same folder, and a
+  client cannot be loaded after a thin connection opened.
 
 ## 6. DI and the pool
 
 ```ts
-sqls.get(); // SqlDatabase named `default`; DeveloperError when missing
-sqls.get('reports'); // SqlDatabase named `reports`
-sqls.get(PostgresDatabase, 'reports'); // typed: `native` is pg's Pool; DeveloperError when it is not a PostgresDatabase
+sqls.get(); // SqlBase named `main`; DeveloperError when missing
+sqls.get('reports'); // SqlBase named `reports`
+sqls.get(SqlPostgres, 'reports'); // typed: `native` is pg's Pool; DeveloperError when it is not a SqlPostgres
 sqls.find('reports'); // or undefined
 sqls.list();
 ```
@@ -135,20 +145,21 @@ sqls.list();
   ```ts
   @Injectable()
   class ReportService {
-    @InjectSql('reports') accessor db!: SqlDatabase;
-    @InjectSql(PostgresDatabase, 'reports') accessor pg!: PostgresDatabase; // typed `native`
+    @InjectSql('reports') accessor db!: SqlBase;
+    @InjectSql(SqlPostgres, 'reports') accessor pg!: SqlPostgres; // typed `native`
   }
   ```
-  Without a name it is `default`. A missing connection, or one of another class, is a
+  Without a name it is `main`. A missing connection, or one of another class, is a
   `DeveloperError` on that first access.
-- `SqlHost` is `@Injectable` and joins the application when `@leyyo/sql` is imported: it opens
-  every connection at bootstrap (all at once; one that fails stops the start) and closes them at
+- `SqlHost` is `@Injectable` and joins the application when `@leyyo/sql` is imported: it reads the
+  config of the connections that take one and opens every connection at bootstrap (all at once; one that fails stops the start) and closes them at
   shutdown (one that fails to close does not keep the others open). No signal handlers of its own.
 
 ## 7. The connection
 
 ```ts
-abstract class SqlDatabase<N = unknown> {
+// N: the library's client, O: the options, C: the config (the options by default)
+abstract class SqlBase<N = unknown, O extends object = object, C extends object = O> {
   readonly name: string;
   readonly tech: string; // 'postgres', 'sqlite', ...
   readonly native: N; // pg.Pool, mysql2 Pool, mssql ConnectionPool, oracledb Pool, DatabaseSync
@@ -211,9 +222,9 @@ Each driver has a mapper from its library's errors to these classes; the origina
 
 - `@leyyo/sql/testing` ships the shared suite every driver must pass: setup checks, the pool,
   `execute`, the error classes.
-- SQLite runs it always (in memory). The others run it when their URL is set
-  (`POSTGRES_URL`, `MYSQL_URL`, `MSSQL_URL`, `ORACLE_URL`) and are skipped otherwise; only the
-  tests read the environment.
+- SQLite runs it always (in memory). The others run it through their own config when its host is
+  set (`SQL_POSTGRES_HOST`, `SQL_MYSQL_HOST`, `SQL_MSSQL_HOST`, `SQL_ORACLE_HOST`) and are skipped
+  otherwise.
 
 ## 10. Phases
 
@@ -235,34 +246,50 @@ Taken on 2026-11-01:
    switches the process to thick mode.
 6. **Knex** (2026-11-07). A package of its own, `@leyyo/sql-knex`, built on a connection of the
    pool (section 12).
+7. **The `dsr` rule** (2026-11-08). The drivers are `SqlPostgres`, `SqlMysql`, `SqlMssql`,
+   `SqlOracle`, `SqlSqlite` on `SqlBase<N, O, C>`; `.configure(options | config)` and
+   `.native(...)` replace `.sql(...)` and the method per library (`.pg`, `.mysql`, `.mssql`,
+   `.oracle`, `.instantClient`, `.sqlite`); each driver has its options type, its on-demand
+   config class `SQL_{DRIVER}_*` and its FQN; the default name is `main`; `native` before the
+   connection opens is `leyyo.sql.not-open`. Oracle's `connectString` and `libDir` are options.
+8. **Knex as a virtual layer** (2026-11-08). `SqlKnex.create(name).configure(type, options?)`
+   opens a connection of the type's driver itself, or shares an attached one with the same
+   parameters; `.database(ref)` is gone. The driver's library options are not taken through the
+   knex: an application that needs them attaches the driver itself and the knex shares it. Types
+   are registered in `sqlKnexTypes`, so leyyo/newsql-mono adds its own. MSSQL and SQLite stay
+   query builders.
 
 ## 12. Knex
 
 ```ts
 const kx = SqlKnex.create()
-  .database('main')
-  .knex({ searchPath: ['app'] })
+  .configure('postgres')
+  .native({ searchPath: ['app'] })
   .attach();
 
 await kx.native('users').where({ id: 7 }); // PostgreSQL, MySQL, Oracle: on the connection's pool
-await kx.execute(kx.native('users').where({ id: 7 }).update({ name: 'Ada' })); // every driver
+await kx.execute(kx.native('users').where({ id: 7 }).update({ name: 'Ada' })); // every type
 ```
 
-- `.database(ref)` takes the connection as its name in `sqls`, a DI token or the connection itself
-  (`prv.6.3`); it is resolved at bootstrap by `SqlKnexHost`, so the order of setup does not
-  matter. A missing one stops the start.
-- `.knex(options)` takes knex's own config without `connection` and `pool`; the client follows the
-  connection's `tech` (`pg`, `mysql2`, `mssql`, `oracledb`, `better-sqlite3`) unless it is given.
-  The drivers of leyyo/newsql-mono have their own `tech` and are known too: `cockroachdb` takes
-  knex's `cockroachdb` client, `yugabytedb` the `pg` client and `tidb` the `mysql2` client. Another
-  driver with a `tech` of its own needs `.knex({ client })`, and knex then only builds queries.
+- Knex is a virtual layer over a database type (decision 8): `.configure(type, options?)` takes
+  the type and its driver's options; without options the driver's config is read under the
+  knex's name (`main` → `SQL_POSTGRES_*`, `cache` → `SQL_SQLITE_CACHE_*`). `.native(options)`
+  takes knex's own config without `connection` and `pool`.
+- At bootstrap `SqlKnexHost` loads the type's driver (an optional peer) and builds a connection
+  with it through `SqlSetup.$leyyo.build()`, outside `sqls`; the knex opens it and closes it at
+  shutdown. An attached connection of the same driver with the same parameters (deep-equal
+  options, no `.native(...)`) is shared instead (`dsr.5.5`); two of them stop the start.
+- The types are in a registry, `sqlKnexTypes`: the drivers of this repository are there from the
+  start; another package registers its own (leyyo/newsql-mono's `cockroachdb`, `yugabytedb`,
+  `tidb`) and adds their options to `SqlKnexTypes`. Each entry gives the knex client, whether knex
+  runs on the connection's pool, the FQN of the driver's config and how to load the driver.
 - Knexes have their own pool, `knexes.get(name)`, and `@InjectKnex(name?)`; names are kebab-case,
-  `default` without one.
-- `native` is created on first use, once the connection is open. On PostgreSQL, MySQL and Oracle,
-  and on CockroachDB, YugabyteDB and TiDB (subclasses of the PostgreSQL and MySQL drivers, whose
-  `native` is the same pg or mysql2 pool), it runs on the connection's own pool (knex's `connectionPool`), so `await`, transactions and
-  streams work and the pool stays the connection's: knex never closes it. On MSSQL and SQLite knex
-  cannot take the pool and only builds queries.
-- `execute(query)` runs a query, a raw statement or a schema change on every driver through the
+  `main` without one.
+- `native` is created on first use, once the connection is open. On the pooled types (PostgreSQL,
+  MySQL, Oracle and those registered as pooled) it runs on the connection's own pool (knex's
+  `connectionPool`), so `await`, transactions and streams work and the pool stays the
+  connection's: knex never closes it. On MSSQL and SQLite knex cannot take the pool and only builds
+  queries.
+- `execute(query)` runs a query, a raw statement or a schema change on every type through the
   connection's `execute`, in the database's own placeholders, with the error classes of section 8.
   Errors of `await kx.native(...)` are the library's; `kx.database.mapError(e)` maps them.

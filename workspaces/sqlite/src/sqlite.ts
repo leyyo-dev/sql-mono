@@ -2,34 +2,29 @@ import { DatabaseSync, type DatabaseSyncOptions, type SQLInputValue } from 'node
 import { logger } from '@leyyo/core';
 import {
   SqlAuthenticationError,
+  SqlBase,
   SqlConstraintError,
-  SqlDatabase,
   SqlQueryError,
   SqlRaisedError,
   SqlSetup,
   SqlUnavailableError,
   type SqlErrorClass,
-  type SqlFileOptions,
   type SqlParams,
   type SqlResult,
-  type SqlSetupOptions,
+  type SqlSettings,
 } from '@leyyo/sql';
+import { SqlSqliteConfig, type SqlSqliteOptions } from './config.ts';
 
-/** Options a SQLite setup collects, by setup method. */
-export interface SqliteSetupOptions extends SqlSetupOptions<SqlFileOptions> {
-  readonly sqlite?: DatabaseSyncOptions;
-}
-
-/** The setup of `SqliteDatabase`: `.sql({ file })`, `.sqlite(...)`, `.attach()`. */
-export class SqliteSetup extends SqlSetup<SqliteDatabase, SqlFileOptions, SqliteSetupOptions> {
-  /**
-   * The options of `node:sqlite` (`timeout`, `enableForeignKeyConstraints`, ...); `readOnly`
-   * comes from `.sql(...)` and is overridden.
-   */
-  sqlite(options: DatabaseSyncOptions): this {
-    return this.set('sqlite', options);
-  }
-}
+/**
+ * The setup of `SqlSqlite`: `.configure(...)`, `.native(...)` with the options of `node:sqlite`
+ * (`timeout`, `enableForeignKeyConstraints`, ...; `readOnly` comes from `isReadOnly`), `.attach()`.
+ */
+export class SqlSqliteSetup extends SqlSetup<
+  SqlSqlite,
+  SqlSqliteOptions,
+  SqlSqliteOptions,
+  DatabaseSyncOptions
+> {}
 
 // Primary result codes of SQLite; extended codes keep them in their lowest byte.
 const SQLITE_ERROR = 1;
@@ -45,34 +40,40 @@ const SQLITE_CONSTRAINT_TRIGGER = 1811;
 
 /**
  * A SQLite database in a file or in memory, on the built-in `node:sqlite`:
- * `SqliteDatabase.create('cache').sql({ file: './data/cache.db' }).attach()`. Parameters are
- * `?` (an array) or `:name` (an object). Statements run synchronously in the process.
+ * `SqlSqlite.create('cache').configure({ file: './data/cache.db' }).attach()`; with
+ * `.configure(SQL_SQLITE_CONFIG)` it reads `SQL_SQLITE_*`. Parameters are `?` (an array) or
+ * `:name` (an object). Statements run synchronously in the process.
  */
-export class SqliteDatabase extends SqlDatabase<DatabaseSync> {
-  private readonly _file: SqlFileOptions;
-  private readonly _options: DatabaseSyncOptions;
+export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
+  private readonly _library: DatabaseSyncOptions;
 
   /** The setup of a SQLite database. */
-  static create(name?: string): SqliteSetup {
-    return new SqliteSetup(name, (o, n) => new SqliteDatabase(n, o));
+  static create(name?: string): SqlSqliteSetup {
+    return new SqlSqliteSetup(
+      name,
+      (settings, n, library) => new SqlSqlite(n, settings, library),
+      SqlSqliteConfig,
+    );
   }
 
-  protected constructor(name: string | undefined, options: Readonly<SqliteSetupOptions>) {
-    super('sqlite', name);
-    // attach() checks that .sql(...) was called.
-    this._file = options.sql ?? { file: ':memory:' };
-    this._options = options.sqlite ?? {};
-    if (this._options.readOnly !== undefined) {
-      logger.named(this).warn('readOnly of .sqlite(...) is overridden by isReadOnly of .sql(...)', {
+  protected constructor(
+    name: string,
+    settings: SqlSettings<SqlSqliteOptions, SqlSqliteOptions>,
+    library: DatabaseSyncOptions | undefined,
+  ) {
+    super('sqlite', name, settings, library);
+    this._library = library ?? {};
+    if (this._library.readOnly !== undefined) {
+      logger.named(this).warn('readOnly of .native(...) is overridden by isReadOnly', {
         database: this.name,
       });
     }
   }
 
-  protected open(): Promise<DatabaseSync> {
-    const db = new DatabaseSync(this._file.file, {
-      ...this._options,
-      readOnly: this._file.isReadOnly ?? false,
+  protected open(options: SqlSqliteOptions): Promise<DatabaseSync> {
+    const db = new DatabaseSync(options.file, {
+      ...this._library,
+      readOnly: options.isReadOnly ?? false,
     });
     return Promise.resolve(db);
   }

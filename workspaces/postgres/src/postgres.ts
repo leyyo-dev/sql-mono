@@ -1,8 +1,8 @@
 import { DeveloperError, logger } from '@leyyo/core';
 import {
   SqlAuthenticationError,
+  SqlBase,
   SqlConstraintError,
-  SqlDatabase,
   SqlDeadlockError,
   SqlQueryError,
   SqlRaisedError,
@@ -11,31 +11,22 @@ import {
   type SqlErrorClass,
   type SqlParams,
   type SqlResult,
-  type SqlServerOptions,
-  type SqlSetupOptions,
+  type SqlSettings,
 } from '@leyyo/sql';
 import pg from 'pg';
 import type { Pool, PoolConfig } from 'pg';
+import { SqlPostgresConfig, type SqlPostgresOptions } from './config.ts';
 
-/** Options a PostgreSQL setup collects, by setup method. */
-export interface PostgresSetupOptions extends SqlSetupOptions<SqlServerOptions> {
-  readonly pg?: PoolConfig;
-}
-
-/** The setup of `PostgresDatabase`: `.sql(...)`, `.pg(...)`, `.attach()`. */
-export class PostgresSetup extends SqlSetup<
-  PostgresDatabase,
-  SqlServerOptions,
-  PostgresSetupOptions
-> {
-  /**
-   * The pool options of pg (`ssl` details, `application_name`, ...). Where `.sql(...)` sets the
-   * same thing, `.sql(...)` wins and a warning is logged at attach.
-   */
-  pg(options: PoolConfig): this {
-    return this.set('pg', options);
-  }
-}
+/**
+ * The setup of `SqlPostgres`: `.configure(...)`, `.native(...)` with pg's pool options (`ssl`
+ * details, `application_name`, ...), `.attach()`.
+ */
+export class SqlPostgresSetup extends SqlSetup<
+  SqlPostgres,
+  SqlPostgresOptions,
+  SqlPostgresOptions,
+  PoolConfig
+> {}
 
 /** Single SQLSTATE codes; they win over the classes of their two-letter class. */
 const CODES: Readonly<Record<string, SqlErrorClass>> = {
@@ -79,25 +70,33 @@ const CONNECTION_MESSAGES = [
 const SQLSTATE = /^[0-9A-Z]{5}$/;
 
 /**
- * A PostgreSQL database through a pg pool:
- * `PostgresDatabase.create('main').sql({ host, database, user, password }).attach()`. Parameters
- * are positional, `$1`, `$2`, ... (an array).
+ * A PostgreSQL database through a pg pool: `SqlPostgres.create().configure(SQL_POSTGRES_CONFIG)
+ * .attach()` reads `SQL_POSTGRES_*`, `.configure({ host, database, user, password })` takes the
+ * options. Parameters are positional, `$1`, `$2`, ... (an array).
  */
-export class PostgresDatabase extends SqlDatabase<Pool> {
-  private readonly _config: PoolConfig;
+export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
+  private readonly _library: PoolConfig;
 
   /** The setup of a PostgreSQL database. */
-  static create(name?: string): PostgresSetup {
-    return new PostgresSetup(name, (o, n) => new PostgresDatabase(n, o));
+  static create(name?: string): SqlPostgresSetup {
+    return new SqlPostgresSetup(
+      name,
+      (settings, n, library) => new SqlPostgres(n, settings, library),
+      SqlPostgresConfig,
+    );
   }
 
-  protected constructor(name: string | undefined, options: Readonly<PostgresSetupOptions>) {
-    super('postgres', name);
-    this._config = this._configOf(options);
+  protected constructor(
+    name: string,
+    settings: SqlSettings<SqlPostgresOptions, SqlPostgresOptions>,
+    library: PoolConfig | undefined,
+  ) {
+    super('postgres', name, settings, library);
+    this._library = library ?? {};
   }
 
-  protected async open(): Promise<Pool> {
-    const pool = new pg.Pool(this._config);
+  protected async open(options: SqlPostgresOptions): Promise<Pool> {
+    const pool = new pg.Pool(this._configOf(options));
     // An idle client that breaks emits on the pool; without a listener the process would exit.
     pool.on('error', (e) => {
       logger.named(this).warn('An idle PostgreSQL connection failed', this.mapError(e, 'idle'));
@@ -144,11 +143,9 @@ export class PostgresDatabase extends SqlDatabase<Pool> {
     return undefined;
   }
 
-  /** The pool config: `.pg(...)` with the options of `.sql(...)` over it. */
-  private _configOf(options: Readonly<PostgresSetupOptions>): PoolConfig {
-    const own = options.pg ?? {};
-    // attach() checks that .sql(...) was called.
-    const sql = options.sql ?? { host: '', database: '', user: '', password: '' };
+  /** The pool config: `.native(...)` with the options over it. */
+  private _configOf(sql: SqlPostgresOptions): PoolConfig {
+    const own = this._library;
     const leyyo: PoolConfig = {
       host: sql.host,
       database: sql.database,
@@ -172,7 +169,7 @@ export class PostgresDatabase extends SqlDatabase<Pool> {
       (k) => k !== 'ssl' && own[k as keyof PoolConfig] !== undefined,
     );
     if (overridden.length > 0) {
-      logger.named(this).warn('Options of .pg(...) are overridden by .sql(...)', {
+      logger.named(this).warn('Options of .native(...) are overridden by the options', {
         database: this.name,
         options: overridden,
       });

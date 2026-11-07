@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { config, envSource } from '@leyyo/core';
 import {
   SqlAuthenticationError,
   SqlConstraintError,
@@ -11,32 +12,25 @@ import {
   type SqlServerOptions,
 } from '@leyyo/sql';
 import { sqlSuite } from '@leyyo/sql/testing';
-import { MssqlDatabase } from '@leyyo/sql-mssql';
+import { SQL_MSSQL_CONFIG, SqlMssql, SqlMssqlConfig } from '@leyyo/sql-mssql';
 
-// Runs against a real server when MSSQL_URL is set (mssql://user:password@host:port/database);
-// skipped otherwise. The server's certificate is trusted, as a local container has its own.
-const url = process.env['MSSQL_URL'];
-
-/** The options of `.sql(...)` from a connection URL. */
-function optionsOf(value: string): SqlServerOptions {
-  const parsed = new URL(value);
-  return {
-    host: parsed.hostname,
-    ...(parsed.port === '' ? {} : { port: Number(parsed.port) }),
-    database: parsed.pathname.slice(1),
-    user: decodeURIComponent(parsed.username),
-    password: decodeURIComponent(parsed.password),
-  };
-}
+// Runs against a real server when SQL_MSSQL_HOST is set, with the other SQL_MSSQL_* keys of its
+// config; skipped otherwise.
+const isSet = process.env['SQL_MSSQL_HOST'] !== undefined;
 
 const SQL: SqlServerOptions = { host: 'localhost', database: 'x', user: 'x', password: 'x' };
 
-describe.skipIf(url === undefined)('[2] MSSQL server', () => {
+describe.skipIf(!isSet)('[2] MSSQL server', () => {
+  beforeAll(() => {
+    config.load({ sources: [envSource()] });
+  });
+
   sqlSuite(2, {
+    // The suite names its connections; the values come from the loaded config.
     attach: (name) =>
-      MssqlDatabase.create(name)
-        .sql(optionsOf(url ?? ''))
-        .mssql({ options: { trustServerCertificate: true } })
+      SqlMssql.create(name)
+        .configure(config.get(SqlMssqlConfig))
+        .native({ options: { trustServerCertificate: true } })
         .attach(),
     dialect: {
       create: (t) => `CREATE TABLE ${t} (id INT PRIMARY KEY, name NVARCHAR(100) NOT NULL UNIQUE)`,
@@ -59,7 +53,7 @@ describe('[3.1] error mapping', () => {
     Object.assign(new Error(message), fields);
 
   it('[3.1.1] maps the error numbers of the server', () => {
-    const db = MssqlDatabase.create().sql(SQL).attach();
+    const db = SqlMssql.create().configure(SQL).attach();
     const cases: [number, unknown][] = [
       [2627, SqlConstraintError],
       [2601, SqlConstraintError],
@@ -83,7 +77,7 @@ describe('[3.1] error mapping', () => {
   });
 
   it('[3.1.2] THROW keeps its message; a constraint keeps its name', () => {
-    const db = MssqlDatabase.create().sql(SQL).attach();
+    const db = SqlMssql.create().configure(SQL).attach();
     const raised = db.mapError(mssqlError({ number: 50001 }, 'stock is too low'), 'order');
     expect(raised).toBeInstanceOf(SqlRaisedError);
     expect(raised.message).toBe('stock is too low');
@@ -104,30 +98,34 @@ describe('[3.1] error mapping', () => {
   });
 
   it('[3.1.3] login and connection errors of mssql', () => {
-    const db = MssqlDatabase.create().sql(SQL).attach();
+    const db = SqlMssql.create().configure(SQL).attach();
     expect(db.mapError(mssqlError({ code: 'ELOGIN' }))).toBeInstanceOf(SqlAuthenticationError);
     expect(db.mapError(mssqlError({ code: 'ESOCKET' }))).toBeInstanceOf(SqlUnavailableError);
     expect(db.mapError(mssqlError({ code: 'ETIMEOUT' }))).toBeInstanceOf(SqlUnavailableError);
   });
 
   it('[3.1.4] a server that cannot be reached stops connect', async () => {
-    const db = MssqlDatabase.create()
-      .sql({ ...SQL, host: '127.0.0.1', port: 1, connectTimeoutMs: 1000 })
+    const db = SqlMssql.create()
+      .configure({ ...SQL, host: '127.0.0.1', port: 1, connectTimeoutMs: 1000 })
       .attach();
     await expect(db.connect()).rejects.toThrow(SqlUnavailableError);
     expect(db.isConnected).toBe(false);
   });
 });
 
-describe.skipIf(url === undefined)('[4.1] positional parameters', () => {
+describe.skipIf(!isSet)('[4.1] positional parameters', () => {
+  beforeAll(() => {
+    config.load({ sources: [envSource()] });
+  });
+
   afterEach(() => {
     sqls.$testReset();
   });
 
   it('[4.1.1] an array binds @p0, @p1, ...', async () => {
-    const db = MssqlDatabase.create('positional')
-      .sql(optionsOf(url ?? ''))
-      .mssql({ options: { trustServerCertificate: true } })
+    const db = SqlMssql.create()
+      .configure(SQL_MSSQL_CONFIG)
+      .native({ options: { trustServerCertificate: true } })
       .attach();
     await db.connect();
     try {

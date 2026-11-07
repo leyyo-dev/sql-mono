@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/sql-postgres",
-  "version": "4.1.11",
+  "version": "4.1.12",
   "description": "The PostgreSQL driver of the Leyyo SQL base, on pg",
   "keywords": [
     "leyyo",
@@ -55,11 +55,11 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^4.1.52",
+    "@leyyo/core": "^4.1.77",
     "@leyyo/sql": "^4.1.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^4.1.52",
+    "@leyyo/core": "^4.1.77",
     "@leyyo/sql": "*"
   },
   "dependencies": {

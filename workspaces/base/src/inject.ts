@@ -1,10 +1,10 @@
 import { builtin, registry } from '@leyyo/core';
-import type { SqlDatabase } from './database.ts';
-import { sqls, type SqlDatabaseClass } from './pool.ts';
+import type { SqlBase } from './base.ts';
+import { sqls, type SqlBaseClass } from './pool.ts';
 
 /** What `@InjectSql` was given. */
 interface InjectSqlOptions {
-  readonly cls?: SqlDatabaseClass<SqlDatabase>;
+  readonly cls?: SqlBaseClass<SqlBase>;
   readonly name?: string;
 }
 
@@ -15,7 +15,7 @@ const injectSqlDef = builtin('leyyo.sql.InjectSql', () =>
     category: 'di',
     tags: ['sql'],
     replace: ({ cls, name }) => ({
-      get: (): SqlDatabase => (cls === undefined ? sqls.get(name) : sqls.get(cls, name)),
+      get: (): SqlBase => (cls === undefined ? sqls.get(name) : sqls.get(cls, name)),
     }),
   }),
 );
@@ -28,13 +28,13 @@ type SqlAccessorDecorator<T> = <This>(
 
 /**
  * Injects a SQL connection of the pool, read on every access, so the order of setup and
- * bootstrap does not matter: `@InjectSql('reports') accessor db!: SqlDatabase`, typed with
- * `@InjectSql(PostgresDatabase, 'reports') accessor pg!: PostgresDatabase`. Without a name it is
- * `default`; a missing connection, or one of another class, throws on access.
+ * bootstrap does not matter: `@InjectSql('reports') accessor db!: SqlBase`, typed with
+ * `@InjectSql(SqlPostgres, 'reports') accessor pg!: SqlPostgres`. Without a name it is
+ * `main`; a missing connection, or one of another class, throws on access.
  */
 export const InjectSql = injectSqlDef.factory(
-  <D extends SqlDatabase = SqlDatabase>(
-    clsOrName?: SqlDatabaseClass<D> | string,
+  <D extends SqlBase = SqlBase>(
+    clsOrName?: SqlBaseClass<D> | string,
     name?: string,
   ): SqlAccessorDecorator<D> => {
     const options: InjectSqlOptions =

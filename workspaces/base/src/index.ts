@@ -1,6 +1,13 @@
 import './guard.ts';
 
-export { SqlDatabase, type SqlParams, type SqlResult } from './database.ts';
+export {
+  SQL_DEFAULT_NAME,
+  SqlBase,
+  type SqlParams,
+  type SqlBaseLeyyo,
+  type SqlResult,
+  type SqlSettings,
+} from './base.ts';
 export {
   SqlAuthenticationError,
   SqlConstraintError,
@@ -14,12 +21,13 @@ export {
 export { SqlHost } from './host.ts';
 export { InjectSql } from './inject.ts';
 export { sqlMetrics, type MetricFactory, type SqlMetrics, type SqlQueryResult } from './metrics.ts';
-export { sqls, type SqlDatabaseClass, type SqlPool } from './pool.ts';
+export { sqls, type SqlBaseClass, type SqlPool } from './pool.ts';
 export {
+  SqlPoolConfig,
   SqlSetup,
   type SqlFactory,
   type SqlFileOptions,
   type SqlPoolOptions,
   type SqlServerOptions,
-  type SqlSetupOptions,
+  type SqlSetupLeyyo,
 } from './setup.ts';

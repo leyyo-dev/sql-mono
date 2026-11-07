@@ -1,8 +1,8 @@
 import { DeveloperError, logger } from '@leyyo/core';
 import {
   SqlAuthenticationError,
+  SqlBase,
   SqlConstraintError,
-  SqlDatabase,
   SqlDeadlockError,
   SqlQueryError,
   SqlRaisedError,
@@ -11,57 +11,33 @@ import {
   type SqlErrorClass,
   type SqlParams,
   type SqlResult,
-  type SqlServerOptions,
-  type SqlSetupOptions,
+  type SqlSettings,
 } from '@leyyo/sql';
 import oracledb from 'oracledb';
 import type { BindParameters, InitialiseOptions, Pool, PoolAttributes } from 'oracledb';
+import { SqlOracleConfig, type SqlOracleOptions } from './config.ts';
 
-/**
- * The options of `.sql(...)` for Oracle: `database` is the service name. With a `connectString`
- * in `.oracle(...)` (an Easy Connect string, a TNS alias) `host` and `database` are not needed.
- */
-export type OracleSqlOptions = Omit<SqlServerOptions, 'host' | 'database'> & {
-  /** The host of the server; not needed with `.oracle({ connectString })`. */
-  readonly host?: string;
-  /** The service name; not needed with `.oracle({ connectString })`. */
-  readonly database?: string;
-};
-
-/** The options of `.instantClient(...)`: oracledb's own, with the folder of Instant Client. */
-export type OracleClientOptions = InitialiseOptions & {
-  /** The folder of Oracle Instant Client (or of a full Oracle Client), loaded at bootstrap. */
-  readonly libDir: string;
-};
-
-/** Options an Oracle setup collects, by setup method. */
-export interface OracleSetupOptions extends SqlSetupOptions<OracleSqlOptions> {
-  readonly oracle?: PoolAttributes;
-  readonly instantClient?: OracleClientOptions;
+/** What `.native(...)` takes: the pool attributes and the client options of oracledb. */
+export interface SqlOracleNative {
+  /**
+   * The pool attributes of oracledb (`poolIncrement`, `stmtCacheSize`, ...). Where the options
+   * set the same thing, the options win and a warning is logged.
+   */
+  readonly pool?: PoolAttributes;
+  /** The options of `initOracleClient` (`configDir`, ...) for thick mode, with `libDir`. */
+  readonly client?: InitialiseOptions;
 }
 
 /**
- * The setup of `OracleDatabase`: `.sql(...)`, `.oracle(...)`, `.instantClient(...)`, `.attach()`.
- * Without `.instantClient(...)` oracledb runs in thin mode, with nothing to install.
+ * The setup of `SqlOracle`: `.configure(...)`, `.native({ pool, client })`, `.attach()`. Without
+ * `libDir` oracledb runs in thin mode, with nothing to install.
  */
-export class OracleSetup extends SqlSetup<OracleDatabase, OracleSqlOptions, OracleSetupOptions> {
-  /**
-   * The pool attributes of oracledb (`connectString`, `poolIncrement`, `stmtCacheSize`, ...).
-   * Where `.sql(...)` sets the same thing, `.sql(...)` wins and a warning is logged at attach.
-   */
-  oracle(options: PoolAttributes): this {
-    return this.set('oracle', options);
-  }
-
-  /**
-   * Where Oracle Instant Client is, for oracledb's thick mode (`initOracleClient`), which older
-   * servers and some features need. The mode belongs to the process: once one connection loads
-   * the client, every Oracle connection runs in thick mode, and they all name the same folder.
-   */
-  instantClient(options: OracleClientOptions): this {
-    return this.set('instantClient', options);
-  }
-}
+export class SqlOracleSetup extends SqlSetup<
+  SqlOracle,
+  SqlOracleOptions,
+  SqlOracleOptions,
+  SqlOracleNative
+> {}
 
 /**
  * Loads Instant Client once per process; oracledb cannot load a second one, nor switch to thick
@@ -84,7 +60,7 @@ class InstantClientLoader {
    * `leyyo.sql.oracle.client-mode` after a thin connection, `leyyo.sql.oracle.client-load` when
    * the client cannot be loaded.
    */
-  load(options: OracleClientOptions, database: string): void {
+  load(options: InitialiseOptions & { readonly libDir: string }, database: string): void {
     if (this._libDir !== undefined) {
       if (this._libDir !== options.libDir) {
         throw new DeveloperError(
@@ -195,39 +171,46 @@ const CONSTRAINT = /\((?:[^.()]+\.)?([^.()]+)\)/; // unique constraint (APP.UQ_N
 const ORA_PREFIX = /^ORA-\d{5}: /;
 
 /**
- * An Oracle database through an oracledb pool:
- * `OracleDatabase.create('main').sql({ host, database, user, password }).attach()`; in thin mode,
- * or in thick mode on Oracle Instant Client with `.instantClient({ libDir })`.
- * Parameters are `:name` (an object) or `:1`, `:2`, ... (an array). Statements commit on their
- * own; transactions go through `native`.
+ * An Oracle database through an oracledb pool: `SqlOracle.create().configure(SQL_ORACLE_CONFIG)
+ * .attach()` reads `SQL_ORACLE_*`, `.configure({ host, database, user, password })` takes the
+ * options; in thin mode, or in thick mode on Oracle Instant Client with `libDir`. Parameters are
+ * `:name` (an object) or `:1`, `:2`, ... (an array). Statements commit on their own; transactions
+ * go through `native`.
  */
-export class OracleDatabase extends SqlDatabase<Pool> {
-  private readonly _attributes: PoolAttributes;
-  private readonly _client: OracleClientOptions | undefined;
-  private readonly _timeoutMs: number | undefined;
+export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
+  private readonly _library: SqlOracleNative;
+  private _timeoutMs: number | undefined;
 
   /** The setup of an Oracle database. */
-  static create(name?: string): OracleSetup {
-    return new OracleSetup(name, (o, n) => new OracleDatabase(n, o));
+  static create(name?: string): SqlOracleSetup {
+    return new SqlOracleSetup(
+      name,
+      (settings, n, library) => new SqlOracle(n, settings, library),
+      SqlOracleConfig,
+    );
+  }
+
+  protected constructor(
+    name: string,
+    settings: SqlSettings<SqlOracleOptions, SqlOracleOptions>,
+    library: SqlOracleNative | undefined,
+  ) {
+    super('oracle', name, settings, library);
+    this._library = library ?? {};
   }
 
   /** @throws {DeveloperError} `leyyo.sql.oracle.missing-connect`. */
-  protected constructor(name: string | undefined, options: Readonly<OracleSetupOptions>) {
-    super('oracle', name);
-    this._client = options.instantClient;
-    this._attributes = this._attributesOf(options);
-    this._timeoutMs = options.sql?.statementTimeoutMs;
-  }
-
-  protected async open(): Promise<Pool> {
-    if (this._client === undefined) {
+  protected async open(options: SqlOracleOptions): Promise<Pool> {
+    this._timeoutMs = options.statementTimeoutMs;
+    const attributes = this._attributesOf(options);
+    if (options.libDir === undefined) {
       // SqlHost opens every connection at once: the ones that load the client go first.
       await Promise.resolve();
       instantClient.useThin();
     } else {
-      instantClient.load(this._client, this.name);
+      instantClient.load({ ...this._library.client, libDir: options.libDir }, this.name);
     }
-    const pool = await oracledb.createPool(this._attributes);
+    const pool = await oracledb.createPool(attributes);
     try {
       const connection = await pool.getConnection();
       await connection.close();
@@ -291,12 +274,10 @@ export class OracleDatabase extends SqlDatabase<Pool> {
     return (e.message.split('\n')[0] ?? '').replace(ORA_PREFIX, '');
   }
 
-  /** The pool attributes: `.oracle(...)` with the options of `.sql(...)` over it. */
-  private _attributesOf(options: Readonly<OracleSetupOptions>): PoolAttributes {
-    const own = options.oracle ?? {};
-    // attach() checks that .sql(...) was called.
-    const sql: OracleSqlOptions = options.sql ?? { user: '', password: '' };
-    const connectString = own.connectString ?? this._connectStringOf(sql);
+  /** The pool attributes: those of `.native(...)` with the options over them. */
+  private _attributesOf(sql: SqlOracleOptions): PoolAttributes {
+    const own = this._library.pool ?? {};
+    const connectString = sql.connectString ?? own.connectString ?? this._connectStringOf(sql);
     const leyyo: PoolAttributes = {
       user: sql.user,
       password: sql.password,
@@ -311,7 +292,7 @@ export class OracleDatabase extends SqlDatabase<Pool> {
       (k) => k !== 'connectString' && own[k as keyof PoolAttributes] !== undefined,
     );
     if (overridden.length > 0) {
-      logger.named(this).warn('Options of .oracle(...) are overridden by .sql(...)', {
+      logger.named(this).warn('Options of .native(...) are overridden by the options', {
         database: this.name,
         options: overridden,
       });
@@ -320,14 +301,14 @@ export class OracleDatabase extends SqlDatabase<Pool> {
   }
 
   /**
-   * An Easy Connect string from `.sql(...)`: `[tcps://]host[:port]/service[?connect_timeout=s]`.
+   * An Easy Connect string from the options: `[tcps://]host[:port]/service[?connect_timeout=s]`.
    * @throws {DeveloperError} `leyyo.sql.oracle.missing-connect` without a host or a service.
    */
-  private _connectStringOf(sql: OracleSqlOptions): string {
+  private _connectStringOf(sql: SqlOracleOptions): string {
     if (sql.host === undefined || sql.database === undefined) {
       throw new DeveloperError(
         'leyyo.sql.oracle.missing-connect',
-        'An Oracle setup needs host and database in .sql(...) or connectString in .oracle(...)',
+        'An Oracle connection needs host and database, or connectString',
         { database: this.name },
       );
     }

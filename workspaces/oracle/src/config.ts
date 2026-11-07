@@ -1,0 +1,56 @@
+import { Config, Field, Host, Port, Secret } from '@leyyo/core';
+import { SqlPoolConfig, type SqlServerOptions } from '@leyyo/sql';
+
+/** The FQN of `SqlOracleConfig`, its token in `.configure(...)`. */
+export const SQL_ORACLE_CONFIG = 'leyyo.sql.oracle.SqlOracleConfig';
+
+/**
+ * The options of an Oracle connection: `database` is the service name. With `connectString` (an
+ * Easy Connect string, a TNS alias) `host` and `database` are not needed.
+ */
+export type SqlOracleOptions = Omit<SqlServerOptions, 'host' | 'database'> & {
+  /** The host of the server; not needed with `connectString`. */
+  readonly host?: string | undefined;
+  /** The service name; not needed with `connectString`. */
+  readonly database?: string | undefined;
+  /** An Easy Connect string or a TNS alias, instead of `host`, `port` and `database`. */
+  readonly connectString?: string | undefined;
+  /**
+   * The folder of Oracle Instant Client (or of a full Oracle Client), for oracledb's thick mode,
+   * which older servers and some features need. The mode belongs to the process: once one
+   * connection loads the client, every Oracle connection runs in thick mode, and they all name
+   * the same folder.
+   */
+  readonly libDir?: string | undefined;
+};
+
+/**
+ * The config of an Oracle connection, `SQL_ORACLE_*`, read only when a connection uses it
+ * (`.configure(SQL_ORACLE_CONFIG)`). oracledb reads no environment variable for these fields, so
+ * there are no aliases.
+ */
+@Config(SQL_ORACLE_CONFIG, { prefix: 'SQL_ORACLE', onDemand: true })
+export class SqlOracleConfig implements SqlOracleOptions {
+  /** `SQL_ORACLE_HOST`. */
+  @Field('text | undefined') @Host() host: string | undefined;
+  /** `SQL_ORACLE_PORT`. */
+  @Field('integer | undefined') @Port() port: number | undefined;
+  /** `SQL_ORACLE_DATABASE`: the service name. */
+  @Field('text | undefined') database: string | undefined;
+  /** `SQL_ORACLE_CONNECT_STRING`. */
+  @Field('text | undefined') connectString: string | undefined;
+  /** `SQL_ORACLE_USER`. */
+  @Field('text') user!: string;
+  /** `SQL_ORACLE_PASSWORD`. */
+  @Field('text') @Secret() password!: string;
+  /** `SQL_ORACLE_POOL_MIN`, `_POOL_MAX`, `_POOL_IDLE_TIMEOUT_MS`. */
+  @Field(SqlPoolConfig) pool!: SqlPoolConfig;
+  /** `SQL_ORACLE_CONNECT_TIMEOUT_MS`. */
+  @Field('integer | undefined') connectTimeoutMs: number | undefined;
+  /** `SQL_ORACLE_STATEMENT_TIMEOUT_MS`. */
+  @Field('integer | undefined') statementTimeoutMs: number | undefined;
+  /** `SQL_ORACLE_SSL`. */
+  @Field('boolean | undefined') ssl: boolean | undefined;
+  /** `SQL_ORACLE_LIB_DIR`. */
+  @Field('text | undefined') libDir: string | undefined;
+}

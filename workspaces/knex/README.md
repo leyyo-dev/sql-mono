@@ -27,15 +27,20 @@
 
 # @leyyo/sql-knex
 
-Knex on a SQL connection of `@leyyo/sql`, whatever its driver. Applications import `knex` from
-here and never install it themselves; the connection's driver comes from its own package.
+Knex on a SQL database of a type: `postgres`, `mysql`, `mssql`, `oracle`, `sqlite`, and the types
+other packages register. Applications import `knex` from here and never install it themselves;
+they install the driver of the type they use (`@leyyo/sql-postgres`, ...), an optional peer of this
+package, loaded at bootstrap.
 
 ```ts
 import { InjectKnex, SqlKnex } from '@leyyo/sql-knex';
-import { PostgresDatabase } from '@leyyo/sql-postgres';
 
-PostgresDatabase.create('main').sql({ host, database, user, password }).attach();
-SqlKnex.create().database('main').attach(); // the name in sqls, a DI token or the connection
+SqlKnex.create().configure('postgres').attach(); // `main`, reads SQL_POSTGRES_*
+SqlKnex.create('cache').configure('sqlite').attach(); // reads SQL_SQLITE_CACHE_*
+SqlKnex.create('reports')
+  .configure('postgres', { host, database, user, password }) // options, no env
+  .native({ searchPath: ['app'] }) // knex's own config
+  .attach();
 
 @Injectable()
 class UserService {
@@ -43,17 +48,28 @@ class UserService {
 
   async rename(id: number, name: string): Promise<void> {
     await this.kx.native('users').where({ id }).update({ name }); // PostgreSQL, MySQL, Oracle
-    await this.kx.execute(this.kx.native('users').where({ id }).update({ name })); // every driver
+    await this.kx.execute(this.kx.native('users').where({ id }).update({ name })); // every type
   }
 }
 ```
 
-- `.database(ref)` is required and resolved at bootstrap; a missing connection stops the start.
-  `.knex(options)` takes knex's own config without `connection` and `pool`; the client follows
-  the connection's driver; CockroachDB, YugabyteDB and TiDB of `@leyyo/newsql-*` are known too.
-- On PostgreSQL, MySQL and Oracle (and CockroachDB, YugabyteDB and TiDB) `native` runs on the connection's own pool: `await`,
-  transactions and streams work, and knex never closes the pool. On MSSQL and SQLite it only builds
-  queries; run them with `execute`.
+- `.configure(type, options?)` is required: the type and its driver's options, typed by the type.
+  Without options the driver's config is read at bootstrap, under the knex's name like a
+  connection of that name. `.native(options)` takes knex's own config without `connection` and
+  `pool`; the client follows the type unless it is given there.
+- **The connection.** At bootstrap the knex loads the driver of the type and opens a connection
+  of its own with it; it is not in `sqls`, and the knex closes it at shutdown. When the
+  application has attached a connection of that driver with the same parameters (the options and
+  no `.native(...)` of the driver), the knex shares it instead, and that connection's lifecycle
+  opens and closes it; two such connections stop the start (`leyyo.sql.ambiguous-share`). A type
+  whose driver is not installed stops the start (`leyyo.sql.knex.missing-driver`).
+- On PostgreSQL, MySQL and Oracle (and on the pooled types of other packages) `native` runs on the
+  connection's own pool: `await`, transactions and streams work, and knex never closes the pool.
+  On MSSQL and SQLite it only builds queries; run them with `execute`.
 - `execute(query)` runs a query, a raw statement or a schema change through the connection's
   `execute`, with the error classes of `@leyyo/sql`. Errors of `await kx.native(...)` are the
   library's; `kx.database.mapError(e)` maps them.
+- **Other types.** A package adds its own type, for its own driver, with
+  `sqlKnexTypes.register(type, { client, isPooled, config, packageName, load })` and adds its
+  options to `SqlKnexTypes` (`declare module '@leyyo/sql-knex'`). This creates nothing, so it is
+  not an attach. leyyo/newsql-mono registers `cockroachdb`, `yugabytedb` and `tidb` this way.

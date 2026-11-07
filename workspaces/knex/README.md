@@ -50,8 +50,8 @@ class UserService {
 
 - `.database(ref)` is required and resolved at bootstrap; a missing connection stops the start.
   `.knex(options)` takes knex's own config without `connection` and `pool`; the client follows
-  the connection's driver.
-- On PostgreSQL, MySQL and Oracle `native` runs on the connection's own pool: `await`,
+  the connection's driver; CockroachDB, YugabyteDB and TiDB of `@leyyo/newsql-*` are known too.
+- On PostgreSQL, MySQL and Oracle (and CockroachDB, YugabyteDB and TiDB) `native` runs on the connection's own pool: `await`,
   transactions and streams work, and knex never closes the pool. On MSSQL and SQLite it only builds
   queries; run them with `execute`.
 - `execute(query)` runs a query, a raw statement or a schema change through the connection's

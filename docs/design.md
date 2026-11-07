@@ -253,10 +253,14 @@ await kx.execute(kx.native('users').where({ id: 7 }).update({ name: 'Ada' })); /
   matter. A missing one stops the start.
 - `.knex(options)` takes knex's own config without `connection` and `pool`; the client follows the
   connection's `tech` (`pg`, `mysql2`, `mssql`, `oracledb`, `better-sqlite3`) unless it is given.
+  The drivers of leyyo/newsql-mono have their own `tech` and are known too: `cockroachdb` takes
+  knex's `cockroachdb` client, `yugabytedb` the `pg` client and `tidb` the `mysql2` client. Another
+  driver with a `tech` of its own needs `.knex({ client })`, and knex then only builds queries.
 - Knexes have their own pool, `knexes.get(name)`, and `@InjectKnex(name?)`; names are kebab-case,
   `default` without one.
-- `native` is created on first use, once the connection is open. On PostgreSQL, MySQL and Oracle it
-  runs on the connection's own pool (knex's `connectionPool`), so `await`, transactions and
+- `native` is created on first use, once the connection is open. On PostgreSQL, MySQL and Oracle,
+  and on CockroachDB, YugabyteDB and TiDB (subclasses of the PostgreSQL and MySQL drivers, whose
+  `native` is the same pg or mysql2 pool), it runs on the connection's own pool (knex's `connectionPool`), so `await`, transactions and
   streams work and the pool stays the connection's: knex never closes it. On MSSQL and SQLite knex
   cannot take the pool and only builds queries.
 - `execute(query)` runs a query, a raw statement or a schema change on every driver through the

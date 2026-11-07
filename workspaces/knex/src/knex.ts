@@ -11,17 +11,26 @@ export type SqlKnexOptions = Omit<Knex.Config, 'connection' | 'connectionPool' |
 /** What `execute` runs: a query, a raw statement or a schema change of the knex. */
 export type SqlKnexQuery = Knex.QueryBuilder | Knex.Raw | Knex.SchemaBuilder;
 
-/** The knex client of each driver of `@leyyo/sql`, by its `tech`. */
+/**
+ * The knex client of each driver of `@leyyo/sql`, by its `tech`, with the drivers of
+ * leyyo/newsql-mono: CockroachDB and YugabyteDB extend the PostgreSQL driver, TiDB the MySQL one.
+ */
 const CLIENTS: Readonly<Record<string, string>> = {
   postgres: 'pg',
   mysql: 'mysql2',
   mssql: 'mssql',
   oracle: 'oracledb',
   sqlite: 'better-sqlite3',
+  cockroachdb: 'cockroachdb',
+  yugabytedb: 'pg',
+  tidb: 'mysql2',
 };
 
-/** The drivers whose pool knex runs its queries on; on the others it only builds them. */
-const POOLED = new Set(['postgres', 'mysql', 'oracle']);
+/**
+ * The drivers whose pool knex runs its queries on (a pg `Pool`, a mysql2 `Pool`, an oracledb
+ * pool as `native`); on the others it only builds them.
+ */
+const POOLED = new Set(['postgres', 'mysql', 'oracle', 'cockroachdb', 'yugabytedb', 'tidb']);
 
 /** The pool of the knexes, with the methods the package uses itself; not exported from the package. */
 export class SqlKnexPoolImpl implements SqlKnexPool {
@@ -205,8 +214,8 @@ const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 
 /**
  * Knex on a SQL connection of `@leyyo/sql`:
- * `SqlKnex.create().database('main').attach()`. On PostgreSQL, MySQL and Oracle `native` runs its
- * queries on the connection's own pool (`await kx.native('users')`, transactions, streams); on
+ * `SqlKnex.create().database('main').attach()`. On PostgreSQL, MySQL and Oracle (and CockroachDB,
+ * YugabyteDB and TiDB of leyyo/newsql-mono) `native` runs its queries on the connection's own pool (`await kx.native('users')`, transactions, streams); on
  * MSSQL and SQLite it only builds them. `execute` runs a query on every driver, through the
  * connection's `execute`, with its error classes.
  */

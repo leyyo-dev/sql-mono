@@ -12,6 +12,7 @@ import {
 } from '@leyyo/sql';
 import { InjectKnex, knexes, SqlKnex, SqlKnexHost } from '@leyyo/sql-knex';
 import { SqliteDatabase } from '@leyyo/sql-sqlite';
+import type { Knex } from 'knex';
 
 /** The key of a developer error, or `undefined` for anything else. */
 async function codeOf(call: () => unknown): Promise<string | undefined> {
@@ -177,6 +178,83 @@ describe('[2.3] placeholders of each driver', () => {
     new SqlKnexHost().resolve();
     await db.connect();
     expect(await codeOf(() => kx.native)).toBe('leyyo.sql.knex.unknown-client');
+  });
+});
+
+/** A native pool that records each connection knex asks for and refuses it. */
+interface FakePool {
+  readonly asked: string[];
+  connect(): Promise<never>;
+  getConnection(callback: (e: unknown) => void): void;
+}
+
+/** A connection whose `native` stands for the pool of a pg or mysql2 driver. */
+class PoolDatabase extends SqlDatabase<FakePool> {
+  static create(tech: string, name?: string): SqlSetup<PoolDatabase, SqlFileOptions> {
+    return new SqlSetup(name, (_o, n) => new PoolDatabase(tech, n));
+  }
+
+  protected constructor(tech: string, name: string | undefined) {
+    super(tech, name);
+  }
+
+  protected open(): Promise<FakePool> {
+    const asked: string[] = [];
+    return Promise.resolve({
+      asked,
+      connect: () => {
+        asked.push('connect');
+        return Promise.reject(new Error('refused'));
+      },
+      getConnection: (callback) => {
+        asked.push('getConnection');
+        callback(new Error('refused'));
+      },
+    });
+  }
+
+  protected shut(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  protected run<R>(): Promise<SqlResult<R>> {
+    return Promise.resolve({ rows: [], affected: 0 });
+  }
+
+  protected errorClassOf(): undefined {
+    return undefined;
+  }
+}
+
+describe('[2.4] drivers of leyyo/newsql-mono', () => {
+  const CASES: [string, string, string, string][] = [
+    ['cockroachdb', 'cockroachdb', 'connect', 'select "id" from "users" where "id" = $1'],
+    ['yugabytedb', 'pg', 'connect', 'select "id" from "users" where "id" = $1'],
+    ['tidb', 'mysql2', 'getConnection', 'select `id` from `users` where `id` = ?'],
+  ];
+
+  it('[2.4.1] each tech gets its knex client and its placeholders', async () => {
+    for (const [tech, client, , sql] of CASES) {
+      const db = RecordingDatabase.create(tech, tech).sql(FILE).attach();
+      const kx = SqlKnex.create(tech).database(db).attach();
+      new SqlKnexHost().resolve();
+      await db.connect();
+      const config = (kx.native.client as { config: Knex.Config }).config;
+      expect([tech, config.client]).toEqual([tech, client]);
+      await kx.execute(kx.native('users').select('id').where({ id: 1 }));
+      expect(db.native.calls).toEqual([{ sql, params: [1] }]);
+    }
+  });
+
+  it("[2.4.2] knex runs on the connection's own pool", async () => {
+    for (const [tech, , method] of CASES) {
+      const db = PoolDatabase.create(tech, tech).sql(FILE).attach();
+      const kx = SqlKnex.create(tech).database(db).attach();
+      new SqlKnexHost().resolve();
+      await db.connect();
+      await expect(kx.native.raw('select 1')).rejects.toThrow();
+      expect([tech, db.native.asked]).toEqual([tech, [method]]);
+    }
   });
 });
 

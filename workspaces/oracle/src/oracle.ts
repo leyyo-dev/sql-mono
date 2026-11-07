@@ -236,6 +236,9 @@ export class OracleDatabase extends SqlDatabase<Pool> {
     return pool;
   }
 
+  /** Oracle selects from `DUAL`. */
+  protected override readonly pingSql: string = 'SELECT 1 FROM DUAL';
+
   protected async shut(native: Pool): Promise<void> {
     await native.close(10);
   }

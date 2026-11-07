@@ -121,6 +121,18 @@ export abstract class SqlDatabase<N = unknown> {
   }
 
   /**
+   * The health check of the database: runs `pingSql` on a connection of the pool.
+   * @throws {SqlUnavailableError} when the connection is not open, and the other error classes,
+   * mapped from the library's error.
+   */
+  async ping(): Promise<void> {
+    await this.execute(this.pingSql);
+  }
+
+  /** The statement of `ping`; `SELECT 1` by default, a driver whose SQL needs more changes it. */
+  protected readonly pingSql: string = 'SELECT 1';
+
+  /**
    * Turns an error of the library into an error class of the package, the original as its cause;
    * for errors of the native client. An error of the platform comes back as it is.
    */

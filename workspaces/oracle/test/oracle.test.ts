@@ -126,4 +126,17 @@ describe('[3.1] error mapping', () => {
     await expect(db.connect()).rejects.toThrow(SqlUnavailableError);
     expect(db.isConnected).toBe(false);
   });
+
+  it('[3.1.6] a unique index the rows already break is a constraint error without a name', () => {
+    const db = OracleDatabase.create().sql(SQL).attach();
+    const duplicate = db.mapError(
+      oracleError(
+        { errorNum: 1452, code: 'ORA-01452' },
+        'ORA-01452: cannot CREATE UNIQUE INDEX; duplicate keys found\n' +
+          'Help: https://docs.oracle.com/error-help/db/ora-01452/',
+      ),
+    );
+    expect(duplicate).toBeInstanceOf(SqlConstraintError);
+    expect(duplicate.params['constraint']).toBeUndefined();
+  });
 });

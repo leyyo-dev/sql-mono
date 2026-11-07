@@ -119,13 +119,15 @@ const instantClient = new InstantClientLoader();
 
 /** Error numbers of Oracle (`ORA-nnnnn`). */
 const ERROR_NUMS: Readonly<Record<number, SqlErrorClass>> = {
-  // unique, check, foreign key (parent missing, child found), NULL into or updated to NOT NULL
+  // unique, check, foreign key (parent missing, child found), NULL into or updated to NOT NULL,
+  // a unique index the rows already break (its message names no index)
   1: SqlConstraintError,
   2290: SqlConstraintError,
   2291: SqlConstraintError,
   2292: SqlConstraintError,
   1400: SqlConstraintError,
   1407: SqlConstraintError,
+  1452: SqlConstraintError,
   // deadlock, serialization failure
   60: SqlDeadlockError,
   8177: SqlDeadlockError,

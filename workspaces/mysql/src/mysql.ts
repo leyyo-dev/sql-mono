@@ -185,7 +185,7 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
       host: sql.host,
       database: sql.database,
       user: sql.user,
-      password: sql.password,
+      ...(sql.password === undefined ? {} : { password: sql.password }),
       ...(sql.port === undefined ? {} : { port: sql.port }),
       ...(sql.pool?.min === undefined ? {} : { maxIdle: sql.pool.min }),
       ...(sql.pool?.max === undefined ? {} : { connectionLimit: sql.pool.max }),

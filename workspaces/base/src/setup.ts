@@ -34,8 +34,8 @@ export interface SqlServerOptions {
   readonly database: string;
   /** The user. */
   readonly user: string;
-  /** The password. */
-  readonly password: string;
+  /** The password; missing for a server without authentication. */
+  readonly password?: string | undefined;
   /** The pool of connections. */
   readonly pool?: SqlPoolOptions | undefined;
   /** How long opening a connection may take. */

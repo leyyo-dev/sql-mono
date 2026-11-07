@@ -23,7 +23,7 @@ export class SqlPostgresConfig implements SqlPostgresOptions {
   /** `SQL_POSTGRES_USER`, or `PGUSER`. */
   @Field('text') @Alias('PGUSER') user!: string;
   /** `SQL_POSTGRES_PASSWORD`. */
-  @Field('text') @Secret() password!: string;
+  @Field('text | undefined') @Secret() password: string | undefined;
   /** `SQL_POSTGRES_POOL_MIN`, `_POOL_MAX`, `_POOL_IDLE_TIMEOUT_MS`. */
   @Field(SqlPoolConfig) pool!: SqlPoolConfig;
   /** `SQL_POSTGRES_CONNECT_TIMEOUT_MS`. */

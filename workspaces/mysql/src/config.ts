@@ -23,7 +23,7 @@ export class SqlMysqlConfig implements SqlMysqlOptions {
   /** `SQL_MYSQL_USER`. */
   @Field('text') user!: string;
   /** `SQL_MYSQL_PASSWORD`. */
-  @Field('text') @Secret() password!: string;
+  @Field('text | undefined') @Secret() password: string | undefined;
   /** `SQL_MYSQL_POOL_MIN`, `_POOL_MAX`, `_POOL_IDLE_TIMEOUT_MS`. */
   @Field(SqlPoolConfig) pool!: SqlPoolConfig;
   /** `SQL_MYSQL_CONNECT_TIMEOUT_MS`. */

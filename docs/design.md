@@ -98,7 +98,7 @@ interface SqlServerOptions {
   port?: number; // the driver's default port
   database: string;
   user: string;
-  password: string;
+  password?: string; // missing for a server without authentication
   pool?: { min?: number; max?: number; idleTimeoutMs?: number };
   connectTimeoutMs?: number;
   statementTimeoutMs?: number;

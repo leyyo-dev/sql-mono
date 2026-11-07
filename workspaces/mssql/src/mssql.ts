@@ -191,7 +191,7 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
       server: sql.host,
       database: sql.database,
       user: sql.user,
-      password: sql.password,
+      ...(sql.password === undefined ? {} : { password: sql.password }),
       ...(sql.port === undefined ? {} : { port: sql.port }),
       ...(sql.connectTimeoutMs === undefined ? {} : { connectionTimeout: sql.connectTimeoutMs }),
       ...(sql.statementTimeoutMs === undefined ? {} : { requestTimeout: sql.statementTimeoutMs }),

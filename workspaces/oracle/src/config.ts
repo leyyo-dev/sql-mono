@@ -42,7 +42,7 @@ export class SqlOracleConfig implements SqlOracleOptions {
   /** `SQL_ORACLE_USER`. */
   @Field('text') user!: string;
   /** `SQL_ORACLE_PASSWORD`. */
-  @Field('text') @Secret() password!: string;
+  @Field('text | undefined') @Secret() password: string | undefined;
   /** `SQL_ORACLE_POOL_MIN`, `_POOL_MAX`, `_POOL_IDLE_TIMEOUT_MS`. */
   @Field(SqlPoolConfig) pool!: SqlPoolConfig;
   /** `SQL_ORACLE_CONNECT_TIMEOUT_MS`. */

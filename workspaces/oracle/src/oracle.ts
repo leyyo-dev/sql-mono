@@ -287,7 +287,7 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
     const connectString = sql.connectString ?? own.connectString ?? this._connectStringOf(sql);
     const leyyo: PoolAttributes = {
       user: sql.user,
-      password: sql.password,
+      ...(sql.password === undefined ? {} : { password: sql.password }),
       connectString,
       ...(sql.pool?.min === undefined ? {} : { poolMin: sql.pool.min }),
       ...(sql.pool?.max === undefined ? {} : { poolMax: sql.pool.max }),

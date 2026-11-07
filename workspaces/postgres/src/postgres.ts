@@ -150,7 +150,7 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
       host: sql.host,
       database: sql.database,
       user: sql.user,
-      password: sql.password,
+      ...(sql.password === undefined ? {} : { password: sql.password }),
       ...(sql.port === undefined ? {} : { port: sql.port }),
       ...(sql.pool?.min === undefined ? {} : { min: sql.pool.min }),
       ...(sql.pool?.max === undefined ? {} : { max: sql.pool.max }),

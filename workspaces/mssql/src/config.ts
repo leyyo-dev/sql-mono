@@ -23,7 +23,7 @@ export class SqlMssqlConfig implements SqlMssqlOptions {
   /** `SQL_MSSQL_USER`. */
   @Field('text') user!: string;
   /** `SQL_MSSQL_PASSWORD`. */
-  @Field('text') @Secret() password!: string;
+  @Field('text | undefined') @Secret() password: string | undefined;
   /** `SQL_MSSQL_POOL_MIN`, `_POOL_MAX`, `_POOL_IDLE_TIMEOUT_MS`. */
   @Field(SqlPoolConfig) pool!: SqlPoolConfig;
   /** `SQL_MSSQL_CONNECT_TIMEOUT_MS`. */

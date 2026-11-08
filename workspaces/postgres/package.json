@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/sql-postgres",
-  "version": "4.1.23",
+  "version": "4.1.24",
   "description": "The PostgreSQL driver of the Leyyo SQL base, on pg",
   "keywords": [
     "leyyo",

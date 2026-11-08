@@ -41,6 +41,13 @@ standard TC39 decorators, `@leyyo/core` imported first.
   `src/hooks.ts`; `SqlBase.connect()` sends `opened` through `sourceHookTool` after the open and
   `close()` sends `closed`, so every driver (NewSQL ones included) reports without code of its
   own. `sqls.$testReset()` forgets the hooks too.
+- A connection's own hooks (`.hook(...)` of `SqlSetup`, the one setup method that may repeat) go
+  into a `HookSet` of that setup; `_build()` hands it to the connection with
+  `$leyyo.setHooks(...)` after the factory, so drivers need no code for it, and the base passes it
+  as `own` to `sourceHookTool`. The base never checks `sqlHooks.isEmpty` itself: the hooks of
+  every data source (`sourceHooks` of core) or the connection's own may be there without the
+  area's; `sourceHookTool` decides and builds nothing when no hook would take the event. Tests
+  that use `sourceHooks` reset it with `sourceHooks.$testReset()`.
 - Every package registers itself with `packageGuard` in `src/guard.ts`, the first import of its
   `index.ts`.
 - Error texts live in `src/assets/i18n/en.json` (the leyyo `txt` rule); a test checks them.

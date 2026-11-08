@@ -2,11 +2,15 @@ import {
   attachGuard,
   DeveloperError,
   Field,
+  HookSet,
   sourceSettings,
   type ConfigClass,
   type ConfigRef,
+  type HookTransport,
+  type TransportHookOptions,
 } from '@leyyo/core';
 import { SQL_DEFAULT_NAME, type SqlBase, type SqlSettings } from './base.ts';
+import type { SqlHook } from './hooks.ts';
 import { sqls, type SqlPoolImpl } from './pool.ts';
 
 // The pool with the methods the package uses itself.
@@ -87,9 +91,10 @@ export interface SqlSetupLeyyo<D extends SqlBase> {
 }
 
 /**
- * The setup of a SQL connection: `.configure(...)` (required), `.native(...)` (optional),
- * `.attach()`. Each method is called at most once; a setup is attached once, and one never
- * attached stops the start. `L` is the type of the library's own options.
+ * The setup of a SQL connection: `.configure(...)` (required), `.native(...)` and `.hook(...)`
+ * (optional), `.attach()`. Each method but `.hook(...)` is called at most once; a setup is
+ * attached once, and one never attached stops the start. `L` is the type of the library's own
+ * options.
  */
 export class SqlSetup<D extends SqlBase, O extends object, C extends object = O, L = never> {
   private readonly _name: string;
@@ -97,6 +102,7 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
   private readonly _own: ConfigClass<C> | undefined;
   private _given: { readonly value: O | ConfigRef<C> } | undefined;
   private _native: { readonly value: L } | undefined;
+  private _hooks: HookSet<SqlHook> | undefined;
   private _isUsed = false;
   private _leyyo: SqlSetupLeyyo<D> | undefined;
 
@@ -155,6 +161,23 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
   }
 
   /**
+   * A hook of this connection only, told when it opens and closes: an object of `SqlHook`, or a
+   * transport whose `send` takes the events on `sql.opened` and `sql.closed`. Unlike the other
+   * methods it may be called several times; each call adds a hook. A connection with hooks of its
+   * own sends only to them, not to those of `sqls.hook(...)` or of every data source, unless one
+   * of those was attached with `override` (`docs/hooks.md` of leyyo/common-mono, section 1.1).
+   * With a `digestKey`, secrets of the config go out as digests. Only the application attaches.
+   * @throws {DeveloperError} `leyyo.sql.attached`, `leyyo.core.pool.attach-in-construction`,
+   * `leyyo.core.pool.attach-from-package`.
+   */
+  hook(value: SqlHook | HookTransport, options?: TransportHookOptions): this {
+    this._assertOpen();
+    this._hooks ??= new HookSet<SqlHook>('sql', '@leyyo/sql');
+    this._hooks.add(value, options);
+    return this;
+  }
+
+  /**
    * Creates the connection and adds it to the pool; it opens at bootstrap.
    * @throws {DeveloperError} `leyyo.core.pool.attach-in-construction`,
    * `leyyo.core.pool.attach-from-package` (`attachGuard`), `leyyo.sql.missing-options` without
@@ -195,7 +218,15 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
       );
     }
     this._isUsed = true;
-    return this._create(this._settingsOf(this._given.value), this._name, this._native?.value);
+    const database = this._create(
+      this._settingsOf(this._given.value),
+      this._name,
+      this._native?.value,
+    );
+    if (this._hooks !== undefined) {
+      database.$leyyo.setHooks(this._hooks);
+    }
+    return database;
   }
 
   /** Options for an object; the driver's config (or its fork for the name) for a reference. */

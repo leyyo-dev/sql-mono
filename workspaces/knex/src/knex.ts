@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { attachGuard, DeveloperError, logger } from '@leyyo/core';
+import { attachGuard, DeveloperError, logger, testResets } from '@leyyo/core';
 import { sqls, type SqlBase, type SqlResult } from '@leyyo/sql';
 import knex, { type Knex } from 'knex';
 import {
@@ -104,6 +104,11 @@ export interface SqlKnexPool {
 
 /** The knexes of the process: `knexes.get('reports')`. */
 export const knexes: SqlKnexPool = new SqlKnexPoolImpl();
+
+// Back to the start in a test: testResets.$testRun() of @leyyo/core.
+testResets.register('leyyo.sql-knex.knexes', () => {
+  knexes.$testReset();
+});
 
 // The pool with the methods the package uses itself.
 const knexPool = knexes as SqlKnexPoolImpl;

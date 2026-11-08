@@ -3,6 +3,7 @@ import {
   DeveloperError,
   sourceHookTool,
   sourceSettings,
+  type HookSet,
   type SourceSettings,
 } from '@leyyo/core';
 import {
@@ -11,7 +12,7 @@ import {
   SqlUnavailableError,
   type SqlErrorClass,
 } from './errors.ts';
-import { sqlHooks } from './hooks.ts';
+import { sqlHooks, type SqlHook } from './hooks.ts';
 import { sqlMetrics, type SqlQueryResult } from './metrics.ts';
 
 /**
@@ -49,6 +50,11 @@ export interface SqlBaseLeyyo<O> {
   options(): O;
   /** What `.native(...)` gave the driver; `undefined` without it. */
   readonly library: unknown;
+  /**
+   * Gives the connection the hooks of its own (`.hook(...)` of its setup); its setup calls it
+   * before the connection opens.
+   */
+  setHooks(own: HookSet<SqlHook>): void;
 }
 
 /**
@@ -67,6 +73,7 @@ export abstract class SqlBase<N = unknown, O extends object = object, C extends 
   private _resolved: O | undefined;
   private _leyyo: SqlBaseLeyyo<O> | undefined;
   private _openedAt: number | undefined;
+  private _ownHooks: HookSet<SqlHook> | undefined;
 
   /**
    * Takes the driver, the name, where the settings come from and what `.native(...)` gave.
@@ -95,7 +102,13 @@ export abstract class SqlBase<N = unknown, O extends object = object, C extends 
    * @internal
    */
   get $leyyo(): SqlBaseLeyyo<O> {
-    this._leyyo ??= { options: () => this._options(), library: this._libraryGiven };
+    this._leyyo ??= {
+      options: () => this._options(),
+      library: this._libraryGiven,
+      setHooks: (own) => {
+        this._ownHooks = own;
+      },
+    };
     return this._leyyo;
   }
 
@@ -122,7 +135,9 @@ export abstract class SqlBase<N = unknown, O extends object = object, C extends 
   /**
    * Opens the connection; the lifecycle calls it at bootstrap. Does nothing when it is open. A
    * config section given to `.configure(...)` is read here, after the config is loaded. Once it is
-   * open, the hooks of `sqls.hook(...)` are told (`opened`), without waiting for them.
+   * open, the hooks are told (`opened`), without waiting for them: the connection's own
+   * (`.hook(...)` of its setup) when it has any, else those of `sqls.hook(...)` and of every data
+   * source.
    * @throws {ConfigLoadError} when the section's values are missing or wrong,
    * {DeveloperError} `leyyo.sql.wrong-config` when the reference names another section,
    * {SqlUnavailableError} and the other error classes, mapped from the library's error.
@@ -138,22 +153,21 @@ export abstract class SqlBase<N = unknown, O extends object = object, C extends 
       throw this.mapError(e, 'connect');
     }
     this._openedAt = Date.now();
-    if (!sqlHooks.isEmpty) {
-      sourceHookTool.opened(sqlHooks, {
-        area: 'sql',
-        tech: this.tech,
-        name: this.name,
-        driver: this,
-        settings: this._settings,
-        options,
-        library: this._libraryGiven,
-      });
-    }
+    sourceHookTool.opened(sqlHooks, {
+      area: 'sql',
+      tech: this.tech,
+      name: this.name,
+      driver: this,
+      settings: this._settings,
+      options,
+      library: this._libraryGiven,
+      own: this._ownHooks,
+    });
   }
 
   /**
    * Closes the connection; the lifecycle calls it at shutdown. Does nothing when it is closed. The
-   * hooks of `sqls.hook(...)` are told (`closed`), without waiting for them.
+   * same hooks as at `connect` are told (`closed`), without waiting for them.
    * @throws {SqlDatabaseError} and the other error classes, mapped from the library's error.
    */
   async close(): Promise<void> {
@@ -269,12 +283,13 @@ export abstract class SqlBase<N = unknown, O extends object = object, C extends 
   private _closed(): void {
     const openedAt = this._openedAt;
     this._openedAt = undefined;
-    if (openedAt !== undefined && !sqlHooks.isEmpty) {
+    if (openedAt !== undefined) {
       sourceHookTool.closed(sqlHooks, {
         area: 'sql',
         tech: this.tech,
         name: this.name,
         openedAt,
+        own: this._ownHooks,
       });
     }
   }

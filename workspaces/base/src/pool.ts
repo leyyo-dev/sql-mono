@@ -1,4 +1,4 @@
-import { DeveloperError, type HookTransport, type TransportHookOptions } from '@leyyo/core';
+import { DeveloperError, type HookAddOptions, type HookTransport, testResets } from '@leyyo/core';
 import { SQL_DEFAULT_NAME, type SqlBase } from './base.ts';
 import { sqlHooks, type SqlHook } from './hooks.ts';
 
@@ -34,11 +34,12 @@ export interface SqlPool {
    * Attaches a hook, told when a connection opens and closes: an object of `SqlHook`, or a
    * transport whose `send` takes the events on `sql.opened` and `sql.closed`. With a
    * `digestKey`, secrets of the config (`@Secret()`) go out as digests; without it they are left
-   * out. Only the application attaches.
+   * out. A connection with hooks of its own (`.hook(...)` of its setup) skips this one, unless it
+   * was attached with `override`, which replaces them. Only the application attaches.
    * @throws {DeveloperError} `leyyo.core.pool.attach-in-construction`,
    * `leyyo.core.pool.attach-from-package`.
    */
-  hook(hook: SqlHook | HookTransport, options?: TransportHookOptions): void;
+  hook(hook: SqlHook | HookTransport, options?: HookAddOptions): void;
   /** Only for tests: forgets every connection, setup and hook without closing them. */
   $testReset(): void;
 }
@@ -79,7 +80,7 @@ export class SqlPoolImpl implements SqlPool {
     return [...this._databases.values()];
   }
 
-  hook(hook: SqlHook | HookTransport, options?: TransportHookOptions): void {
+  hook(hook: SqlHook | HookTransport, options?: HookAddOptions): void {
     sqlHooks.add(hook, options);
   }
 
@@ -132,3 +133,8 @@ export class SqlPoolImpl implements SqlPool {
 
 /** The SQL connections of the process: `sqls.get('reports')`. */
 export const sqls: SqlPool = new SqlPoolImpl();
+
+// Back to the start in a test: testResets.$testRun() of @leyyo/core.
+testResets.register('leyyo.sql.sqls', () => {
+  sqls.$testReset();
+});

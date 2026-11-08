@@ -1,3 +1,5 @@
+import { testResets } from '@leyyo/core';
+
 /** A counter of `@leyyo/app-infra`, as far as the SQL connections use it. */
 interface MetricCounter {
   inc(labels: Readonly<Record<string, string>>, value?: number): void;
@@ -71,3 +73,8 @@ class SqlMetricsImpl implements SqlMetrics {
 
 /** The metrics of the SQL connections of the process. */
 export const sqlMetrics: SqlMetrics = new SqlMetricsImpl();
+
+// Back to the start in a test: testResets.$testRun() of @leyyo/core.
+testResets.register('leyyo.sql.metrics', () => {
+  sqlMetrics.$testReset();
+});

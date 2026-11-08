@@ -35,8 +35,8 @@ package, loaded at bootstrap.
 ```ts
 import { InjectKnex, SqlKnex } from '@leyyo/sql-knex';
 
-SqlKnex.create().configure('postgres').attach(); // `main`, reads SQL_POSTGRES_*
-SqlKnex.create('cache').configure('sqlite').attach(); // reads SQL_SQLITE_CACHE_*
+SqlKnex.configure('postgres'); // `main`, reads SQL_POSTGRES_*
+SqlKnex.named('cache').configure('sqlite'); // reads SQL_SQLITE_CACHE_*
 SqlKnex.create('reports')
   .configure('postgres', { host, database, user, password }) // options, no env
   .native({ searchPath: ['app'] }) // knex's own config

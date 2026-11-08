@@ -49,8 +49,8 @@ interface Database {
   users: { id: number; name: string };
 }
 
-SqlKysely.create().configure('postgres').attach(); // `main`, reads SQL_POSTGRES_*
-SqlKysely.create('cache').configure('sqlite').attach(); // reads SQL_SQLITE_CACHE_*
+SqlKysely.configure('postgres'); // `main`, reads SQL_POSTGRES_*
+SqlKysely.named('cache').configure('sqlite'); // reads SQL_SQLITE_CACHE_*
 SqlKysely.create('reports')
   .configure('mysql', { host, database, user, password }) // options, no env
   .native({ log: ['error'] }) // Kysely's own config: plugins, log

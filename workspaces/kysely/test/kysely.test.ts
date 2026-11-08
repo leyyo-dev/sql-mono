@@ -181,3 +181,13 @@ describe.skipIf(env['SQL_MYSQL_HOST'] === undefined)('[2.4] MySQL server', () =>
     await shared(() => SqlMysql.create().configure(options).attach(), 'mysql', options);
   });
 });
+
+describe('[2.5] configure and named', () => {
+  it('[2.5.1] the static configure and named start a setup that is attached at the start', async () => {
+    SqlKysely.configure('sqlite', { file: ':memory:' });
+    SqlKysely.named('cache').configure('sqlite', { file: ':memory:' });
+    await new SqlKyselyHost().resolve();
+    expect(kyselies.list().map((i) => i.name)).toEqual(['main', 'cache']);
+    await new SqlKyselyHost().close();
+  });
+});

@@ -34,7 +34,7 @@ import { Injectable } from '@leyyo/core';
 import { InjectSql, type SqlBase } from '@leyyo/sql';
 import { SQL_POSTGRES_CONFIG, SqlPostgres } from '@leyyo/sql-postgres';
 
-SqlPostgres.create().configure(SQL_POSTGRES_CONFIG).attach(); // `main`, reads SQL_POSTGRES_*
+SqlPostgres.configure(SQL_POSTGRES_CONFIG); // `main`, reads SQL_POSTGRES_*
 SqlPostgres.create('reports') // reads SQL_POSTGRES_REPORTS_*
   .configure(SQL_POSTGRES_CONFIG)
   .native({ application_name: 'reports' }) // the library's own options

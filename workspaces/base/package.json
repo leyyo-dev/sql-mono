@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/sql",
-  "version": "4.1.22",
+  "version": "4.1.23",
   "description": "The SQL base of the Leyyo platform for Node.js: named connections, one execute, one set of errors and the shared driver tests",
   "keywords": [
     "leyyo",

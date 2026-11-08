@@ -429,3 +429,12 @@ for (const server of SERVERS) {
     });
   });
 }
+
+describe('[2.5] configure and named', () => {
+  it('[2.5.1] the static configure and named start a setup that is attached at the start', async () => {
+    SqlKnex.configure('sqlite', { file: ':memory:' });
+    SqlKnex.named('cache').configure('sqlite', { file: ':memory:' });
+    await new SqlKnexHost().resolve();
+    expect(knexes.list().map((i) => i.name)).toEqual(['main', 'cache']);
+  });
+});

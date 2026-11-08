@@ -242,6 +242,20 @@ export class SqlKnex {
   }
 
   /**
+   * The setup of the knex `main`, configured: `SqlKnex.configure('postgres')`. The steps after it
+   * chain; `.attach()` is optional, else it is attached when the application starts.
+   */
+  static configure<T extends SqlKnexType>(type: T, options?: SqlKnexTypes[T]): SqlKnexSetup {
+    return new SqlKnexSetup(undefined).configure(type, options);
+  }
+
+  /** The setup of a knex with a name, configured next: `SqlKnex.named('cache').configure('sqlite')`. */
+  static named(name: string): Pick<SqlKnexSetup, 'configure'> {
+    const setup = new SqlKnexSetup(name);
+    return { configure: (type, options) => setup.configure(type, options) };
+  }
+
+  /**
    * Created by `SqlKnexSetup.attach()`; never call it yourself.
    * @throws {DeveloperError} `leyyo.sql.invalid-name`.
    */

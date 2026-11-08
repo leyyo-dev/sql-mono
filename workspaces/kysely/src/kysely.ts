@@ -242,6 +242,20 @@ export class SqlKysely<DB extends SqlKyselyDatabase = SqlKyselyDatabase> {
   }
 
   /**
+   * The setup of the Kysely instance `main`, configured: `SqlKysely.configure('postgres')`. The steps after it
+   * chain; `.attach()` is optional, else it is attached when the application starts.
+   */
+  static configure<T extends SqlKyselyType>(type: T, options?: SqlKyselyTypes[T]): SqlKyselySetup {
+    return new SqlKyselySetup(undefined).configure(type, options);
+  }
+
+  /** The setup of a Kysely instance with a name, configured next: `SqlKysely.named('cache').configure('sqlite')`. */
+  static named(name: string): Pick<SqlKyselySetup, 'configure'> {
+    const setup = new SqlKyselySetup(name);
+    return { configure: (type, options) => setup.configure(type, options) };
+  }
+
+  /**
    * Created by `SqlKyselySetup.attach()`; never call it yourself.
    * @throws {DeveloperError} `leyyo.sql.invalid-name`.
    */

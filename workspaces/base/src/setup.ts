@@ -118,6 +118,12 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
     this._name = name ?? SQL_DEFAULT_NAME;
     this._create = create;
     this._own = own;
+    attachGuard.check({
+      kind: 'SQL connection',
+      name: this._name,
+      owner: '@leyyo/sql',
+      skipCreator: true,
+    });
     databasePool.track(this);
   }
 

@@ -63,6 +63,27 @@ export interface SqlBaseLeyyo<O> {
  * options by default); the lifecycle opens it at bootstrap and closes it at shutdown.
  */
 export abstract class SqlBase<N = unknown, O extends object = object, C extends object = O> {
+  /**
+   * The setup of the connection `main`, configured: `{Driver}.configure({ ... })`. The steps after
+   * it (`.native(...)`, `.hook(...)`) chain; `.attach()` is optional: it builds the connection there
+   * and returns it, else the connection is built when the application starts.
+   */
+  static configure<S extends { configure(value: never): S }>(
+    this: { create(name?: string): S },
+    value: Parameters<S['configure']>[0],
+  ): S {
+    return this.create().configure(value);
+  }
+
+  /** The setup of a connection with a name, configured next: `{Driver}.named('reports').configure({ ... })`. */
+  static named<S extends { configure(value: never): S }>(
+    this: { create(name?: string): S },
+    name: string,
+  ): Pick<S, 'configure'> {
+    const setup = this.create(name);
+    return { configure: (value) => setup.configure(value) };
+  }
+
   /** The name of the connection, unique among the SQL connections of the process. */
   readonly name: string;
   /** The driver, e.g. `postgres`. */

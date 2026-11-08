@@ -114,7 +114,7 @@ describe('[3.3] host', () => {
     expect(native.isClosed).toBe(true);
   });
 
-  it('[3.3.2] a setup never attached stops the bootstrap', async () => {
+  it('[3.3.2] a setup left without attach() and its options stops the bootstrap', async () => {
     FakeDatabase.create('lost');
     await expect(new SqlHost().connect()).rejects.toThrow(DeveloperError);
   });
@@ -259,5 +259,26 @@ describe('[3.6] configure', () => {
     expect(codeOf(() => FakeDatabase.create('main').configure(FILE).attach())).toBe(
       'leyyo.sql.duplicate-name',
     );
+  });
+});
+
+describe('[3.7] attach() is optional', () => {
+  it('[3.7.1] configure(...) alone is attached when the host starts, in creation order', async () => {
+    FakeDatabase.configure(FILE);
+    FakeDatabase.named('reports').configure(FILE);
+    expect(sqls.find()).toBeUndefined();
+    await new SqlHost().connect();
+    expect(sqls.list().map((d) => d.name)).toEqual(['main', 'reports']);
+  });
+
+  it('[3.7.2] attach() builds the connection on its line and returns it', () => {
+    const reports = FakeDatabase.named('reports').configure(FILE).attach();
+    expect(sqls.get('reports')).toBe(reports);
+  });
+
+  it('[3.7.3] a step after the connection is built is refused', async () => {
+    const setup = FakeDatabase.configure(FILE);
+    await new SqlHost().connect();
+    expect(codeOf(() => setup.native(undefined as never))).toBe('leyyo.sql.attached');
   });
 });

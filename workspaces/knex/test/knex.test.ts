@@ -233,9 +233,9 @@ describe('[2.1] setup and the pool', () => {
     knexes.$testReset();
   });
 
-  it('[2.1.4] a setup never attached stops the start', async () => {
+  it('[2.1.4] a setup left without attach() and its options stops the start', async () => {
     SqlKnex.create('lost');
-    expect(await codeOf(() => new SqlKnexHost().resolve())).toBe('leyyo.sql.knex.not-attached');
+    expect(await codeOf(() => new SqlKnexHost().resolve())).toBe('leyyo.sql.knex.missing-options');
   });
 
   it('[2.1.5] injects a knex by its name, `main` without one', () => {

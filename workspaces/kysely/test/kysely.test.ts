@@ -56,12 +56,13 @@ describe('[2.1] setup and the pool', () => {
     expect(await codeOf(() => setup.native({}))).toBe('leyyo.sql.kysely.repeated-option');
   });
 
-  it('[2.1.3] the connection is known only after bootstrap, and a setup must be attached', async () => {
+  it('[2.1.3] the connection is known only after bootstrap; a setup left without attach() is attached then', async () => {
     const item = SqlKysely.create().configure('sqlite', { file: ':memory:' }).attach();
     expect(await codeOf(() => item.native)).toBe('leyyo.sql.kysely.not-resolved');
     kyselies.$testReset();
     SqlKysely.create().configure('sqlite', { file: ':memory:' });
-    expect(await codeOf(() => new SqlKyselyHost().resolve())).toBe('leyyo.sql.kysely.not-attached');
+    await new SqlKyselyHost().resolve();
+    expect(kyselies.get().name).toBe('main');
   });
 
   it('[2.1.4] @InjectKysely reads the pool on every access', () => {

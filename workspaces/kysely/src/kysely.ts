@@ -68,17 +68,13 @@ export class SqlKyselyPoolImpl implements SqlKyselyPool {
   }
 
   /**
-   * Stops the start when a setup was never attached, and opens or shares the connection of every
+   * Attaches every setup left without `.attach()`, then opens or shares the connection of every
    * Kysely instance.
-   * @throws {DeveloperError} `leyyo.sql.kysely.not-attached` and the errors of `SqlKysely.resolve`.
+   * @throws {DeveloperError} the errors of `attach()`, and the errors of `SqlKysely.resolve`.
    */
   async verify(): Promise<void> {
-    if (this._pending.size > 0) {
-      throw new DeveloperError(
-        'leyyo.sql.kysely.not-attached',
-        'A Kysely instance setup was created but never attached',
-        { count: this._pending.size },
-      );
+    for (const setup of [...this._pending]) {
+      (setup as { attach(): unknown }).attach();
     }
     await Promise.all([...this._kyselies.values()].map((i) => i.resolve()));
   }
@@ -136,6 +132,7 @@ export class SqlKyselySetup {
   /** Takes the name given to `create`. */
   constructor(name: string | undefined) {
     this._name = name ?? DEFAULT_NAME;
+    attachGuard.check({ kind: 'kysely', name: this._name, owner: '@leyyo/sql-kysely' });
     kyselyPool.track(this);
   }
 

@@ -8,6 +8,7 @@ export {
   type SqlResult,
   type SqlSettings,
 } from './base.ts';
+export type { SecretDigest, SourceClosed, SourceOpened } from '@leyyo/core';
 export {
   SqlAuthenticationError,
   SqlConstraintError,
@@ -18,6 +19,7 @@ export {
   SqlUnavailableError,
   type SqlErrorClass,
 } from './errors.ts';
+export type { SqlHook } from './hooks.ts';
 export { SqlHost } from './host.ts';
 export { InjectSql } from './inject.ts';
 export { sqlMetrics, type MetricFactory, type SqlMetrics, type SqlQueryResult } from './metrics.ts';

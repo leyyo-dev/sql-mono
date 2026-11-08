@@ -154,6 +154,10 @@ sqls.list();
 - `SqlHost` is `@Injectable` and joins the application when `@leyyo/sql` is imported: it reads the
   config of the connections that take one and opens every connection at bootstrap (all at once; one that fails stops the start) and closes them at
   shutdown (one that fails to close does not keep the others open). No signal handlers of its own.
+- `sqls.hook(hookOrTransport, { digestKey? })` attaches a `SqlHook` (`SourceHook` of
+  `@leyyo/core`) or a transport: `connect()` sends `opened` once a connection is open, `close()`
+  sends `closed` with how long it was open, after the work and unawaited (`docs/hooks.md` of
+  leyyo/common-mono, section 2, 2026-11-08).
 
 ## 7. The connection
 

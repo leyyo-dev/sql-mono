@@ -97,6 +97,25 @@ non-critical health check, `sql-<name>` (`ping`), and `sqlMetrics` measures the 
 `result` is `ok` or `error`. `ping` is not measured, and the SQL text never becomes a label.
 Without `@leyyo/app-infra` nothing is measured.
 
+## Hooks
+
+An application that keeps a registry of its sources (or any other listener) attaches hooks to the
+pool; they are told when a connection opens and closes:
+
+```ts
+sqls.hook({ opened: (e) => registry.add(e), closed: (e) => registry.remove(e) });
+sqls.hook(transport, { digestKey: { id: 'k1', secret: hookKey } }); // a HookTransport
+```
+
+`opened` (`SourceOpened`) carries the area (`sql`), the driver (`tech`, its class), the name, how
+it was configured (options or a config, its section and where each key came from), the resolved
+options and whether `.native(...)` was given; `closed` (`SourceClosed`) carries how long the
+connection was open. A field marked `@Secret()` in the driver's config (the password) goes out as
+an HMAC digest with the hook's `digestKey`, and is left out without one; objects only code gives
+are left out too. A transport sends them on `sql.opened` and `sql.closed`. Hooks never delay or
+fail the connection; nothing is built while none is attached. The contract is in `docs/hooks.md`
+of leyyo/common-mono.
+
 <!-- lists:start -->
 
 ## Environment variables

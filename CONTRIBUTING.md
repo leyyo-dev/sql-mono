@@ -37,6 +37,10 @@ standard TC39 decorators, `@leyyo/core` imported first.
   without a name, `@InjectSql`), and `SqlHost` reads the config and opens and closes the
   connections with the lifecycle.
 - A driver maps the errors of its library to the error classes of `@leyyo/sql` in `errorClassOf`.
+- Hooks (`docs/hooks.md` of leyyo/common-mono): `sqls.hook(...)` adds to the `HookSet<SqlHook>` of
+  `src/hooks.ts`; `SqlBase.connect()` sends `opened` through `sourceHookTool` after the open and
+  `close()` sends `closed`, so every driver (NewSQL ones included) reports without code of its
+  own. `sqls.$testReset()` forgets the hooks too.
 - Every package registers itself with `packageGuard` in `src/guard.ts`, the first import of its
   `index.ts`.
 - Error texts live in `src/assets/i18n/en.json` (the leyyo `txt` rule); a test checks them.

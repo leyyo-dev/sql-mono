@@ -1,5 +1,6 @@
-import { DeveloperError } from '@leyyo/core';
+import { DeveloperError, type HookTransport, type TransportHookOptions } from '@leyyo/core';
 import { SQL_DEFAULT_NAME, type SqlBase } from './base.ts';
+import { sqlHooks, type SqlHook } from './hooks.ts';
 
 /**
  * A class of SQL connections, abstract ones included. Only its prototype and name are needed, so
@@ -29,7 +30,16 @@ export interface SqlPool {
   find(name?: string): SqlBase | undefined;
   /** Every connection, in the order they were attached. */
   list(): SqlBase[];
-  /** Only for tests: forgets every connection and setup without closing them. */
+  /**
+   * Attaches a hook, told when a connection opens and closes: an object of `SqlHook`, or a
+   * transport whose `send` takes the events on `sql.opened` and `sql.closed`. With a
+   * `digestKey`, secrets of the config (`@Secret()`) go out as digests; without it they are left
+   * out. Only the application attaches.
+   * @throws {DeveloperError} `leyyo.core.pool.attach-in-construction`,
+   * `leyyo.core.pool.attach-from-package`.
+   */
+  hook(hook: SqlHook | HookTransport, options?: TransportHookOptions): void;
+  /** Only for tests: forgets every connection, setup and hook without closing them. */
   $testReset(): void;
 }
 
@@ -69,9 +79,14 @@ export class SqlPoolImpl implements SqlPool {
     return [...this._databases.values()];
   }
 
+  hook(hook: SqlHook | HookTransport, options?: TransportHookOptions): void {
+    sqlHooks.add(hook, options);
+  }
+
   $testReset(): void {
     this._databases.clear();
     this._pending.clear();
+    sqlHooks.$testReset();
   }
 
   /** Remembers a setup until it is attached. */

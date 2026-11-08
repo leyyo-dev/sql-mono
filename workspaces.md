@@ -6,3 +6,4 @@
 - @leyyo/sql-postgres
 - @leyyo/sql-sqlite
 - @leyyo/sql-knex
+- @leyyo/sql-kysely

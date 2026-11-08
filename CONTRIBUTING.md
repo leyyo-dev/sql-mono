@@ -17,6 +17,8 @@ The developer tools (version, commit, publish, banner) come from the global leyy
   `node:sqlite`.
 - `@leyyo/sql-knex` installs and re-exports `knex`; it never depends on a driver, which the
   application chooses. Its tests use the drivers as dev dependencies.
+- `@leyyo/sql-kysely` installs and re-exports `kysely` the same way; its dialects run on the
+  drivers' own clients and never end them.
 - No package reads environment variables; the application passes the options.
 - There is no `sql-contracts` and no `sql-types`.
 - Inside this repository packages resolve to their source through the `@leyyo/sql-mono`

@@ -53,6 +53,7 @@ follow the leyyo `dsr` rule (decision 7).
 | `workspaces/mssql`    | `@leyyo/sql-mssql`    | `x-be-component` | `mssql` (tedious)                       |
 | `workspaces/oracle`   | `@leyyo/sql-oracle`   | `x-be-component` | `oracledb` (thin, or thick on request)  |
 | `workspaces/knex`     | `@leyyo/sql-knex`     | `x-be-component` | `knex` (section 12)                     |
+| `workspaces/kysely`   | `@leyyo/sql-kysely`   | `x-be-component` | `kysely`                                |
 
 - No `sql-types` and no `sql-contracts`: nothing is shared with front ends.
 - `@leyyo/core` and `@leyyo/sql` are peer dependencies of every driver.

@@ -17,7 +17,7 @@ Out of scope, for good or for now:
 
 - **Environment variables.** The application reads its config and passes the values; no package
   reads `process.env`.
-- **ORMs, migrations, repositories.** samet-it/db-mono has them; this does not. Knex is offered as
+- **ORMs, migrations, repositories.** Not here. Knex is offered as
   a package on top of a connection (section 12), never inside a driver.
 - **Transactions, streams, batches.** The application uses `native` (see `todo.md`).
 - **Metrics, health endpoints, ping loops.**
@@ -216,11 +216,9 @@ Each driver has a mapper from its library's errors to these classes; the origina
   parameters' values.
 - Mistakes in the setup (a missing option, a name used twice, `native` before bootstrap) are
   `DeveloperError`s with `leyyo.sql.*` keys, not these classes.
-- Compared with samet-it/db-mono: `DbConnectionError`, `DbTimeoutError` and `DbNotReadyError` are
-  one class (`SqlUnavailableError`); `DbNotFoundError` and `DbTooManyRowsError` belong to its
-  helper methods, which this has none of; `DbTransactionError` waits for transactions.
-- The mappers start from db-mono's (`*-error.mapper.ts`), which already know the codes of
-  PostgreSQL, MySQL, MSSQL and Oracle.
+- A lost connection, a timeout and a pool that is not ready are one class
+  (`SqlUnavailableError`); errors of transactions wait for transactions.
+- The mappers know the codes of PostgreSQL, MySQL, MSSQL and Oracle.
 
 ## 9. Tests
 

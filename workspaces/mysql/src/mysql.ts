@@ -15,7 +15,7 @@ import {
 } from '@leyyo/sql';
 import mysql from 'mysql2/promise';
 import type { Pool, PoolOptions, QueryOptions } from 'mysql2/promise';
-import { SqlMysqlConfig, type SqlMysqlOptions } from './config.ts';
+import { SqlMysqlConfig, type SqlMysqlOptions } from './config/mysql.config.ts';
 
 /**
  * The setup of `SqlMysql`: `.configure(...)`, `.native(...)` with mysql2's pool options (`ssl`

@@ -15,7 +15,7 @@ import {
 } from '@leyyo/sql';
 import oracledb from 'oracledb';
 import type { BindParameters, InitialiseOptions, Pool, PoolAttributes } from 'oracledb';
-import { SqlOracleConfig, type SqlOracleOptions } from './config.ts';
+import { SqlOracleConfig, type SqlOracleOptions } from './config/oracle.config.ts';
 
 /** What `.native(...)` takes: the pool attributes and the client options of oracledb. */
 export interface SqlOracleNative {

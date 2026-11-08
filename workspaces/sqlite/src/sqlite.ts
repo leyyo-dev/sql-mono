@@ -13,7 +13,7 @@ import {
   type SqlResult,
   type SqlSettings,
 } from '@leyyo/sql';
-import { SqlSqliteConfig, type SqlSqliteOptions } from './config.ts';
+import { SqlSqliteConfig, type SqlSqliteOptions } from './config/sqlite.config.ts';
 
 /**
  * The setup of `SqlSqlite`: `.configure(...)`, `.native(...)` with the options of `node:sqlite`

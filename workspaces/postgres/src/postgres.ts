@@ -15,7 +15,7 @@ import {
 } from '@leyyo/sql';
 import pg from 'pg';
 import type { Pool, PoolConfig } from 'pg';
-import { SqlPostgresConfig, type SqlPostgresOptions } from './config.ts';
+import { SqlPostgresConfig, type SqlPostgresOptions } from './config/postgres.config.ts';
 
 /**
  * The setup of `SqlPostgres`: `.configure(...)`, `.native(...)` with pg's pool options (`ssl`

@@ -15,7 +15,7 @@ import {
 } from '@leyyo/sql';
 import mssql from 'mssql';
 import type { config as MssqlConfig, ConnectionPool } from 'mssql';
-import { SqlMssqlConfig, type SqlMssqlOptions } from './config.ts';
+import { SqlMssqlConfig, type SqlMssqlOptions } from './config/mssql.config.ts';
 
 /**
  * The setup of `SqlMssql`: `.configure(...)`, `.native(...)` with the config of mssql

@@ -140,7 +140,12 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
       throw new DeveloperError(
         'leyyo.sql.repeated-option',
         '.configure() can be called once on a SQL setup',
-        { method: 'configure' },
+        {
+          name: this._name,
+          method: 'configure',
+          hint: 'A setup has one source of settings, options or a config; a second .configure(...) would silently replace the first.',
+          fix: `Call .configure(...) once on the "${this._name}" setup with the options or the config, e.g. .configure(SQL_POSTGRES_CONFIG); for a second connection create another setup with another name.`,
+        },
       );
     }
     this._given = { value };
@@ -159,7 +164,12 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
       throw new DeveloperError(
         'leyyo.sql.repeated-option',
         '.native() can be called once on a SQL setup',
-        { method: 'native' },
+        {
+          name: this._name,
+          method: 'native',
+          hint: "The library's own options are given at once; a second .native(...) would silently replace the first.",
+          fix: `Merge the options into one .native({ ... }) call on the "${this._name}" setup.`,
+        },
       );
     }
     this._native = { value: options };
@@ -220,7 +230,12 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
       throw new DeveloperError(
         'leyyo.sql.missing-options',
         'A SQL setup needs .configure(...) before .attach()',
-        { name: this._name, method: 'configure' },
+        {
+          name: this._name,
+          method: 'configure',
+          hint: 'A connection is built from its settings: the options themselves or the config section read at bootstrap.',
+          fix: `Configure the "${this._name}" setup before it is attached: .configure({ host, database, user, ... }) or .configure(SQL_POSTGRES_CONFIG) (the FQN of the driver's config).\nOr start with the static form: SqlPostgres.named('${this._name}').configure(...).`,
+        },
       );
     }
     this._isUsed = true;
@@ -245,6 +260,11 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
       throw new DeveloperError(
         'leyyo.sql.attached',
         'This SQL setup is already attached; create a new one',
+        {
+          name: this._name,
+          hint: 'A setup builds its connection once, at .attach() or at bootstrap; changing it afterwards would not reach the connection.',
+          fix: `Call .configure(...), .native(...) and .hook(...) before .attach() on the "${this._name}" setup; for another connection create a new setup, e.g. SqlPostgres.named('other-name').configure(...).`,
+        },
       );
     }
   }

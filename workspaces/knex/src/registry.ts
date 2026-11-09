@@ -66,7 +66,11 @@ class SqlKnexTypeRegistryImpl implements SqlKnexTypeRegistry {
       throw new DeveloperError(
         'leyyo.sql.knex.duplicate-type',
         'A knex database type of this name is already registered',
-        { type },
+        {
+          type,
+          hint: 'A type name picks one driver for every knex of the process; a second registration would replace the driver silently.',
+          fix: `Register "${type}" once (a package registers its own type when it is imported), or register yours under another name: sqlKnexTypes.register('my-${type}', { ... }).`,
+        },
       );
     }
     this._entries.set(type, entry);

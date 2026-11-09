@@ -108,8 +108,12 @@ export abstract class SqlBase<N = unknown, O extends object = object, C extends 
   ) {
     const given = name ?? SQL_DEFAULT_NAME;
     if (!NAME.test(given)) {
+      const driver = new.target.name;
       throw new DeveloperError('leyyo.sql.invalid-name', 'A SQL connection name is kebab-case', {
         name: given,
+        driver,
+        hint: 'Connection names are lookup keys, config prefixes (SQL_{DRIVER}_{NAME}_*), health check names and metric labels; kebab-case keeps one form.',
+        fix: `Give the setup a kebab-case name: ${driver}.named('orders-admin').configure(...), or ${driver}.configure(...) for main.`,
       });
     }
     this.tech = tech;
@@ -142,7 +146,11 @@ export abstract class SqlBase<N = unknown, O extends object = object, C extends 
       throw new DeveloperError(
         'leyyo.sql.not-open',
         'The native client exists once the connection is open',
-        { database: this.name },
+        {
+          database: this.name,
+          hint: 'The lifecycle opens the connection at bootstrap and closes it at shutdown; before and after, there is no native client.',
+          fix: `Read native in code that runs after bootstrap (a request handler, a job), not at import or in a constructor: sqls.get(${this.constructor.name}, '${this.name}').native.\nIn a script without the lifecycle, call await connection.connect() first.`,
+        },
       );
     }
     return this._native;

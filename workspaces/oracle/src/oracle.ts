@@ -66,7 +66,13 @@ class InstantClientLoader {
         throw new DeveloperError(
           'leyyo.sql.oracle.client-dir',
           'Every Oracle connection of a process uses the same Instant Client folder',
-          { database, libDir: options.libDir, loaded: this._libDir },
+          {
+            database,
+            libDir: options.libDir,
+            loaded: this._libDir,
+            hint: 'oracledb loads Instant Client once per process and cannot load a second one.',
+            fix: `Give every Oracle connection the same libDir (SQL_ORACLE_LIB_DIR, SQL_ORACLE_{NAME}_LIB_DIR), here ${this._libDir}, or leave it out of all of them for thin mode.`,
+          },
         );
       }
       return;
@@ -75,7 +81,12 @@ class InstantClientLoader {
       throw new DeveloperError(
         'leyyo.sql.oracle.client-mode',
         'Instant Client cannot be loaded after an Oracle connection opened in thin mode',
-        { database, libDir: options.libDir },
+        {
+          database,
+          libDir: options.libDir,
+          hint: 'oracledb cannot switch to thick mode once a connection opened in thin mode; every Oracle connection of a process uses one mode.',
+          fix: 'Give every Oracle connection the same libDir (SQL_ORACLE_LIB_DIR, SQL_ORACLE_{NAME}_LIB_DIR), or leave it out of all of them for thin mode.',
+        },
       );
     }
     try {
@@ -84,7 +95,13 @@ class InstantClientLoader {
       throw new DeveloperError(
         'leyyo.sql.oracle.client-load',
         'Oracle Instant Client could not be loaded from the folder',
-        { database, libDir: options.libDir, reason: e instanceof Error ? e.message : String(e) },
+        {
+          database,
+          libDir: options.libDir,
+          reason: e instanceof Error ? e.message : String(e),
+          hint: 'With libDir, oracledb runs in thick mode and loads Instant Client from that folder; it must hold the client of this platform.',
+          fix: 'Point libDir (SQL_ORACLE_LIB_DIR) at the folder of an Instant Client for this platform and CPU (the reason param says what failed), or leave libDir out for thin mode, which needs nothing installed.',
+        },
       );
     }
     this._libDir = options.libDir;
@@ -316,7 +333,11 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
       throw new DeveloperError(
         'leyyo.sql.oracle.missing-connect',
         'An Oracle connection needs host and database, or connectString',
-        { database: this.name },
+        {
+          database: this.name,
+          hint: 'oracledb needs a connect string; it is built from host and database (the service), unless connectString is given.',
+          fix: 'Set SQL_ORACLE_HOST and SQL_ORACLE_DATABASE (SQL_ORACLE_{NAME}_HOST, _DATABASE for a named connection), or .configure({ host, database, user, ... }).\nFor a TNS alias or a full descriptor set connectString (SQL_ORACLE_CONNECT_STRING) instead.',
+        },
       );
     }
     const scheme = sql.ssl === true ? 'tcps://' : '';

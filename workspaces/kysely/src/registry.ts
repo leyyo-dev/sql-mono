@@ -70,7 +70,11 @@ class SqlKyselyTypeRegistryImpl implements SqlKyselyTypeRegistry {
       throw new DeveloperError(
         'leyyo.sql.kysely.duplicate-type',
         'A Kysely database type of this name is already registered',
-        { type },
+        {
+          type,
+          hint: 'A type name picks one driver for every Kysely of the process; a second registration would replace the driver silently.',
+          fix: `Register "${type}" once (a package registers its own type when it is imported), or register yours under another name: sqlKyselyTypes.register('my-${type}', { ... }).`,
+        },
       );
     }
     this._entries.set(type, entry);

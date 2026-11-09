@@ -119,7 +119,11 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
       throw new DeveloperError(
         'leyyo.sql.postgres.named-params',
         'PostgreSQL takes positional parameters ($1, $2, ...) as an array',
-        { database: this.name },
+        {
+          database: this.name,
+          hint: 'node-postgres binds only positional parameters ($1, $2, ...), given as an array in their order.',
+          fix: "Write $1, $2, ... in the statement and pass an array: db.execute('SELECT * FROM users WHERE id = $1 AND status = $2', [id, status]).",
+        },
       );
     }
     const result = await (params === undefined

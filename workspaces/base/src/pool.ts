@@ -58,15 +58,24 @@ export class SqlPoolImpl implements SqlPool {
     const given = (typeof clsOrName === 'string' ? clsOrName : name) ?? SQL_DEFAULT_NAME;
     const found = this._databases.get(given);
     if (found === undefined) {
+      const attached = [...this._databases.keys()].join(', ') || 'none';
       throw new DeveloperError('leyyo.sql.not-found', 'No SQL connection of this name', {
         name: given,
+        hint: 'The pool holds only attached connections, by name (main without one); setups left without .attach() are attached at bootstrap.',
+        fix: `Create the setup under this name, e.g. SqlPostgres.named('${given}').configure(SQL_POSTGRES_CONFIG), or ask for an attached name (${attached}); read it after bootstrap.`,
       });
     }
     if (cls !== undefined && !Object.prototype.isPrototypeOf.call(cls.prototype, found)) {
       throw new DeveloperError(
         'leyyo.sql.wrong-class',
         'The SQL connection of this name is of another class',
-        { name: given, expected: cls.name, actual: found.constructor.name },
+        {
+          name: given,
+          expected: cls.name,
+          actual: found.constructor.name,
+          hint: 'sqls.get(Class, name) checks that the connection of the name was created by that driver class.',
+          fix: `Ask with the driver it was created with: sqls.get(${found.constructor.name}, '${given}'), or ask for the name of a ${cls.name} connection.`,
+        },
       );
     }
     return found;
@@ -110,7 +119,11 @@ export class SqlPoolImpl implements SqlPool {
       throw new DeveloperError(
         'leyyo.sql.duplicate-name',
         'A SQL connection of this name is already attached',
-        { name: database.name },
+        {
+          name: database.name,
+          hint: 'SQL connections are told apart by their names across every driver; a second one with the same name could not be found again.',
+          fix: `Create the "${database.name}" setup once, or give the second one another name: ${database.constructor.name}.named('other-name').configure(...).`,
+        },
       );
     }
     this._databases.set(database.name, database);

@@ -28,6 +28,8 @@ export class SqlKyselyPoolImpl implements SqlKyselyPool {
     if (found === undefined) {
       throw new DeveloperError('leyyo.sql.kysely.not-found', 'No Kysely instance of this name', {
         name,
+        hint: 'The pool holds only attached Kysely instances, by name (main without one); setups left without .attach() are attached at bootstrap.',
+        fix: `Create the setup under this name: SqlKysely.named('${name}').configure('postgres'), or ask for an attached name (${[...this._kyselies.keys()].join(', ') || 'none'}); read it after bootstrap.`,
       });
     }
     return found;
@@ -61,7 +63,11 @@ export class SqlKyselyPoolImpl implements SqlKyselyPool {
       throw new DeveloperError(
         'leyyo.sql.kysely.duplicate-name',
         'A Kysely instance of this name is already attached',
-        { name: item.name },
+        {
+          name: item.name,
+          hint: 'Every Kysely instance is found by its name; a second one with the same name could not be found again.',
+          fix: `Create the "${item.name}" setup once, or give the second one another name: SqlKysely.named('other-name').configure(...).`,
+        },
       );
     }
     this._kyselies.set(item.name, item);
@@ -154,6 +160,8 @@ export class SqlKyselySetup {
         {
           type,
           known: sqlKyselyTypes.list(),
+          hint: 'A Kysely instance runs on a registered database type, which names the driver package to load at bootstrap.',
+          fix: `Use one of the registered types: ${sqlKyselyTypes.list().join(', ')}.\nA type of another package is registered by importing that package first; your own one with sqlKyselyTypes.register('${type}', { ... }).`,
         },
       );
     }
@@ -187,7 +195,12 @@ export class SqlKyselySetup {
       throw new DeveloperError(
         'leyyo.sql.kysely.missing-options',
         'A Kysely instance setup needs .configure(...) before .attach()',
-        { name: this._name, method: 'configure' },
+        {
+          name: this._name,
+          method: 'configure',
+          hint: 'A Kysely instance needs its database type, and the options or the driver config to read.',
+          fix: `Configure the "${this._name}" setup before it is attached: .configure('postgres') reads SQL_POSTGRES_*; .configure('postgres', { host, database, user, ... }) takes the options.\nOr start with the static form: SqlKysely.named('${this._name}').configure('postgres').`,
+        },
       );
     }
     this._isUsed = true;
@@ -201,7 +214,12 @@ export class SqlKyselySetup {
       throw new DeveloperError(
         'leyyo.sql.kysely.repeated-option',
         `.${method}() can be called once on a Kysely instance setup`,
-        { method },
+        {
+          name: this._name,
+          method,
+          hint: 'Each step of a Kysely instance setup is given once; a second call would silently replace the first.',
+          fix: `Call .${method}(...) once on the "${this._name}" setup, with everything in that one call; for a second Kysely instance create another setup with another name.`,
+        },
       );
     }
   }
@@ -211,6 +229,11 @@ export class SqlKyselySetup {
       throw new DeveloperError(
         'leyyo.sql.kysely.attached',
         'This Kysely setup is already attached; create a new one',
+        {
+          name: this._name,
+          hint: 'A setup builds its Kysely instance once, at .attach() or at bootstrap; changing it afterwards would not reach it.',
+          fix: `Call .configure(...) and .native(...) before .attach() on the "${this._name}" setup; for another Kysely instance create a new setup: SqlKysely.named('other-name').configure(...).`,
+        },
       );
     }
   }
@@ -263,6 +286,8 @@ export class SqlKysely<DB extends SqlKyselyDatabase = SqlKyselyDatabase> {
     if (!NAME.test(name)) {
       throw new DeveloperError('leyyo.sql.invalid-name', 'A Kysely instance name is kebab-case', {
         name,
+        hint: 'A Kysely instance name is a lookup key and the name of its own SQL connection (config prefix SQL_{DRIVER}_{NAME}_*); kebab-case keeps one form.',
+        fix: "Give the setup a kebab-case name: SqlKysely.named('orders-admin').configure('postgres'), or SqlKysely.configure('postgres') for main.",
       });
     }
     this.name = name;
@@ -280,7 +305,11 @@ export class SqlKysely<DB extends SqlKyselyDatabase = SqlKyselyDatabase> {
       throw new DeveloperError(
         'leyyo.sql.kysely.not-resolved',
         'The SQL connection of a Kysely instance is known once the application starts',
-        { name: this.name },
+        {
+          name: this.name,
+          hint: 'The Kysely instance loads its driver and opens or shares its SQL connection at bootstrap, after the config is loaded.',
+          fix: `Use the Kysely instance in code that runs after bootstrap (a request handler, a job), not at import or in a constructor: kyselies.get('${this.name}').database.`,
+        },
       );
     }
     return this._database;
@@ -330,6 +359,8 @@ export class SqlKysely<DB extends SqlKyselyDatabase = SqlKyselyDatabase> {
           type,
           packageName: entry.packageName,
           reason: e instanceof Error ? e.message : String(e),
+          hint: 'The drivers are optional peer dependencies; only the driver of a type in use is installed, and it is loaded at bootstrap.',
+          fix: `npm install ${entry.packageName}\nIf it is installed, the reason param says why it did not load.`,
         },
       );
     }
@@ -350,7 +381,12 @@ export class SqlKysely<DB extends SqlKyselyDatabase = SqlKyselyDatabase> {
       throw new DeveloperError(
         'leyyo.sql.ambiguous-share',
         'Several SQL connections have the parameters of this Kysely instance',
-        { name: this.name, connections: matches.map((d) => d.name) },
+        {
+          name: this.name,
+          connections: matches.map((d) => d.name),
+          hint: 'A Kysely instance shares an attached connection with the same parameters and no .native(...); with several it cannot choose one.',
+          fix: `Keep one connection of these parameters (${matches.map((d) => d.name).join(', ')}), or give the others their own .native(...) so the Kysely instance shares the remaining one.`,
+        },
       );
     }
     const shared = matches[0];

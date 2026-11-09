@@ -26,7 +26,11 @@ export class SqlKnexPoolImpl implements SqlKnexPool {
   get(name = DEFAULT_NAME): SqlKnex {
     const found = this._knexes.get(name);
     if (found === undefined) {
-      throw new DeveloperError('leyyo.sql.knex.not-found', 'No knex of this name', { name });
+      throw new DeveloperError('leyyo.sql.knex.not-found', 'No knex of this name', {
+        name,
+        hint: 'The pool holds only attached knexes, by name (main without one); setups left without .attach() are attached at bootstrap.',
+        fix: `Create the setup under this name: SqlKnex.named('${name}').configure('postgres'), or ask for an attached name (${[...this._knexes.keys()].join(', ') || 'none'}); read it after bootstrap.`,
+      });
     }
     return found;
   }
@@ -59,7 +63,11 @@ export class SqlKnexPoolImpl implements SqlKnexPool {
       throw new DeveloperError(
         'leyyo.sql.knex.duplicate-name',
         'A knex of this name is already attached',
-        { name: item.name },
+        {
+          name: item.name,
+          hint: 'Every knex is found by its name; a second one with the same name could not be found again.',
+          fix: `Create the "${item.name}" setup once, or give the second one another name: SqlKnex.named('other-name').configure(...).`,
+        },
       );
     }
     this._knexes.set(item.name, item);
@@ -152,6 +160,8 @@ export class SqlKnexSetup {
         {
           type,
           known: sqlKnexTypes.list(),
+          hint: 'A knex runs on a registered database type, which names the driver package to load at bootstrap.',
+          fix: `Use one of the registered types: ${sqlKnexTypes.list().join(', ')}.\nA type of another package is registered by importing that package first; your own one with sqlKnexTypes.register('${type}', { ... }).`,
         },
       );
     }
@@ -186,7 +196,12 @@ export class SqlKnexSetup {
       throw new DeveloperError(
         'leyyo.sql.knex.missing-options',
         'A knex setup needs .configure(...) before .attach()',
-        { name: this._name, method: 'configure' },
+        {
+          name: this._name,
+          method: 'configure',
+          hint: 'A knex needs its database type, and the options or the driver config to read.',
+          fix: `Configure the "${this._name}" setup before it is attached: .configure('postgres') reads SQL_POSTGRES_*; .configure('postgres', { host, database, user, ... }) takes the options.\nOr start with the static form: SqlKnex.named('${this._name}').configure('postgres').`,
+        },
       );
     }
     this._isUsed = true;
@@ -200,7 +215,12 @@ export class SqlKnexSetup {
       throw new DeveloperError(
         'leyyo.sql.knex.repeated-option',
         `.${method}() can be called once on a knex setup`,
-        { method },
+        {
+          name: this._name,
+          method,
+          hint: 'Each step of a knex setup is given once; a second call would silently replace the first.',
+          fix: `Call .${method}(...) once on the "${this._name}" setup, with everything in that one call; for a second knex create another setup with another name.`,
+        },
       );
     }
   }
@@ -210,6 +230,11 @@ export class SqlKnexSetup {
       throw new DeveloperError(
         'leyyo.sql.knex.attached',
         'This knex setup is already attached; create a new one',
+        {
+          name: this._name,
+          hint: 'A setup builds its knex once, at .attach() or at bootstrap; changing it afterwards would not reach it.',
+          fix: `Call .configure(...) and .native(...) before .attach() on the "${this._name}" setup; for another knex create a new setup: SqlKnex.named('other-name').configure(...).`,
+        },
       );
     }
   }
@@ -261,7 +286,11 @@ export class SqlKnex {
    */
   constructor(name: string, given: SqlKnexGiven, options: SqlKnexNative) {
     if (!NAME.test(name)) {
-      throw new DeveloperError('leyyo.sql.invalid-name', 'A knex name is kebab-case', { name });
+      throw new DeveloperError('leyyo.sql.invalid-name', 'A knex name is kebab-case', {
+        name,
+        hint: 'A knex name is a lookup key and the name of its own SQL connection (config prefix SQL_{DRIVER}_{NAME}_*); kebab-case keeps one form.',
+        fix: "Give the setup a kebab-case name: SqlKnex.named('orders-admin').configure('postgres'), or SqlKnex.configure('postgres') for main.",
+      });
     }
     this.name = name;
     this.type = given.type;
@@ -278,7 +307,11 @@ export class SqlKnex {
       throw new DeveloperError(
         'leyyo.sql.knex.not-resolved',
         'The SQL connection of a knex is known once the application starts',
-        { name: this.name },
+        {
+          name: this.name,
+          hint: 'The knex loads its driver and opens or shares its SQL connection at bootstrap, after the config is loaded.',
+          fix: `Use the knex in code that runs after bootstrap (a request handler, a job), not at import or in a constructor: knexes.get('${this.name}').database.`,
+        },
       );
     }
     return this._database;
@@ -352,6 +385,8 @@ export class SqlKnex {
           type,
           packageName: entry.packageName,
           reason: e instanceof Error ? e.message : String(e),
+          hint: 'The drivers are optional peer dependencies; only the driver of a type in use is installed, and it is loaded at bootstrap.',
+          fix: `npm install ${entry.packageName}\nIf it is installed, the reason param says why it did not load.`,
         },
       );
     }
@@ -372,7 +407,12 @@ export class SqlKnex {
       throw new DeveloperError(
         'leyyo.sql.ambiguous-share',
         'Several SQL connections have the parameters of this knex',
-        { name: this.name, connections: matches.map((d) => d.name) },
+        {
+          name: this.name,
+          connections: matches.map((d) => d.name),
+          hint: 'A knex shares an attached connection with the same parameters and no .native(...); with several it cannot choose one.',
+          fix: `Keep one connection of these parameters (${matches.map((d) => d.name).join(', ')}), or give the others their own .native(...) so the knex shares the remaining one.`,
+        },
       );
     }
     const shared = matches[0];

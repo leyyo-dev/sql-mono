@@ -97,7 +97,6 @@ The codes of the `DeveloperError`s the package throws: a mistake in the code or 
 | `leyyo.sql.knex.duplicate-type`  | A knex database type of this name is already registered           |
 | `leyyo.sql.knex.missing-driver`  | The knex type ${type} needs ${entry.packageName}; install it      |
 | `leyyo.sql.knex.missing-options` | A knex setup needs .configure(...) before .attach()               |
-| `leyyo.sql.knex.not-attached`    | A knex setup was created but never attached                       |
 | `leyyo.sql.knex.not-found`       | No knex of this name                                              |
 | `leyyo.sql.knex.not-resolved`    | The SQL connection of a knex is known once the application starts |
 | `leyyo.sql.knex.repeated-option` | .${method}() can be called once on a knex setup                   |

@@ -161,7 +161,6 @@ The codes of the `DeveloperError`s the package throws: a mistake in the code or 
 | `leyyo.sql.duplicate-name`  | A SQL connection of this name is already attached    |
 | `leyyo.sql.invalid-name`    | A SQL connection name is kebab-case                  |
 | `leyyo.sql.missing-options` | A SQL setup needs .configure(...) before .attach()   |
-| `leyyo.sql.not-attached`    | A SQL setup was created but never attached           |
 | `leyyo.sql.not-found`       | No SQL connection of this name                       |
 | `leyyo.sql.not-open`        | The native client exists once the connection is open |
 | `leyyo.sql.repeated-option` | .configure() can be called once on a SQL setup       |

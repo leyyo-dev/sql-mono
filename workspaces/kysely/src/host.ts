@@ -12,7 +12,7 @@ const kyselyPool = kyselies as SqlKyselyPoolImpl;
 export class SqlKyselyHost {
   /**
    * Opens or shares the connection of every attached Kysely instance; one that fails stops the start.
-   * @throws {DeveloperError} `leyyo.sql.kysely.not-attached`, `leyyo.sql.kysely.missing-driver`,
+   * @throws {DeveloperError} `leyyo.sql.kysely.missing-driver`,
    * `leyyo.sql.ambiguous-share`, and the errors of the driver's config and connect.
    */
   @OnBootstrap()

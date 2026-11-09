@@ -18,7 +18,6 @@ const checked = new Set<string>();
 export class SqlHost {
   /**
    * Opens every attached connection; one that fails stops the start.
-   * @throws {DeveloperError} `leyyo.sql.not-attached` when a setup was never attached.
    */
   @OnBootstrap()
   async connect(): Promise<void> {

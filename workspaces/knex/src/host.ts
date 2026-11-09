@@ -12,7 +12,7 @@ const knexPool = knexes as SqlKnexPoolImpl;
 export class SqlKnexHost {
   /**
    * Opens or shares the connection of every attached knex; one that fails stops the start.
-   * @throws {DeveloperError} `leyyo.sql.knex.not-attached`, `leyyo.sql.knex.missing-driver`,
+   * @throws {DeveloperError} `leyyo.sql.knex.missing-driver`,
    * `leyyo.sql.ambiguous-share`, and the errors of the driver's config and connect.
    */
   @OnBootstrap()

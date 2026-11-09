@@ -93,7 +93,7 @@ export interface SqlSetupLeyyo<D extends SqlBase> {
 /**
  * The setup of a SQL connection: `.configure(...)` (required), `.native(...)` and `.hook(...)`
  * (optional), `.attach()`. Each method but `.hook(...)` is called at most once; a setup is
- * attached once, and one never attached stops the start. `L` is the type of the library's own
+ * attached once, and one left without `.attach()` is attached at the start. `L` is the type of the library's own
  * options.
  */
 export class SqlSetup<D extends SqlBase, O extends object, C extends object = O, L = never> {

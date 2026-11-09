@@ -39,7 +39,7 @@ connections. sql-mono follows the shape of leyyo/document-mono instead:
 
 The setup keeps the rules of the provider chain where they fit (`prv.7`): a `create(name?)` per
 driver, setup and running in two classes, each setup method called once, a setup attached once,
-a setup never attached stops the start, nothing attached on import. Since 2026-11-08 the drivers
+a setup left without `.attach()` is attached at the start, nothing attached on import. Since 2026-11-08 the drivers
 follow the leyyo `dsr` rule (decision 7).
 
 ## 3. Packages

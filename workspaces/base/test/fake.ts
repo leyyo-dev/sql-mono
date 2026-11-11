@@ -4,6 +4,7 @@ import {
   SqlConstraintError,
   SqlRaisedError,
   SqlSetup,
+  SqlUnavailableError,
   type SqlErrorClass,
   type SqlFileOptions,
   type SqlParams,
@@ -20,10 +21,14 @@ export interface FakeClient {
 
 /** An error of the fake library, with the kind the fake maps it by. */
 export class FakeLibraryError extends Error {
-  readonly kind: 'constraint' | 'raised' | 'other';
+  readonly kind: 'constraint' | 'raised' | 'unavailable' | 'other';
   readonly constraint: string | undefined;
 
-  constructor(kind: 'constraint' | 'raised' | 'other', message = '', constraint?: string) {
+  constructor(
+    kind: 'constraint' | 'raised' | 'unavailable' | 'other',
+    message = '',
+    constraint?: string,
+  ) {
     super(message);
     this.kind = kind;
     this.constraint = constraint;
@@ -111,7 +116,9 @@ export class FakeDatabase extends SqlBase<FakeClient, SqlFileOptions> {
       ? SqlConstraintError
       : e.kind === 'raised'
         ? SqlRaisedError
-        : undefined;
+        : e.kind === 'unavailable'
+          ? SqlUnavailableError
+          : undefined;
   }
 }
 

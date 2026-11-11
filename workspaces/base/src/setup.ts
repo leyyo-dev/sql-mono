@@ -1,5 +1,6 @@
 import {
   attachGuard,
+  connections,
   DeveloperError,
   Field,
   HookSet,
@@ -104,6 +105,7 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
   private _native: { readonly value: L } | undefined;
   private _hooks: HookSet<SqlHook> | undefined;
   private _isUsed = false;
+  private _isOptional = false;
   private _leyyo: SqlSetupLeyyo<D> | undefined;
 
   /**
@@ -173,6 +175,31 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
       );
     }
     this._native = { value: options };
+    return this;
+  }
+
+  /**
+   * Makes the connection optional: the application starts without it. When it cannot open, it is
+   * logged once as down and tried again in the background; its statements fail at once with
+   * `SqlUnavailableError` until it is back. Every connection is required otherwise.
+   * @throws {DeveloperError} `leyyo.sql.repeated-option`, `leyyo.sql.attached`.
+   */
+  optional(): this {
+    this._assertOpen();
+    if (this._isOptional) {
+      throw new DeveloperError(
+        'leyyo.sql.repeated-option',
+        '.optional() can be called once on a SQL setup',
+        {
+          name: this._name,
+          method: 'optional',
+          hint: 'A connection is optional or required; a second .optional() says nothing new and is likely a copy mistake.',
+          fix: `Call .optional() once on the "${this._name}" setup.`,
+        },
+      );
+    }
+    this._isOptional = true;
+    connections.markOptional('sql', this._name);
     return this;
   }
 

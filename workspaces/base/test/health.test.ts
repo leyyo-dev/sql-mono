@@ -1,11 +1,13 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { config } from '@leyyo/core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { config, connections, Injectable } from '@leyyo/core';
 import '@leyyo/app-infra';
 import { health } from '@leyyo/app-infra';
-import { SqlHost, sqls } from '@leyyo/sql';
-import { FakeDatabase } from './fake.ts';
+import { InjectSql, SqlHost, sqls, SqlUnavailableError, type SqlBase } from '@leyyo/sql';
+import { FakeDatabase, FakeLibraryError } from './fake.ts';
 
 afterEach(() => {
+  vi.useRealTimers();
+  connections.$testReset();
   sqls.$testReset();
   health.$testReset();
   config.$testReset();
@@ -22,6 +24,50 @@ describe('[5.1] health checks', () => {
       critical: false,
     });
     await main.close();
+    await host.close();
+  });
+
+  it('[5.1.2] an optional connection that cannot open lets the start go on, fails fast and comes back', async () => {
+    vi.useFakeTimers();
+    config.load({ sources: [{ name: 'test', keys: () => [], get: () => undefined }] });
+    const cache = FakeDatabase.create('cache').configure({ file: ':memory:' }).optional().attach();
+    cache.failOpen = new FakeLibraryError('unavailable', 'refused');
+    const host = new SqlHost();
+    await host.connect();
+    expect((await health.check()).components['sql-cache']).toMatchObject({
+      status: 'DOWN',
+      critical: false,
+      required: false,
+    });
+    await expect(cache.execute('SELECT 1')).rejects.toBeInstanceOf(SqlUnavailableError);
+    cache.failOpen = undefined;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(connections.find('sql', 'cache')?.isUp).toBe(true);
+    await cache.execute('SELECT 1');
+    await host.close();
+  });
+
+  it('[5.1.3] a required connection that cannot open stops the start', async () => {
+    config.load({ sources: [{ name: 'test', keys: () => [], get: () => undefined }] });
+    const main = FakeDatabase.create('main').configure({ file: ':memory:' }).attach();
+    main.failOpen = new FakeLibraryError('unavailable', 'refused');
+    await expect(new SqlHost().connect()).rejects.toBeInstanceOf(SqlUnavailableError);
+  });
+
+  it('[5.1.4] the classes that inject a connection are its users', async () => {
+    config.load({ sources: [{ name: 'test', keys: () => [], get: () => undefined }] });
+    FakeDatabase.create('friends').configure({ file: ':memory:' }).attach();
+    @Injectable()
+    class FriendRepo {
+      @InjectSql('friends') accessor db!: SqlBase;
+    }
+    const host = new SqlHost();
+    await host.connect();
+    expect(new FriendRepo().db.name).toBe('friends');
+    expect((await health.check()).components['sql-friends']).toMatchObject({
+      required: true,
+      usedBy: ['FriendRepo'],
+    });
     await host.close();
   });
 });

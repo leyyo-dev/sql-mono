@@ -1,4 +1,4 @@
-import { builtin, registry } from '@leyyo/core';
+import { builtin, connections, registry } from '@leyyo/core';
 import type { SqlBase } from './base.ts';
 import { sqls, type SqlBaseClass } from './pool.ts';
 
@@ -15,7 +15,12 @@ const injectSqlDef = builtin('leyyo.sql.InjectSql', () =>
     category: 'di',
     tags: ['sql'],
     replace: ({ cls, name }) => ({
-      get: (): SqlBase => (cls === undefined ? sqls.get(name) : sqls.get(cls, name)),
+      get(this: object): SqlBase {
+        const database = cls === undefined ? sqls.get(name) : sqls.get(cls, name);
+        // The class that injects it uses it (`usedBy` of /infra/ready).
+        connections.find('sql', database.name)?.use(this.constructor.name);
+        return database;
+      },
     }),
   }),
 );

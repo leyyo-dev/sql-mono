@@ -1,5 +1,6 @@
 import {
   BaseError,
+  connections,
   DeveloperError,
   sourceHookTool,
   sourceSettings,
@@ -227,7 +228,7 @@ export abstract class SqlBase<N = unknown, O extends object = object, C extends 
     const startedAt = performance.now();
     let result: SqlQueryResult = 'error';
     try {
-      const answer = await this._execute<R>(sql, params);
+      const answer = await this._execute<R>(sql, params, true);
       result = 'ok';
       return answer;
     } finally {
@@ -247,15 +248,31 @@ export abstract class SqlBase<N = unknown, O extends object = object, C extends 
   /** The statement of `ping`; `SELECT 1` by default, a driver whose SQL needs more changes it. */
   protected readonly pingSql: string = 'SELECT 1';
 
-  private async _execute<R>(sql: string, params?: SqlParams): Promise<SqlResult<R>> {
-    const native = this._native;
-    if (native === undefined) {
-      throw new SqlUnavailableError({ database: this.name, op: 'execute' });
+  /**
+   * Runs a statement and tells the state of an optional connection the result; while it is down,
+   * a statement (not the ping, which tells whether it is back) fails at once.
+   */
+  private async _execute<R>(
+    sql: string,
+    params?: SqlParams,
+    isStatement = false,
+  ): Promise<SqlResult<R>> {
+    const connection = connections.find('sql', this.name);
+    if (isStatement) {
+      connection?.assertUp();
     }
     try {
-      return await this.run<R>(native, sql, params);
+      const native = this._native;
+      if (native === undefined) {
+        throw new SqlUnavailableError({ database: this.name, op: 'execute' });
+      }
+      const result = await this.run<R>(native, sql, params);
+      connection?.report();
+      return result;
     } catch (e) {
-      throw this.mapError(e, 'execute');
+      const error = this.mapError(e, 'execute');
+      connection?.report(error);
+      throw error;
     }
   }
 

@@ -63,6 +63,7 @@ options type `Sql{Driver}Options`, a config class `Sql{Driver}Config` and its FQ
 | `.configure(value)`  | required, once: the options, or the config (FQN, class or arrow), read at bootstrap |
 | `.native(options)`   | optional, once: the library's own options, which no environment variable carries    |
 | `.hook(h, options?)` | optional, repeatable: a hook of this connection only (see "Hooks")                  |
+| `.optional()`        | optional, once: the application starts without it (see "Optional connections")      |
 | `.attach()`          | adds the connection to the pool; it opens at bootstrap                              |
 
 The config of a driver is an on-demand section: an application that gives options sets none of
@@ -83,6 +84,21 @@ Errors: `SqlUnavailableError` and `SqlAuthenticationError` (503), `SqlConstraint
 
 `@leyyo/sql/testing` has `sqlSuite`, the tests every driver passes. A driver's config uses
 `SqlPoolConfig` for its `pool` fields.
+
+## Optional connections
+
+Every connection is required: one that cannot open at bootstrap stops the start. A connection the
+application can run without says so where it is defined:
+
+```ts
+SqlPostgres.named('reports').configure(SQL_POSTGRES_CONFIG).optional();
+```
+
+When it cannot open, it is logged once as down (`connections` of `@leyyo/core`) and tried again in
+the background; its statements fail at once with `SqlUnavailableError` until it is back, logged
+once too. A statement that fails with `SqlUnavailableError` (or `SqlAuthenticationError`) marks it
+down the same way. Its health check shows `required: false`, and `usedBy` lists the classes that
+inject it (`@InjectSql`).
 
 ## Health and metrics
 

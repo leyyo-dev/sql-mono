@@ -1,7 +1,7 @@
 # leyyo/sql-mono design
 
-Status: agreed, 2026-11-01; MySQL, MSSQL, Oracle and knex added 2026-11-07. No open questions; the
-decisions are in section 11.
+Status: agreed, 2026-11-01; MySQL, MSSQL, Oracle and knex added 2026-11-07; knex `await` on MSSQL
+and SQLite 2026-11-13. No open questions; the decisions are in section 11.
 
 ## 1. Goal and scope
 
@@ -259,8 +259,13 @@ Taken on 2026-11-01:
    opens a connection of the type's driver itself, or shares an attached one with the same
    parameters; `.database(ref)` is gone. The driver's library options are not taken through the
    knex: an application that needs them attaches the driver itself and the knex shares it. Types
-   are registered in `sqlKnexTypes`, so leyyo/newsql-mono adds its own. MSSQL and SQLite stay
-   query builders.
+   are registered in `sqlKnexTypes`, so leyyo/newsql-mono adds its own.
+9. **Knex `await` on MSSQL and SQLite** (2026-11-13). Knex cannot take an mssql or `node:sqlite`
+   pool, so the knex runs on connections the SQL connection lends (`SqlKnexLeasePool`, tarn's
+   shape as `connectionPool`): the tedious connections of the mssql pool (`acquire`, `release`),
+   and the one SQLite database, held in the driver's own queue (`SqlSqlite.lease()`) through a
+   knex client of our own over `node:sqlite` (knex's SQLite dialect, better-sqlite3's client with
+   `_query` on `node:sqlite`). Every type now runs `await`, transactions and streams.
 
 ## 12. Knex
 
@@ -288,11 +293,13 @@ await kx.execute(kx.native('users').where({ id: 7 }).update({ name: 'Ada' })); /
   runs on the connection's pool, the FQN of the driver's config and how to load the driver.
 - Knexes have their own pool, `knexes.get(name)`, and `@InjectKnex(name?)`; names are kebab-case,
   `main` without one.
-- `native` is created on first use, once the connection is open. On the pooled types (PostgreSQL,
-  MySQL, Oracle and those registered as pooled) it runs on the connection's own pool (knex's
-  `connectionPool`), so `await`, transactions and streams work and the pool stays the
-  connection's: knex never closes it. On MSSQL and SQLite knex cannot take the pool and only builds
-  queries.
+- `native` is created on first use, once the connection is open, and runs on the connection
+  (knex's `connectionPool`), so `await`, transactions and streams work and the connections stay
+  the connection's: knex never closes them. PostgreSQL, MySQL, Oracle (and the types registered as
+  pooled) give their own pool; a type whose `native` is no pool knex takes gives one in `poolOf`
+  of its entry (decision 9): MSSQL leases the tedious connections of its mssql pool, SQLite holds
+  its one database in the driver's queue (`SqlSqlite.lease()`), with a knex client over
+  `node:sqlite`. A type registered with `isPooled: false` only builds queries.
 - `execute(query)` runs a query, a raw statement or a schema change on every type through the
   connection's `execute`, in the database's own placeholders, with the error classes of section 8.
   Errors of `await kx.native(...)` are the library's; `kx.database.mapError(e)` maps them.

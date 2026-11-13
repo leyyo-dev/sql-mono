@@ -1,8 +1,9 @@
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { config, DeveloperError, envSource, Injectable, type ConfigSource } from '@leyyo/core';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { config, DeveloperError, Injectable, type ConfigSource } from '@leyyo/core';
 import {
   SqlBase,
   SqlConstraintError,
+  SqlRaisedError,
   SqlSetup,
   sqls,
   type SqlFileOptions,
@@ -10,6 +11,7 @@ import {
   type SqlResult,
   type SqlSettings,
 } from '@leyyo/sql';
+import type { SqlKnexSetup } from '@leyyo/sql-knex';
 import {
   InjectKnex,
   knexes,
@@ -371,11 +373,17 @@ describe('[2.4] types of leyyo/newsql-mono, registered by their packages', () =>
 interface LiveServer {
   readonly id: string;
   readonly title: string;
-  readonly type: 'postgres' | 'mysql' | 'oracle';
+  readonly type: 'postgres' | 'mysql' | 'oracle' | 'mssql' | 'sqlite';
   readonly isSet: boolean;
+  /** The options of `.configure(...)`; without them the driver's config is read. */
+  readonly options?: SqlFileOptions;
 }
 
-// The live tests read the keys of each driver's config (SQL_POSTGRES_*, ...).
+// The live tests read the keys of each driver's config (SQL_POSTGRES_*, ...), kept from the start:
+// loading the config takes the secrets out of process.env, and every test loads it again.
+const LIVE_ENV = Object.fromEntries(
+  Object.entries(process.env).filter((i): i is [string, string] => i[1] !== undefined),
+);
 const SERVERS: readonly LiveServer[] = [
   {
     id: '3.1',
@@ -392,16 +400,26 @@ const SERVERS: readonly LiveServer[] = [
       process.env['SQL_ORACLE_HOST'] !== undefined ||
       process.env['SQL_ORACLE_CONNECT_STRING'] !== undefined,
   },
+  { id: '3.4', title: 'MSSQL', type: 'mssql', isSet: process.env['SQL_MSSQL_HOST'] !== undefined },
+  // SQLite runs in memory, so it always runs.
+  { id: '3.5', title: 'SQLite', type: 'sqlite', isSet: true, options: FILE },
 ];
+
+/** A setup of the server's type, with its options when it has them. */
+const setupOf = (server: LiveServer, name?: string): SqlKnexSetup =>
+  server.options === undefined
+    ? SqlKnex.create(name).configure(server.type)
+    : SqlKnex.create(name).configure(server.type, server.options);
 
 for (const server of SERVERS) {
   describe.skipIf(!server.isSet)(`[${server.id}] knex on the pool of ${server.title}`, () => {
-    beforeAll(() => {
-      config.load({ sources: [envSource()] });
+    // afterEach forgets the config, so every test loads it again.
+    beforeEach(() => {
+      config.load({ sources: [env(LIVE_ENV)] });
     });
 
     it(`[${server.id}.1] awaits queries and transactions on the connection pool`, async () => {
-      const kx = SqlKnex.create().configure(server.type).attach();
+      const kx = setupOf(server).attach();
       await new SqlKnexHost().resolve();
       const k = kx.native;
       const table = `leyyo_knex_${String(process.pid)}`;
@@ -427,6 +445,39 @@ for (const server of SERVERS) {
         await k.schema.dropTable(table);
       }
     });
+
+    it(`[${server.id}.2] a failed transaction rolls back; a stream reads the rows (not on PostgreSQL)`, async () => {
+      const kx = setupOf(server).attach();
+      await new SqlKnexHost().resolve();
+      const k = kx.native;
+      const table = `leyyo_knex_tx_${String(process.pid)}`;
+      await k.schema.createTable(table, (t) => {
+        t.integer('id').primary();
+      });
+      try {
+        await k(table).insert({ id: 1 });
+        const failed = await k
+          .transaction(async (tx) => {
+            await tx(table).insert({ id: 2 });
+            await tx(table).insert({ id: 1 });
+          })
+          .catch((e: unknown) => e);
+        expect(kx.database.mapError(failed)).toBeInstanceOf(SqlConstraintError);
+        // Knex streams on PostgreSQL only with pg-query-stream, which the package does not install.
+        const query = k(table).select('id').orderBy('id');
+        const rows: unknown[] = [];
+        if (server.type === 'postgres') {
+          rows.push(...((await query) as unknown[]));
+        } else {
+          for await (const row of query.stream()) {
+            rows.push(row);
+          }
+        }
+        expect(rows.map((r) => Number((r as { id: unknown }).id))).toEqual([1]);
+      } finally {
+        await k.schema.dropTable(table);
+      }
+    });
   });
 }
 
@@ -436,5 +487,50 @@ describe('[2.5] configure and named', () => {
     SqlKnex.named('cache').configure('sqlite', { file: ':memory:' });
     await new SqlKnexHost().resolve();
     expect(knexes.list().map((i) => i.name)).toEqual(['main', 'cache']);
+  });
+});
+
+describe('[2.6] await on SQLite', () => {
+  it('[2.6.1] a knex transaction holds the connection; its statements wait for it', async () => {
+    const kx = SqlKnex.create().configure('sqlite', FILE).attach();
+    await new SqlKnexHost().resolve();
+    const k = kx.native;
+    await k.schema.createTable('t', (t) => {
+      t.integer('id').primary();
+      t.string('name');
+    });
+    let outside: Promise<unknown> | undefined;
+    const failed = await k
+      .transaction(async (tx) => {
+        await tx('t').insert({ id: 1, name: 'one' });
+        outside = kx.database.execute('INSERT INTO t (id, name) VALUES (2, ?)', ['two']);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        throw new SqlRaisedError('stop');
+      })
+      .catch((e: unknown) => e);
+    expect(failed).toBeInstanceOf(SqlRaisedError);
+    await outside;
+    expect(await k('t').select('id', 'name')).toEqual([{ id: 2, name: 'two' }]);
+  });
+
+  it('[2.6.2] inserts give the row id, updates the changes; dates and booleans are numbers', async () => {
+    const kx = SqlKnex.create().configure('sqlite', FILE).attach();
+    await new SqlKnexHost().resolve();
+    const k = kx.native;
+    await k.schema.createTable('t', (t) => {
+      t.increments('id');
+      t.boolean('active');
+      t.dateTime('at');
+      t.string('note');
+    });
+    const at = new Date(1_700_000_000_000);
+    expect(await k('t').insert({ active: true, at })).toEqual([1]);
+    expect(await k('t').insert({ active: false, at }, ['id'])).toEqual([{ id: 2 }]);
+    expect(await k('t').where({ id: 2 }).update({ note: 'two' })).toBe(1);
+    expect(await k('t').select('active', 'at', 'note').orderBy('id')).toEqual([
+      { active: 1, at: at.valueOf(), note: null },
+      { active: 0, at: at.valueOf(), note: 'two' },
+    ]);
+    expect(await k('t').del()).toBe(2);
   });
 });

@@ -63,14 +63,21 @@ class UserService {
   no `.native(...)` of the driver), the knex shares it instead, and that connection's lifecycle
   opens and closes it; two such connections stop the start (`leyyo.sql.ambiguous-share`). A type
   whose driver is not installed stops the start (`leyyo.sql.knex.missing-driver`).
-- On PostgreSQL, MySQL and Oracle (and on the pooled types of other packages) `native` runs on the
-  connection's own pool: `await`, transactions and streams work, and knex never closes the pool.
-  On MSSQL and SQLite it only builds queries; run them with `execute`.
+- **`await`.** `native` runs on the connection: `await`, transactions and streams work on every
+  type, and knex never closes the connection. On PostgreSQL, MySQL and Oracle (and on the pooled
+  types of other packages) it takes the connection's own pool. On MSSQL it leases the tedious
+  connections of the mssql pool, one per query or transaction (knex loads `tedious`, the one mssql
+  installs). On SQLite it runs on the `node:sqlite` database through a knex client of its own and
+  holds it like the connection's own transactions do (`SqlSqlite.lease()`), so the connection's
+  statements wait for a knex transaction and never run inside it; `useNullAsDefault` is on.
+  Streams on PostgreSQL need `pg-query-stream`, which knex loads and this package does not
+  install.
 - `execute(query)` runs a query, a raw statement or a schema change through the connection's
-  `execute`, with the error classes of `@leyyo/sql`. Errors of `await kx.native(...)` are the
+  `execute`, with the error classes of `@leyyo/sql`; on MSSQL the affected rows of an update or a
+  delete come from the `select @@rowcount` knex adds. Errors of `await kx.native(...)` are the
   library's; `kx.database.mapError(e)` maps them.
 - **Other types.** A package adds its own type, for its own driver, with
-  `sqlKnexTypes.register(type, { client, isPooled, config, packageName, load })` and adds its
+  `sqlKnexTypes.register(type, { client, isPooled, poolOf, config, packageName, load })` and adds its
   options to `SqlKnexTypes` (`declare module '@leyyo/sql-knex'`). This creates nothing, so it is
   not an attach. leyyo/newsql-mono registers `cockroachdb`, `yugabytedb` and `tidb` this way.
 

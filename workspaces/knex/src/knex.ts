@@ -245,10 +245,11 @@ const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 /**
  * Knex on a SQL database of a type: `SqlKnex.create().configure('postgres').attach()`. At
  * bootstrap it loads the type's driver and opens a connection of its own with it, or shares the
- * connection of an attached one with the same parameters. On PostgreSQL, MySQL and Oracle `native`
- * runs its queries on the connection's own pool (`await kx.native('users')`, transactions,
- * streams); on MSSQL and SQLite it only builds them. `execute` runs a query on every type, through
- * the connection's `execute`, with its error classes.
+ * connection of an attached one with the same parameters. `native` runs its queries on the
+ * connection (`await kx.native('users')`, transactions, streams): on the pool of PostgreSQL, MySQL
+ * and Oracle, on the tedious connections of the MSSQL pool, on the one database of SQLite.
+ * `execute` runs a query on every type, through the connection's `execute`, with its error
+ * classes.
  */
 export class SqlKnex {
   /** The name of the knex, unique among the knexes of the process. */
@@ -331,9 +332,11 @@ export class SqlKnex {
     if (this._native === undefined) {
       const database = this.database;
       const { entry } = this._given;
-      const pool = entry.isPooled ? { connectionPool: database.native as Knex.ConnectionPool } : {};
+      const pool = entry.isPooled
+        ? { connectionPool: (entry.poolOf?.(database) ?? database.native) as Knex.ConnectionPool }
+        : {};
       this._native = knex({
-        useNullAsDefault: entry.client === 'better-sqlite3',
+        ...(entry.client === 'better-sqlite3' ? { useNullAsDefault: true } : {}),
         ...this._options,
         client: this._options.client ?? entry.client,
         ...pool,
@@ -354,6 +357,13 @@ export class SqlKnex {
     let affected = 0;
     for (const statement of statements) {
       const result = await this.database.execute<R>(statement.sql, statement.bindings);
+      if (statement.isRowCount) {
+        // MSSQL: knex ends an update or a delete with `select @@rowcount`, the count as a row.
+        const [first] = result.rows;
+        rows = [];
+        affected += first === undefined ? 0 : Number(Object.values(first as object)[0] ?? 0);
+        continue;
+      }
       rows = result.rows;
       affected += result.affected;
     }
@@ -436,18 +446,22 @@ export class SqlKnex {
     }
   }
 
-  /** The statements of a query in the database's own placeholders. */
-  private _statementsOf(query: SqlKnexQuery): Knex.SqlNative[] {
+  /**
+   * The statements of a query in the database's own placeholders, each marked when knex reads its
+   * affected rows from the row it returns (`returning: '@@rowcount'` of MSSQL).
+   */
+  private _statementsOf(query: SqlKnexQuery): (Knex.SqlNative & { isRowCount: boolean })[] {
     const compiled: Knex.Sql | Knex.Sql[] = query.toSQL();
     const list = Array.isArray(compiled) ? compiled : [compiled];
     return list.map((i) => {
+      const isRowCount = (i as { returning?: unknown }).returning === '@@rowcount';
       if (typeof i.toNative === 'function') {
-        return i.toNative();
+        return { ...i.toNative(), isRowCount };
       }
       // Statements of a schema change come without toNative; a raw statement converts them.
       return i.bindings.length === 0
-        ? { sql: i.sql, bindings: [] }
-        : this.native.raw(i.sql, i.bindings).toSQL().toNative();
+        ? { sql: i.sql, bindings: [], isRowCount }
+        : { ...this.native.raw(i.sql, i.bindings).toSQL().toNative(), isRowCount };
     });
   }
 }

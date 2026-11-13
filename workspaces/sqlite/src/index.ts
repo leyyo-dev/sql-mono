@@ -5,4 +5,4 @@ export {
   SqlSqliteConfig,
   type SqlSqliteOptions,
 } from './config/sqlite.config.ts';
-export { SqlSqlite, SqlSqliteSetup } from './sqlite.ts';
+export { SqlSqlite, SqlSqliteSetup, type SqlSqliteLease } from './sqlite.ts';

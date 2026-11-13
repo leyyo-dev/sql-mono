@@ -84,4 +84,22 @@ describe('[3.1] SQLite', () => {
     expect((await db.execute<{ id: number }>('SELECT id FROM t')).rows).toEqual([{ id: 2 }]);
     await db.close();
   });
+
+  it('[3.1.5] a lease holds the connection until it is released, once', async () => {
+    const db = SqlSqlite.create().configure({ file: ':memory:' }).attach();
+    await db.connect();
+    await db.execute('CREATE TABLE t (id INTEGER PRIMARY KEY)');
+    const lease = await db.lease();
+    expect(lease.native).toBe(db.native);
+    lease.native.exec('BEGIN');
+    const outside = db.execute('INSERT INTO t (id) VALUES (2)');
+    lease.native.exec('INSERT INTO t (id) VALUES (1)');
+    lease.native.exec('ROLLBACK');
+    lease.release();
+    lease.release();
+    await outside;
+    expect((await db.execute<{ id: number }>('SELECT id FROM t')).rows).toEqual([{ id: 2 }]);
+    await db.close();
+    await expect(db.lease()).rejects.toMatchObject({ code: 'leyyo.sql.not-open' });
+  });
 });

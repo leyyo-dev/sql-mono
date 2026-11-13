@@ -40,6 +40,14 @@ const SQLITE_RANGE = 25;
 // RAISE(ABORT | FAIL | ROLLBACK, '...') in a trigger.
 const SQLITE_CONSTRAINT_TRIGGER = 1811;
 
+/** The connection, held for code that runs its statements on it itself. */
+export interface SqlSqliteLease {
+  /** The `node:sqlite` database. */
+  readonly native: DatabaseSync;
+  /** Gives the connection back; the statements waiting for it run. A second call does nothing. */
+  readonly release: () => void;
+}
+
 /**
  * A SQLite database in a file or in memory, on the built-in `node:sqlite`:
  * `SqlSqlite.create('cache').configure({ file: './data/cache.db' }).attach()`; with
@@ -99,6 +107,33 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
     } finally {
       release();
     }
+  }
+
+  /**
+   * Holds the connection for code that runs its statements on `native` itself (a knex of
+   * `@leyyo/sql-knex`): the statements, streams and transactions of this connection wait until
+   * `release()`, so they never run inside a transaction of that code. Release it in a `finally`.
+   * @throws {DeveloperError} `leyyo.sql.not-open` while the connection is closed.
+   */
+  async lease(): Promise<SqlSqliteLease> {
+    const release = await this._acquire();
+    let native: DatabaseSync;
+    try {
+      native = this.native;
+    } catch (e) {
+      release();
+      throw e;
+    }
+    let isReleased = false;
+    return {
+      native,
+      release: () => {
+        if (!isReleased) {
+          isReleased = true;
+          release();
+        }
+      },
+    };
   }
 
   /**

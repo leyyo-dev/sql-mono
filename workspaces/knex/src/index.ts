@@ -10,6 +10,7 @@ export {
   type SqlKnexPool,
   type SqlKnexQuery,
 } from './knex.ts';
+export { SqlKnexLeasePool, type SqlKnexLease } from './lease-pool.ts';
 export {
   sqlKnexTypes,
   type SqlKnexDriver,

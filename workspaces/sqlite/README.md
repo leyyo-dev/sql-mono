@@ -49,6 +49,18 @@ await cache.execute('SELECT * FROM items WHERE id = :id', { id: 1 });
 Statements run synchronously in the process; `native` is the `DatabaseSync` of `node:sqlite`.
 `RAISE(...)` in a trigger comes out as `SqlRaisedError` with its message.
 
+One statement, stream or transaction holds the connection at a time; the others wait for it.
+Code that runs its own statements on `native` (a knex of `@leyyo/sql-knex`) holds it the same way:
+
+```ts
+const lease = await cache.lease();
+try {
+  lease.native.exec('BEGIN'); // ... the connection's own statements wait
+} finally {
+  lease.release();
+}
+```
+
 <!-- lists:start -->
 
 ## Environment variables

@@ -5,9 +5,14 @@ export {
   SqlBase,
   type SqlParams,
   type SqlBaseLeyyo,
+  type SqlExecutor,
+  type SqlNativeTransaction,
   type SqlResult,
   type SqlSettings,
+  type SqlTransaction,
+  type SqlTransactionOptions,
 } from './base.ts';
+export { SqlIsolationItems, type SqlIsolation } from './sql-isolation.ts';
 export type { SecretDigest, SourceClosed, SourceOpened } from '@leyyo/core';
 export {
   SqlAuthenticationError,

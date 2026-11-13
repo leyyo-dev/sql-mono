@@ -10,6 +10,7 @@ import {
   InjectSql,
   SqlConstraintError,
   SqlDatabaseError,
+  SqlDeadlockError,
   SqlHost,
   SqlRaisedError,
   SqlUnavailableError,
@@ -280,5 +281,81 @@ describe('[3.7] attach() is optional', () => {
     const setup = FakeDatabase.configure(FILE);
     await new SqlHost().connect();
     expect(codeOf(() => setup.native(undefined as never))).toBe('leyyo.sql.attached');
+  });
+});
+
+describe('[3.8] transactions, streams and batches', () => {
+  it('[3.8.1] commits the work, or rolls it back and throws its error again', async () => {
+    const db = FakeDatabase.create().configure(FILE).attach();
+    await db.connect();
+    const done = await db.transaction(
+      async (tx) => {
+        await tx.execute('INSERT 1');
+        return 'done';
+      },
+      { isolation: 'serializable', isReadOnly: false },
+    );
+    expect(done).toBe('done');
+    expect(db.native.calls.map((c) => c.sql)).toEqual([
+      'BEGIN {"isolation":"serializable","isReadOnly":false}',
+      'INSERT 1',
+      'COMMIT',
+    ]);
+    db.native.calls.length = 0;
+    db.native.next = new FakeLibraryError('constraint', 'dup');
+    await expect(db.transaction((tx) => tx.execute('INSERT 2'))).rejects.toThrow(
+      SqlConstraintError,
+    );
+    expect(db.native.calls.map((c) => c.sql)).toEqual(['BEGIN {}', 'INSERT 2', 'ROLLBACK']);
+  });
+
+  it('[3.8.2] a statement after the work ended is a developer error', async () => {
+    const db = FakeDatabase.create().configure(FILE).attach();
+    await db.connect();
+    let kept: { execute(sql: string): Promise<unknown> } | undefined;
+    await db.transaction((tx) => {
+      kept = tx;
+      return Promise.resolve();
+    });
+    const error = await kept?.execute('SELECT 1').catch((e: unknown) => e);
+    expect((error as DeveloperError).code).toBe('leyyo.sql.transaction-ended');
+  });
+
+  it('[3.8.3] a conflict runs the whole work again, as many times as retries says', async () => {
+    const db = FakeDatabase.create().configure(FILE).attach();
+    await db.connect();
+    let runs = 0;
+    const work = async (tx: { execute(sql: string): Promise<unknown> }): Promise<number> => {
+      runs++;
+      if (runs < 3) {
+        db.native.next = new FakeLibraryError('deadlock');
+      }
+      await tx.execute('UPDATE 1');
+      return runs;
+    };
+    expect(await db.transaction(work, { retries: 2 })).toBe(3);
+    runs = 0;
+    await expect(db.transaction(work)).rejects.toThrow(SqlDeadlockError);
+    expect(runs).toBe(1);
+  });
+
+  it('[3.8.4] a batch runs every set in one transaction; a stream gives the rows', async () => {
+    const db = FakeDatabase.create().configure(FILE).attach();
+    await db.connect();
+    expect(await db.batch('INSERT ?', [[1], [2], [3]])).toEqual({ affected: 0 });
+    expect(db.native.calls.map((c) => c.sql)).toEqual([
+      'BEGIN {}',
+      'INSERT ?',
+      'INSERT ?',
+      'INSERT ?',
+      'COMMIT',
+    ]);
+    expect(await db.batch('INSERT ?', [])).toEqual({ affected: 0 });
+    db.native.next = { rows: [{ id: 1 }, { id: 2 }], affected: 0 };
+    const rows: unknown[] = [];
+    for await (const row of db.stream('SELECT id')) {
+      rows.push(row);
+    }
+    expect(rows).toEqual([{ id: 1 }, { id: 2 }]);
   });
 });

@@ -35,6 +35,7 @@ describe.skipIf(!isSet)('[2] PostgreSQL server', () => {
       selectAll: (t) => `SELECT id, name FROM ${t} ORDER BY id`,
       rename: (t) => `UPDATE ${t} SET name = $2 WHERE id = $1`,
       params: (id, name) => [id, name],
+      readOnly: 'refuses-writes',
     },
   });
 });

@@ -25,6 +25,11 @@ export interface SqlSuiteDialect {
   readonly rename: (table: string) => string;
   /** The parameters of `insert` and `rename`, in the database's own form. */
   readonly params: (id: number, name: string) => SqlParams;
+  /**
+   * What a read-only transaction does with a write: the database refuses it, or the driver refuses
+   * the option (`leyyo.sql.unsupported-transaction`).
+   */
+  readonly readOnly: 'refuses-writes' | 'unsupported';
 }
 
 /** What the suite runs on. */
@@ -118,6 +123,83 @@ export function sqlSuite(file: number, target: SqlSuiteTarget): void {
       expect(other.isConnected).toBe(false);
       await expect(other.execute(dialect.selectAll(table))).rejects.toThrow(SqlUnavailableError);
       expect(() => other.native).toThrow(DeveloperError);
+    });
+  });
+
+  describe(`[${n}.4] transactions, batches and streams`, () => {
+    const ids = async (): Promise<number[]> =>
+      (await db.execute<{ id: number | bigint }>(dialect.selectAll(table))).rows.map((r) =>
+        Number(r.id),
+      );
+
+    it(`[${n}.4.1] a transaction commits its statements together`, async () => {
+      const result = await db.transaction(
+        async (tx) => {
+          await tx.execute(dialect.insert(table), dialect.params(10, 'ten'));
+          await tx.execute(dialect.insert(table), dialect.params(11, 'eleven'));
+          return (await tx.execute<{ id: number }>(dialect.selectAll(table))).rows.length;
+        },
+        { isolation: 'serializable' },
+      );
+      expect(result).toBeGreaterThanOrEqual(2);
+      expect(await ids()).toEqual(expect.arrayContaining([10, 11]));
+    });
+
+    it(`[${n}.4.2] a work that throws rolls back its statements`, async () => {
+      const failure = await db
+        .transaction(async (tx) => {
+          await tx.execute(dialect.insert(table), dialect.params(12, 'twelve'));
+          await tx.execute(dialect.insert(table), dialect.params(10, 'ten again'));
+        })
+        .catch((e: unknown) => e);
+      expect(failure).toBeInstanceOf(SqlConstraintError);
+      expect(await ids()).not.toContain(12);
+    });
+
+    it(`[${n}.4.3] a batch inserts every set, or none when one fails`, async () => {
+      const sets = [20, 21, 22, 23, 24].map((id) => dialect.params(id, `n${String(id)}`));
+      expect((await db.batch(dialect.insert(table), sets)).affected).toBe(5);
+      const broken = [30, 31, 30].map((id) => dialect.params(id, `b${String(id)}`));
+      await expect(db.batch(dialect.insert(table), broken)).rejects.toThrow(SqlConstraintError);
+      expect(await ids()).toEqual(expect.arrayContaining([20, 21, 22, 23, 24]));
+      expect(await ids()).not.toContain(30);
+    });
+
+    it(`[${n}.4.4] a stream gives the rows as they come; breaking off frees the connection`, async () => {
+      const streamed: number[] = [];
+      for await (const row of db.stream<{ id: number | bigint }>(dialect.selectAll(table))) {
+        streamed.push(Number(row.id));
+      }
+      expect(streamed).toEqual(await ids());
+      for (let round = 0; round < 3; round++) {
+        for await (const row of db.stream<{ id: number | bigint }>(dialect.selectAll(table))) {
+          expect(Number(row.id)).toBeGreaterThan(0);
+          break;
+        }
+      }
+      const inside = await db.transaction(async (tx) => {
+        const got: number[] = [];
+        for await (const row of tx.stream<{ id: number | bigint }>(dialect.selectAll(table))) {
+          got.push(Number(row.id));
+        }
+        return got;
+      });
+      expect(inside).toEqual(streamed);
+      expect((await db.execute(dialect.selectAll(table))).rows.length).toBe(streamed.length);
+    });
+
+    it(`[${n}.4.5] a read-only transaction refuses writes, or the driver refuses the option`, async () => {
+      const failure = await db
+        .transaction((tx) => tx.execute(dialect.insert(table), dialect.params(40, 'forty')), {
+          isReadOnly: true,
+        })
+        .catch((e: unknown) => e);
+      if (dialect.readOnly === 'unsupported') {
+        expect((failure as DeveloperError).code).toBe('leyyo.sql.unsupported-transaction');
+      } else {
+        expect(failure).toBeInstanceOf(Error);
+      }
+      expect(await ids()).not.toContain(40);
     });
   });
 }

@@ -9,10 +9,12 @@ import {
 } from '@leyyo/core';
 import {
   SqlDatabaseError,
+  SqlDeadlockError,
   SqlRaisedError,
   SqlUnavailableError,
   type SqlErrorClass,
 } from './errors.ts';
+import type { SqlIsolation } from './sql-isolation.ts';
 import { sqlHooks, type SqlHook } from './hooks.ts';
 import { sqlMetrics, type SqlQueryResult } from './metrics.ts';
 
@@ -28,6 +30,61 @@ export interface SqlResult<R = Record<string, unknown>> {
   readonly rows: R[];
   /** The rows inserted, updated or deleted; `0` for a select. */
   readonly affected: number;
+}
+
+/** What runs statements: a connection, or a transaction of one. */
+export interface SqlExecutor {
+  /**
+   * Runs one statement with its parameters.
+   * @throws {SqlUnavailableError} and the other error classes, mapped from the library's error.
+   */
+  execute<R = Record<string, unknown>>(sql: string, params?: SqlParams): Promise<SqlResult<R>>;
+  /**
+   * The rows of a select as they come, for a result too large to hold at once; breaking off the
+   * loop ends the statement.
+   * @throws {SqlUnavailableError} and the other error classes, while reading too.
+   */
+  stream<R = Record<string, unknown>>(sql: string, params?: SqlParams): AsyncIterable<R>;
+  /**
+   * One statement run for many parameter sets (the rows of a large insert), all or none: in a
+   * transaction of its own on a connection, in the transaction it runs in otherwise.
+   * @returns The rows the sets affected together.
+   * @throws {SqlUnavailableError} and the other error classes, mapped from the library's error.
+   */
+  batch(sql: string, paramSets: readonly SqlParams[]): Promise<{ readonly affected: number }>;
+}
+
+/** A transaction: its statements are committed together, or rolled back together. */
+export type SqlTransaction = SqlExecutor;
+
+/** Options of `transaction`. */
+export interface SqlTransactionOptions {
+  /** The isolation level; the database's default without it. */
+  readonly isolation?: SqlIsolation;
+  /** A transaction that only reads; the database refuses its writes. */
+  readonly isReadOnly?: boolean;
+  /**
+   * How many times the whole work runs again when the database aborts it for a conflict with
+   * another transaction (`SqlDeadlockError`: a deadlock, a serialization failure); the driver's
+   * default without it (`0`; the distributed databases of leyyo/newsql-mono set their own). The
+   * work must then do no more than its statements, since it may run more than once.
+   */
+  readonly retries?: number;
+}
+
+/**
+ * A transaction as a driver runs it.
+ * @internal
+ */
+export interface SqlNativeTransaction {
+  /** Runs one statement in the transaction. */
+  run<R>(sql: string, params?: SqlParams): Promise<SqlResult<R>>;
+  /** The rows of a select as they come; read whole through `run` without it. */
+  stream?<R>(sql: string, params?: SqlParams): AsyncIterable<R>;
+  /** One statement for many parameter sets; `run` for each set without it. */
+  batch?(sql: string, paramSets: readonly SqlParams[]): Promise<number>;
+  commit(): Promise<void>;
+  rollback(): Promise<void>;
 }
 
 const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
@@ -63,7 +120,11 @@ export interface SqlBaseLeyyo<O> {
  * library's client (`N`), their options interface (`O`) and their config interface (`C`, the
  * options by default); the lifecycle opens it at bootstrap and closes it at shutdown.
  */
-export abstract class SqlBase<N = unknown, O extends object = object, C extends object = O> {
+export abstract class SqlBase<
+  N = unknown,
+  O extends object = object,
+  C extends object = O,
+> implements SqlExecutor {
   /**
    * The setup of the connection `main`, configured: `{Driver}.configure({ ... })`. The steps after
    * it (`.native(...)`, `.hook(...)`) chain; `.attach()` is optional: it builds the connection there
@@ -236,6 +297,171 @@ export abstract class SqlBase<N = unknown, O extends object = object, C extends 
     }
   }
 
+  async *stream<R = Record<string, unknown>>(sql: string, params?: SqlParams): AsyncIterable<R> {
+    connections.find('sql', this.name)?.assertUp();
+    const native = this._native;
+    if (native === undefined) {
+      throw new SqlUnavailableError({ database: this.name, op: 'stream' });
+    }
+    yield* this._mapped(this.streamRows<R>(native, sql, params), 'stream');
+  }
+
+  async batch(
+    sql: string,
+    paramSets: readonly SqlParams[],
+  ): Promise<{ readonly affected: number }> {
+    if (paramSets.length === 0) {
+      return { affected: 0 };
+    }
+    return this.transaction((tx) => tx.batch(sql, paramSets));
+  }
+
+  /**
+   * Runs `work` in a transaction on one connection of the pool: its statements (`tx.execute`,
+   * `tx.stream`, `tx.batch`) are committed when it ends, rolled back when it throws, which
+   * `transaction` throws again. A conflict with another transaction (`SqlDeadlockError`) runs
+   * the whole work again, `retries` times, after 50, 100, 200... ms.
+   * @throws {SqlUnavailableError} when the connection is not open, and the other error classes,
+   * mapped from the library's error.
+   * @throws {DeveloperError} `leyyo.sql.transaction-ended` for a statement after the work ended,
+   * `leyyo.sql.unsupported-transaction` for options the database has not.
+   */
+  async transaction<T>(
+    work: (tx: SqlTransaction) => Promise<T>,
+    options: SqlTransactionOptions = {},
+  ): Promise<T> {
+    const retries = options.retries ?? this.transactionRetries;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this._transactionOnce(work, options);
+      } catch (e) {
+        if (!(e instanceof SqlDeadlockError) || attempt >= retries) {
+          throw e;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50 * 2 ** attempt));
+      }
+    }
+  }
+
+  /**
+   * How many times a transaction runs again after a conflict when its options say nothing; `0`, a
+   * driver of a distributed database sets more.
+   */
+  protected readonly transactionRetries: number = 0;
+
+  /** One run of a transaction. */
+  private async _transactionOnce<T>(
+    work: (tx: SqlTransaction) => Promise<T>,
+    options: SqlTransactionOptions,
+  ): Promise<T> {
+    connections.find('sql', this.name)?.assertUp();
+    const native = this._native;
+    if (native === undefined) {
+      throw new SqlUnavailableError({ database: this.name, op: 'transaction' });
+    }
+    if (this.begin === undefined) {
+      throw this.unsupported(
+        'transactions through this driver',
+        'Run the statements one by one with execute, or use the transactions of the native client.',
+      );
+    }
+    let tx: SqlNativeTransaction;
+    try {
+      tx = await this.begin(native, options);
+    } catch (e) {
+      throw this.mapError(e, 'transaction');
+    }
+    let isOpen = true;
+    const assertOpen = (): void => {
+      if (!isOpen) {
+        throw new DeveloperError(
+          'leyyo.sql.transaction-ended',
+          `A statement ran after the transaction of ${this.name} ended`,
+          {
+            database: this.name,
+            hint: 'A transaction ends when its work ends: it is committed or rolled back then, and runs nothing more.',
+            fix: 'Await every tx.execute (and read every tx.stream) inside the work of transaction(...), and never keep tx for later.',
+          },
+        );
+      }
+    };
+    const execute = async <R>(sql: string, params?: SqlParams): Promise<SqlResult<R>> => {
+      assertOpen();
+      const startedAt = performance.now();
+      let result: SqlQueryResult = 'error';
+      try {
+        const answer = await tx.run<R>(sql, params);
+        result = 'ok';
+        return answer;
+      } catch (e) {
+        throw this.mapError(e, 'transaction');
+      } finally {
+        sqlMetrics.executed(this.name, result, (performance.now() - startedAt) / 1000);
+      }
+    };
+    const facade: SqlTransaction = {
+      execute,
+      stream: <R>(sql: string, params?: SqlParams): AsyncIterable<R> => {
+        assertOpen();
+        return tx.stream === undefined
+          ? this._rowsOf(execute<R>(sql, params))
+          : this._mapped(tx.stream<R>(sql, params), 'transaction');
+      },
+      batch: async (sql, paramSets) => {
+        assertOpen();
+        if (tx.batch !== undefined) {
+          try {
+            return { affected: await tx.batch(sql, paramSets) };
+          } catch (e) {
+            throw this.mapError(e, 'transaction');
+          }
+        }
+        let affected = 0;
+        for (const params of paramSets) {
+          affected += (await execute(sql, params)).affected;
+        }
+        return { affected };
+      },
+    };
+    let result: T;
+    try {
+      result = await work(facade);
+    } catch (e) {
+      isOpen = false;
+      // The work's error is what the caller hears; a failed rollback only ends the transaction.
+      await tx.rollback().catch(() => undefined);
+      throw this.mapError(e, 'transaction');
+    }
+    isOpen = false;
+    try {
+      await tx.commit();
+    } catch (e) {
+      await tx.rollback().catch(() => undefined);
+      throw this.mapError(e, 'transaction');
+    }
+    return result;
+  }
+
+  /**
+   * The rows of an answer read whole.
+   * @yields {R} Each row.
+   */
+  private async *_rowsOf<R>(answer: Promise<SqlResult<R>>): AsyncGenerator<R> {
+    yield* (await answer).rows;
+  }
+
+  /**
+   * The rows of a driver's stream, its errors mapped.
+   * @yields {R} Each row as it comes.
+   */
+  private async *_mapped<R>(rows: AsyncIterable<R>, op: string): AsyncGenerator<R> {
+    try {
+      yield* rows;
+    } catch (e) {
+      throw this.mapError(e, op);
+    }
+  }
+
   /**
    * The health check of the database: runs `pingSql` on a connection of the pool; not measured.
    * @throws {SqlUnavailableError} when the connection is not open, and the other error classes,
@@ -357,6 +583,37 @@ export abstract class SqlBase<N = unknown, O extends object = object, C extends 
   protected abstract shut(native: N): Promise<void>;
   /** Runs one statement. */
   protected abstract run<R>(native: N, sql: string, params?: SqlParams): Promise<SqlResult<R>>;
+  /**
+   * Begins a transaction on one connection of the pool, with the isolation level and the read-only
+   * mode of the options; a driver without it runs no transactions.
+   * @throws {DeveloperError} `leyyo.sql.unsupported-transaction` for options the database has not.
+   */
+  protected begin?(native: N, options: SqlTransactionOptions): Promise<SqlNativeTransaction>;
+
+  /**
+   * The rows of a select as they come; by default read whole through `run`. A driver whose library
+   * reads rows as they come overrides it.
+   * @yields {R} Each row.
+   */
+  protected async *streamRows<R>(native: N, sql: string, params?: SqlParams): AsyncGenerator<R> {
+    yield* (await this.run<R>(native, sql, params)).rows;
+  }
+
+  /**
+   * The developer error of transaction options the database has not.
+   */
+  protected unsupported(what: string, fix: string): DeveloperError {
+    return new DeveloperError(
+      'leyyo.sql.unsupported-transaction',
+      `${this.tech} (${this.name}) has no ${what}`,
+      {
+        database: this.name,
+        tech: this.tech,
+        hint: 'A transaction option the database has not would be ignored, so the transaction would not be what the code asks for.',
+        fix,
+      },
+    );
+  }
   /** The error class of a library error; `undefined` for `SqlDatabaseError`. */
   protected abstract errorClassOf(e: unknown): SqlErrorClass | undefined;
 }

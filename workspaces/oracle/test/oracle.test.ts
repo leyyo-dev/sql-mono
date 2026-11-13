@@ -38,6 +38,7 @@ describe.skipIf(!isSet)('[2] Oracle server', () => {
       selectAll: (t) => `SELECT id AS "id", name AS "name" FROM ${t} ORDER BY id`,
       rename: (t) => `UPDATE ${t} SET name = :name WHERE id = :id`,
       params: (id, name) => ({ id, name }),
+      readOnly: 'refuses-writes',
     },
   });
 });

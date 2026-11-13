@@ -9,13 +9,27 @@ import {
   SqlSetup,
   SqlUnavailableError,
   type SqlErrorClass,
+  type SqlIsolation,
+  type SqlNativeTransaction,
   type SqlParams,
   type SqlResult,
   type SqlSettings,
+  type SqlTransactionOptions,
 } from '@leyyo/sql';
 import mssql from 'mssql';
-import type { config as MssqlConfig, ConnectionPool } from 'mssql';
+import type { config as MssqlConfig, ConnectionPool, Request } from 'mssql';
 import { SqlMssqlConfig, type SqlMssqlOptions } from './config/mssql.config.ts';
+
+/** The isolation levels of mssql. */
+const ISOLATION: Readonly<Record<SqlIsolation, number>> = {
+  'read-uncommitted': mssql.ISOLATION_LEVEL.READ_UNCOMMITTED,
+  'read-committed': mssql.ISOLATION_LEVEL.READ_COMMITTED,
+  'repeatable-read': mssql.ISOLATION_LEVEL.REPEATABLE_READ,
+  serializable: mssql.ISOLATION_LEVEL.SERIALIZABLE,
+};
+
+/** The rows a stream keeps before it pauses its request. */
+const STREAM_BUFFER = 500;
 
 /**
  * The setup of `SqlMssql`: `.configure(...)`, `.native(...)` with the config of mssql
@@ -137,7 +151,107 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
     sql: string,
     params?: SqlParams,
   ): Promise<SqlResult<R>> {
+    return this._query<R>(native.request(), sql, params);
+  }
+
+  /**
+   * A transaction of mssql on one connection of the pool; SQL Server has no read-only transaction.
+   * Its streams read whole: one connection runs one request at a time.
+   * @throws {DeveloperError} `leyyo.sql.unsupported-transaction` for `isReadOnly`.
+   */
+  protected override async begin(
+    native: ConnectionPool,
+    options: SqlTransactionOptions,
+  ): Promise<SqlNativeTransaction> {
+    if (options.isReadOnly === true) {
+      throw this.unsupported(
+        'read-only transaction',
+        'Leave isReadOnly out on SQL Server; read through a login or a database that may only read, or a snapshot isolation level.',
+      );
+    }
+    const tx = new mssql.Transaction(native);
+    await (options.isolation === undefined ? tx.begin() : tx.begin(ISOLATION[options.isolation]));
+    return {
+      run: (sql, params) => this._query(new mssql.Request(tx), sql, params),
+      commit: () => tx.commit(),
+      rollback: () => tx.rollback(),
+    };
+  }
+
+  /**
+   * The rows as they come (`stream` of a request of mssql), paused while the reader is behind; a
+   * stream broken off cancels its request.
+   * @yields {R} Each row.
+   */
+  protected override async *streamRows<R>(
+    native: ConnectionPool,
+    sql: string,
+    params?: SqlParams,
+  ): AsyncGenerator<R> {
     const request = native.request();
+    request.stream = true;
+    const rows: R[] = [];
+    // Written by the events of the request, read by the loop.
+    const state: { failure?: unknown; isDone: boolean; wake: (() => void) | undefined } = {
+      isDone: false,
+      wake: undefined,
+    };
+    const signal = (): void => {
+      state.wake?.();
+      state.wake = undefined;
+    };
+    request.on('row', (row: R) => {
+      rows.push(row);
+      if (rows.length >= STREAM_BUFFER) {
+        request.pause();
+      }
+      signal();
+    });
+    request.on('error', (e: unknown) => {
+      state.failure ??= e;
+      signal();
+    });
+    request.on('done', () => {
+      state.isDone = true;
+      signal();
+    });
+    void this._query(request, sql, params).catch((e: unknown) => {
+      state.failure ??= e;
+      signal();
+    });
+    try {
+      for (;;) {
+        const row = rows.shift();
+        if (row !== undefined) {
+          if (rows.length < STREAM_BUFFER / 2) {
+            request.resume();
+          }
+          yield row;
+          continue;
+        }
+        if (state.failure !== undefined) {
+          throw this.mapError(state.failure, 'stream');
+        }
+        if (state.isDone) {
+          return;
+        }
+        await new Promise<void>((resolve) => {
+          state.wake = resolve;
+        });
+      }
+    } finally {
+      if (!state.isDone) {
+        request.cancel();
+      }
+    }
+  }
+
+  /** One statement on a request of the pool or of a transaction. */
+  private async _query<R>(
+    request: Request,
+    sql: string,
+    params?: SqlParams,
+  ): Promise<SqlResult<R>> {
     const entries = Array.isArray(params)
       ? (params as readonly unknown[]).map((v, index): [string, unknown] => [
           `p${String(index)}`,

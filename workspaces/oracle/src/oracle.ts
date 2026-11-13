@@ -9,13 +9,24 @@ import {
   SqlSetup,
   SqlUnavailableError,
   type SqlErrorClass,
+  type SqlIsolation,
+  type SqlNativeTransaction,
   type SqlParams,
   type SqlResult,
   type SqlSettings,
+  type SqlTransactionOptions,
 } from '@leyyo/sql';
 import oracledb from 'oracledb';
-import type { BindParameters, InitialiseOptions, Pool, PoolAttributes } from 'oracledb';
+import type { BindParameters, Connection, InitialiseOptions, Pool, PoolAttributes } from 'oracledb';
 import { SqlOracleConfig, type SqlOracleOptions } from './config/oracle.config.ts';
+
+/** The isolation levels as Oracle runs them: the next stronger one it has. */
+const ISOLATION: Readonly<Record<SqlIsolation, string>> = {
+  'read-uncommitted': 'READ COMMITTED',
+  'read-committed': 'READ COMMITTED',
+  'repeatable-read': 'SERIALIZABLE',
+  serializable: 'SERIALIZABLE',
+};
 
 /** What `.native(...)` takes: the pool attributes and the client options of oracledb. */
 export interface SqlOracleNative {
@@ -248,22 +259,126 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
   }
 
   protected async run<R>(native: Pool, sql: string, params?: SqlParams): Promise<SqlResult<R>> {
-    const connection = await native.getConnection();
+    const connection = await this._connectionOf(native);
     try {
-      if (this._timeoutMs !== undefined) {
-        connection.callTimeout = this._timeoutMs;
-      }
-      const result = await connection.execute<R>(sql, (params ?? []) as BindParameters, {
-        outFormat: oracledb.OUT_FORMAT_OBJECT,
-        autoCommit: true,
-      });
-      if (result.rows !== undefined) {
-        return { rows: result.rows, affected: 0 };
-      }
-      return { rows: [], affected: result.rowsAffected ?? 0 };
+      return await this._statement<R>(connection, sql, params, true);
     } finally {
       await connection.close();
     }
+  }
+
+  /**
+   * A transaction on one connection of the pool. Oracle has two isolation levels: read
+   * uncommitted runs as read committed, repeatable read as serializable, the next stronger one
+   * (which the SQL standard allows); a read-only transaction is Oracle's `READ ONLY`. A batch is
+   * `executeMany`, a stream `queryStream`.
+   */
+  protected override async begin(
+    native: Pool,
+    options: SqlTransactionOptions,
+  ): Promise<SqlNativeTransaction> {
+    const connection = await this._connectionOf(native);
+    try {
+      const mode =
+        options.isReadOnly === true
+          ? 'READ ONLY'
+          : options.isolation === undefined
+            ? options.isReadOnly === false
+              ? 'READ WRITE'
+              : undefined
+            : `ISOLATION LEVEL ${ISOLATION[options.isolation]}`;
+      if (mode !== undefined) {
+        await connection.execute(`SET TRANSACTION ${mode}`);
+      }
+    } catch (e) {
+      await connection.close().catch(() => undefined);
+      throw e;
+    }
+    return {
+      run: (sql, params) => this._statement(connection, sql, params, false),
+      stream: (sql, params) => this._rows(connection, sql, params),
+      batch: async (sql, paramSets) =>
+        (
+          await connection.executeMany(sql, paramSets as BindParameters[], {
+            autoCommit: false,
+          })
+        ).rowsAffected ?? 0,
+      commit: async () => {
+        await connection.commit();
+        await connection.close();
+      },
+      rollback: async () => {
+        try {
+          await connection.rollback();
+        } finally {
+          await connection.close();
+        }
+      },
+    };
+  }
+
+  /**
+   * The rows as they come, on a connection of its own (`queryStream`).
+   * @yields {R} Each row.
+   */
+  protected override async *streamRows<R>(
+    native: Pool,
+    sql: string,
+    params?: SqlParams,
+  ): AsyncGenerator<R> {
+    const connection = await this._connectionOf(native);
+    try {
+      yield* this._rows<R>(connection, sql, params);
+    } finally {
+      await connection.close();
+    }
+  }
+
+  /**
+   * The rows of a statement on a connection, as they come; broken off, its result set closes.
+   * @yields {R} Each row.
+   */
+  private async *_rows<R>(
+    connection: Connection,
+    sql: string,
+    params?: SqlParams,
+  ): AsyncGenerator<R> {
+    const stream = connection.queryStream<R>(sql, (params ?? []) as BindParameters, {
+      outFormat: oracledb.OUT_FORMAT_OBJECT,
+    });
+    try {
+      for await (const row of stream) {
+        yield row as R;
+      }
+    } finally {
+      stream.destroy();
+    }
+  }
+
+  /** A connection of the pool, with the statement timeout. */
+  private async _connectionOf(native: Pool): Promise<Connection> {
+    const connection = await native.getConnection();
+    if (this._timeoutMs !== undefined) {
+      connection.callTimeout = this._timeoutMs;
+    }
+    return connection;
+  }
+
+  /** One statement on a connection; committed at once outside a transaction. */
+  private async _statement<R>(
+    connection: Connection,
+    sql: string,
+    params: SqlParams | undefined,
+    autoCommit: boolean,
+  ): Promise<SqlResult<R>> {
+    const result = await connection.execute<R>(sql, (params ?? []) as BindParameters, {
+      outFormat: oracledb.OUT_FORMAT_OBJECT,
+      autoCommit,
+    });
+    if (result.rows !== undefined) {
+      return { rows: result.rows, affected: 0 };
+    }
+    return { rows: [], affected: result.rowsAffected ?? 0 };
   }
 
   protected errorClassOf(e: unknown): SqlErrorClass | undefined {

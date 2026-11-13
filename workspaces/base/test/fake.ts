@@ -2,12 +2,15 @@ import { Config, Field } from '@leyyo/core';
 import {
   SqlBase,
   SqlConstraintError,
+  SqlDeadlockError,
   SqlRaisedError,
   SqlSetup,
   SqlUnavailableError,
   type SqlErrorClass,
   type SqlFileOptions,
+  type SqlNativeTransaction,
   type SqlParams,
+  type SqlTransactionOptions,
   type SqlResult,
   type SqlSettings,
 } from '@leyyo/sql';
@@ -21,11 +24,11 @@ export interface FakeClient {
 
 /** An error of the fake library, with the kind the fake maps it by. */
 export class FakeLibraryError extends Error {
-  readonly kind: 'constraint' | 'raised' | 'unavailable' | 'other';
+  readonly kind: 'constraint' | 'raised' | 'unavailable' | 'deadlock' | 'other';
   readonly constraint: string | undefined;
 
   constructor(
-    kind: 'constraint' | 'raised' | 'unavailable' | 'other',
+    kind: 'constraint' | 'raised' | 'unavailable' | 'deadlock' | 'other',
     message = '',
     constraint?: string,
   ) {
@@ -108,6 +111,22 @@ export class FakeDatabase extends SqlBase<FakeClient, SqlFileOptions> {
     return Promise.resolve((next ?? { rows: [], affected: 0 }) as SqlResult<R>);
   }
 
+  /** Writes BEGIN (with its options), COMMIT and ROLLBACK into the calls. */
+  protected override begin(
+    native: FakeClient,
+    options: SqlTransactionOptions,
+  ): Promise<SqlNativeTransaction> {
+    native.calls.push({ sql: `BEGIN ${JSON.stringify(options)}` });
+    return Promise.resolve({
+      run: <R>(sql: string, params?: SqlParams) => this.run<R>(native, sql, params),
+      commit: () => this.run(native, 'COMMIT').then(() => undefined),
+      rollback: () => {
+        native.calls.push({ sql: 'ROLLBACK' });
+        return Promise.resolve();
+      },
+    });
+  }
+
   protected errorClassOf(e: unknown): SqlErrorClass | undefined {
     if (!(e instanceof FakeLibraryError)) {
       return undefined;
@@ -118,7 +137,9 @@ export class FakeDatabase extends SqlBase<FakeClient, SqlFileOptions> {
         ? SqlRaisedError
         : e.kind === 'unavailable'
           ? SqlUnavailableError
-          : undefined;
+          : e.kind === 'deadlock'
+            ? SqlDeadlockError
+            : undefined;
   }
 }
 

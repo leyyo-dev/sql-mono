@@ -74,6 +74,9 @@ after `.attach()`.
 | Member                                      | What it does                                                                |
 | ------------------------------------------- | --------------------------------------------------------------------------- |
 | `execute(sql, params?)`                     | one statement, parameters as the database writes them; `{ rows, affected }` |
+| `transaction(work, options?)`               | the statements of `work` committed together, or rolled back together        |
+| `stream(sql, params?)`                      | the rows of a select as they come (`for await`)                             |
+| `batch(sql, paramSets)`                     | one statement for many parameter sets, all or none; `{ affected }`          |
 | `native`                                    | the library's client (a pool), once the connection is open                  |
 | `mapError(e, op?)`                          | turns an error of `native` into the classes below                           |
 | `sqls.get(name?)`, `sqls.get(Class, name?)` | the connection of a name (`main` without one), typed by its class           |
@@ -81,6 +84,35 @@ after `.attach()`.
 Errors: `SqlUnavailableError` and `SqlAuthenticationError` (503), `SqlConstraintError` and
 `SqlDeadlockError` (409), `SqlRaisedError` (the database's own message), `SqlQueryError` and
 `SqlDatabaseError` for anything else. The original error is the cause.
+
+```ts
+const total = await db.transaction(
+  async (tx) => {
+    await tx.execute('UPDATE accounts SET balance = balance - $1 WHERE id = $2', [amount, from]);
+    await tx.execute('UPDATE accounts SET balance = balance + $1 WHERE id = $2', [amount, to]);
+    return amount;
+  },
+  { isolation: 'serializable', retries: 3 },
+);
+for await (const row of db.stream<Order>('SELECT * FROM orders')) { ... }
+await db.batch('INSERT INTO tags (id, name) VALUES ($1, $2)', tags.map((t) => [t.id, t.name]));
+```
+
+- `transaction` runs `work` on one connection of the pool: committed when it ends, rolled back
+  when it throws, which it throws again; a statement after the work ended is a developer error
+  (`leyyo.sql.transaction-ended`). `isolation` (`SqlIsolation`: `read-uncommitted`,
+  `read-committed`, `repeatable-read`, `serializable`) and `isReadOnly` are the database's own;
+  one it has not is a developer error (`leyyo.sql.unsupported-transaction`: SQL Server has no
+  read-only transaction). Oracle runs the next stronger level it has, SQLite always serializable.
+  `retries` runs the whole work again after a `SqlDeadlockError` (a deadlock, a serialization
+  failure), waiting 50, 100, 200... ms; the work then does nothing but its statements.
+- `stream` reads rows as they come where the library can (a server-side cursor on PostgreSQL,
+  row streams on MySQL, SQL Server and Oracle, `iterate` on SQLite); breaking off the loop ends
+  the statement. In a transaction `tx.stream` reads through the transaction's connection
+  (whole on MySQL and SQL Server, whose connection runs one statement at a time).
+- `batch` runs in a transaction of its own (or the one it is in): Oracle with `executeMany`, the
+  others one set after another.
+- SQLite has one connection: a transaction or a stream holds it, and other statements wait.
 
 `@leyyo/sql/testing` has `sqlSuite`, the tests every driver passes. A driver's config uses
 `SqlPoolConfig` for its `pool` fields.
@@ -171,19 +203,23 @@ The error classes the package defines.
 
 The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
 
-| Code                        | Message                                              |
-| --------------------------- | ---------------------------------------------------- |
-| `leyyo.sql.attached`        | This SQL setup is already attached; create a new one |
-| `leyyo.sql.duplicate-name`  | A SQL connection of this name is already attached    |
-| `leyyo.sql.invalid-name`    | A SQL connection name is kebab-case                  |
-| `leyyo.sql.missing-options` | A SQL setup needs .configure(...) before .attach()   |
-| `leyyo.sql.not-found`       | No SQL connection of this name                       |
-| `leyyo.sql.not-open`        | The native client exists once the connection is open |
-| `leyyo.sql.repeated-option` | .configure() can be called once on a SQL setup       |
-| `leyyo.sql.wrong-class`     | The SQL connection of this name is of another class  |
+| Code                                | Message                                              |
+| ----------------------------------- | ---------------------------------------------------- |
+| `leyyo.sql.attached`                | This SQL setup is already attached; create a new one |
+| `leyyo.sql.duplicate-name`          | A SQL connection of this name is already attached    |
+| `leyyo.sql.invalid-name`            | A SQL connection name is kebab-case                  |
+| `leyyo.sql.missing-options`         | A SQL setup needs .configure(...) before .attach()   |
+| `leyyo.sql.not-found`               | No SQL connection of this name                       |
+| `leyyo.sql.not-open`                | The native client exists once the connection is open |
+| `leyyo.sql.repeated-option`         | .configure() can be called once on a SQL setup       |
+| `leyyo.sql.transaction-ended`       | A statement ran after the transaction ended          |
+| `leyyo.sql.unsupported-transaction` | The database has no such transaction option          |
+| `leyyo.sql.wrong-class`             | The SQL connection of this name is of another class  |
 
 ## Literals
 
-The package defines no literals.
+| Literal        | Values                                                                  |
+| -------------- | ----------------------------------------------------------------------- |
+| `SqlIsolation` | `read-uncommitted`, `read-committed`, `repeatable-read`, `serializable` |
 
 <!-- lists:end -->

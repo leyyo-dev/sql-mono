@@ -35,6 +35,7 @@ describe.skipIf(!isSet)('[2] MySQL server', () => {
       selectAll: (t) => `SELECT id, name FROM ${t} ORDER BY id`,
       rename: (t) => `UPDATE ${t} SET name = :name WHERE id = :id`,
       params: (id, name) => ({ id, name }),
+      readOnly: 'refuses-writes',
     },
   });
 });

@@ -9,9 +9,11 @@ import {
   SqlSetup,
   SqlUnavailableError,
   type SqlErrorClass,
+  type SqlNativeTransaction,
   type SqlParams,
   type SqlResult,
   type SqlSettings,
+  type SqlTransactionOptions,
 } from '@leyyo/sql';
 import { SqlSqliteConfig, type SqlSqliteOptions } from './config/sqlite.config.ts';
 
@@ -42,10 +44,13 @@ const SQLITE_CONSTRAINT_TRIGGER = 1811;
  * A SQLite database in a file or in memory, on the built-in `node:sqlite`:
  * `SqlSqlite.create('cache').configure({ file: './data/cache.db' }).attach()`; with
  * `.configure(SQL_SQLITE_CONFIG)` it reads `SQL_SQLITE_*`. Parameters are `?` (an array) or
- * `:name` (an object). Statements run synchronously in the process.
+ * `:name` (an object). Statements run synchronously in the process, one at a time: a transaction
+ * or a stream holds the connection until it ends, and the other statements wait for it.
  */
 export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
   private readonly _library: DatabaseSyncOptions;
+  /** Settles when the statement, the stream or the transaction holding the connection ends. */
+  private _queue: Promise<void> = Promise.resolve();
 
   /** The setup of a SQLite database. */
   static create(name?: string): SqlSqliteSetup {
@@ -83,16 +88,117 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
     return Promise.resolve();
   }
 
-  protected run<R>(native: DatabaseSync, sql: string, params?: SqlParams): Promise<SqlResult<R>> {
+  protected async run<R>(
+    native: DatabaseSync,
+    sql: string,
+    params?: SqlParams,
+  ): Promise<SqlResult<R>> {
+    const release = await this._acquire();
+    try {
+      return this._now<R>(native, sql, params);
+    } finally {
+      release();
+    }
+  }
+
+  /**
+   * A transaction that holds the connection until it ends. SQLite always runs serializable, the
+   * strongest level, whatever the options ask; a read-only one turns `query_only` on for its time.
+   */
+  protected override async begin(
+    native: DatabaseSync,
+    options: SqlTransactionOptions,
+  ): Promise<SqlNativeTransaction> {
+    const release = await this._acquire();
+    try {
+      native.exec('BEGIN');
+      if (options.isReadOnly === true) {
+        native.exec('PRAGMA query_only = ON');
+      }
+    } catch (e) {
+      release();
+      throw e;
+    }
+    const end = (sql: string): Promise<void> => {
+      try {
+        native.exec(sql);
+      } finally {
+        if (options.isReadOnly === true) {
+          native.exec('PRAGMA query_only = OFF');
+        }
+        release();
+      }
+      return Promise.resolve();
+    };
+    return {
+      run: <R>(sql: string, params?: SqlParams) =>
+        Promise.resolve().then(() => this._now<R>(native, sql, params)),
+      stream: <R>(sql: string, params?: SqlParams) => this._iterate<R>(native, sql, params),
+      commit: () => end('COMMIT'),
+      rollback: () => end('ROLLBACK'),
+    };
+  }
+
+  /**
+   * The rows one at a time (`iterate` of the statement), holding the connection until the end.
+   * @yields {R} Each row.
+   */
+  protected override async *streamRows<R>(
+    native: DatabaseSync,
+    sql: string,
+    params?: SqlParams,
+  ): AsyncGenerator<R> {
+    const release = await this._acquire();
+    try {
+      yield* this._iterate<R>(native, sql, params);
+    } finally {
+      release();
+    }
+  }
+
+  /**
+   * The rows of a statement one at a time.
+   * @yields {R} Each row.
+   */
+  private async *_iterate<R>(
+    native: DatabaseSync,
+    sql: string,
+    params?: SqlParams,
+  ): AsyncGenerator<R> {
+    const statement = native.prepare(sql);
+    const named = this._namedOf(params);
+    const rows =
+      named === undefined
+        ? statement.iterate(...((params ?? []) as SQLInputValue[]))
+        : statement.iterate(named);
+    for (const row of rows) {
+      yield await Promise.resolve(row as R);
+    }
+  }
+
+  /** Waits for the connection; the function frees it again. */
+  private async _acquire(): Promise<() => void> {
+    let release: () => void = () => undefined;
+    const next = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const previous = this._queue;
+    this._queue = previous.then(() => next);
+    await previous;
+    return release;
+  }
+
+  /** One statement, now. */
+  private _now<R>(native: DatabaseSync, sql: string, params?: SqlParams): SqlResult<R> {
     const statement = native.prepare(sql);
     const named = this._namedOf(params);
     const positional = named === undefined ? ((params ?? []) as SQLInputValue[]) : [];
     if (statement.columns().length > 0) {
       const rows = named === undefined ? statement.all(...positional) : statement.all(named);
-      return Promise.resolve({ rows: rows as R[], affected: 0 });
+      return { rows: rows as R[], affected: 0 };
     }
     const { changes } = named === undefined ? statement.run(...positional) : statement.run(named);
-    return Promise.resolve({ rows: [], affected: Number(changes) });
+    return { rows: [], affected: Number(changes) };
   }
 
   protected errorClassOf(e: unknown): SqlErrorClass | undefined {

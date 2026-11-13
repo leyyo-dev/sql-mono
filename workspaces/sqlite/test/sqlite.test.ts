@@ -14,6 +14,7 @@ sqlSuite(2, {
     selectAll: (t) => `SELECT id, name FROM ${t} ORDER BY id`,
     rename: (t) => `UPDATE ${t} SET name = ?2 WHERE id = ?1`,
     params: (id, name) => [id, name],
+    readOnly: 'refuses-writes',
   },
 });
 
@@ -63,5 +64,24 @@ describe('[3.1] SQLite', () => {
     expect((await db.execute<{ one: number }>('SELECT 1 AS one')).rows).toEqual([{ one: 1 }]);
     expect(reports.isConnected).toBe(true);
     await host.close();
+  });
+
+  it('[3.1.4] a statement outside waits for the transaction holding the connection', async () => {
+    const db = SqlSqlite.create().configure({ file: ':memory:' }).attach();
+    await db.connect();
+    await db.execute('CREATE TABLE t (id INTEGER PRIMARY KEY)');
+    let outside: Promise<unknown> | undefined;
+    const failed = await db
+      .transaction(async (tx) => {
+        await tx.execute('INSERT INTO t (id) VALUES (1)');
+        outside = db.execute('INSERT INTO t (id) VALUES (2)');
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        throw new SqlRaisedError('stop');
+      })
+      .catch((e: unknown) => e);
+    expect(failed).toBeInstanceOf(SqlRaisedError);
+    await outside;
+    expect((await db.execute<{ id: number }>('SELECT id FROM t')).rows).toEqual([{ id: 2 }]);
+    await db.close();
   });
 });

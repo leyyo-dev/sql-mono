@@ -9,12 +9,15 @@ import {
   SqlSetup,
   SqlUnavailableError,
   type SqlErrorClass,
+  type SqlIsolation,
+  type SqlNativeTransaction,
   type SqlParams,
   type SqlResult,
   type SqlSettings,
+  type SqlTransactionOptions,
 } from '@leyyo/sql';
 import mysql from 'mysql2/promise';
-import type { Pool, PoolOptions, QueryOptions } from 'mysql2/promise';
+import type { Pool, PoolConnection, PoolOptions, QueryOptions } from 'mysql2/promise';
 import { SqlMysqlConfig, type SqlMysqlOptions } from './config/mysql.config.ts';
 
 /**
@@ -95,6 +98,19 @@ const CONSTRAINT_MESSAGES = [
   /Check constraint '([^']+)'/,
 ];
 
+/** The isolation levels as MySQL writes them. */
+const ISOLATION: Readonly<Record<SqlIsolation, string>> = {
+  'read-uncommitted': 'READ UNCOMMITTED',
+  'read-committed': 'READ COMMITTED',
+  'repeatable-read': 'REPEATABLE READ',
+  serializable: 'SERIALIZABLE',
+};
+
+/** The callback connection under a pool connection of mysql2, whose queries stream rows. */
+interface CoreConnection {
+  query(options: QueryOptions, values?: unknown[]): { stream(): AsyncIterable<unknown> };
+}
+
 /**
  * A MySQL (or MariaDB) database through a mysql2 pool:
  * `SqlMysql.create().configure(SQL_MYSQL_CONFIG).attach()` reads `SQL_MYSQL_*`,
@@ -140,6 +156,89 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
   }
 
   protected async run<R>(native: Pool, sql: string, params?: SqlParams): Promise<SqlResult<R>> {
+    return this._query<R>(native, sql, params);
+  }
+
+  /**
+   * A transaction on one connection of the pool. Its streams read whole: a row stream left
+   * half-read would block the connection for the statements after it.
+   */
+  protected override async begin(
+    native: Pool,
+    options: SqlTransactionOptions,
+  ): Promise<SqlNativeTransaction> {
+    const connection = await native.getConnection();
+    try {
+      if (options.isolation !== undefined) {
+        await connection.query(`SET TRANSACTION ISOLATION LEVEL ${ISOLATION[options.isolation]}`);
+      }
+      await connection.query(
+        options.isReadOnly === undefined
+          ? 'START TRANSACTION'
+          : `START TRANSACTION ${options.isReadOnly ? 'READ ONLY' : 'READ WRITE'}`,
+      );
+    } catch (e) {
+      connection.destroy();
+      throw e;
+    }
+    return {
+      run: (sql, params) => this._query(connection, sql, params),
+      commit: async () => {
+        await connection.commit();
+        connection.release();
+      },
+      rollback: async () => {
+        try {
+          await connection.rollback();
+          connection.release();
+        } catch (e) {
+          // A connection whose rollback failed is not given to another caller.
+          connection.destroy();
+          throw e;
+        }
+      },
+    };
+  }
+
+  /**
+   * The rows as they come, on a connection of its own; a stream broken off ends that connection,
+   * whose unread rows would block it.
+   * @yields {R} Each row.
+   */
+  protected override async *streamRows<R>(
+    native: Pool,
+    sql: string,
+    params?: SqlParams,
+  ): AsyncGenerator<R> {
+    const connection = await native.getConnection();
+    let isRead = false;
+    try {
+      const core = (connection as PoolConnection & { connection: CoreConnection }).connection;
+      const rows = core.query(this._statementOf(sql), params as unknown[] | undefined).stream();
+      for await (const row of rows) {
+        yield row as R;
+      }
+      isRead = true;
+    } finally {
+      if (isRead) {
+        connection.release();
+      } else {
+        connection.destroy();
+      }
+    }
+  }
+
+  /** The options of a statement: its text and the statement timeout. */
+  private _statementOf(sql: string): QueryOptions {
+    return { sql, ...(this._timeoutMs === undefined ? {} : { timeout: this._timeoutMs }) };
+  }
+
+  /** One statement on the pool or on a connection of it. */
+  private async _query<R>(
+    native: Pool | PoolConnection,
+    sql: string,
+    params?: SqlParams,
+  ): Promise<SqlResult<R>> {
     const options: QueryOptions = {
       sql,
       ...(this._timeoutMs === undefined ? {} : { timeout: this._timeoutMs }),

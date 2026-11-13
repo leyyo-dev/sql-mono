@@ -139,7 +139,7 @@ export function sqlSuite(file: number, target: SqlSuiteTarget): void {
           await tx.execute(dialect.insert(table), dialect.params(11, 'eleven'));
           return (await tx.execute<{ id: number }>(dialect.selectAll(table))).rows.length;
         },
-        { isolation: 'serializable' },
+        { isolation: 'repeatable-read' },
       );
       expect(result).toBeGreaterThanOrEqual(2);
       expect(await ids()).toEqual(expect.arrayContaining([10, 11]));

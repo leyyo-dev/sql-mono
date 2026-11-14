@@ -1,4 +1,4 @@
-import { Config, Field } from '@leyyo/core';
+import { Config, Field, Sealed } from '@leyyo/core';
 import type { SqlFileOptions } from '@leyyo/sql';
 
 /** The FQN of `SqlSqliteConfig`, its token in `.configure(...)`. */
@@ -15,7 +15,7 @@ export type SqlSqliteOptions = SqlFileOptions;
 @Config(SQL_SQLITE_CONFIG, { prefix: 'SQL_SQLITE', onDemand: true })
 export class SqlSqliteConfig implements SqlSqliteOptions {
   /** `SQL_SQLITE_FILE`: the path of the file, `:memory:` for a database in memory. */
-  @Field('text') file!: string;
+  @Field('text') @Sealed() file!: string;
   /** `SQL_SQLITE_IS_READ_ONLY`. */
-  @Field('boolean') isReadOnly = false;
+  @Field('boolean') @Sealed() isReadOnly = false;
 }

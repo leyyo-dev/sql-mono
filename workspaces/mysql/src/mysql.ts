@@ -2,7 +2,8 @@ import { logger } from '@leyyo/core';
 import {
   SqlAuthenticationError,
   SqlBase,
-  SqlConstraintError,
+  SqlDuplicateError,
+  SqlIntegrityError,
   SqlDeadlockError,
   SqlQueryError,
   SqlRaisedError,
@@ -35,16 +36,19 @@ export class SqlMysqlSetup extends SqlSetup<
 
 /** Error numbers of the server (`errno`). */
 const ERRNOS: Readonly<Record<number, SqlErrorClass>> = {
-  // ER_DUP_ENTRY, ER_ROW_IS_REFERENCED(_2), ER_NO_REFERENCED_ROW(_2), ER_BAD_NULL_ERROR,
+  // ER_DUP_KEY, ER_DUP_ENTRY, ER_DUP_ENTRY_WITH_KEY_NAME
+  1022: SqlDuplicateError,
+  1062: SqlDuplicateError,
+  1586: SqlDuplicateError,
+  // ER_ROW_IS_REFERENCED(_2), ER_NO_REFERENCED_ROW(_2), ER_BAD_NULL_ERROR,
   // ER_NO_DEFAULT_FOR_FIELD, ER_CHECK_CONSTRAINT_VIOLATED
-  1062: SqlConstraintError,
-  1216: SqlConstraintError,
-  1217: SqlConstraintError,
-  1451: SqlConstraintError,
-  1452: SqlConstraintError,
-  1048: SqlConstraintError,
-  1364: SqlConstraintError,
-  3819: SqlConstraintError,
+  1216: SqlIntegrityError,
+  1217: SqlIntegrityError,
+  1451: SqlIntegrityError,
+  1452: SqlIntegrityError,
+  1048: SqlIntegrityError,
+  1364: SqlIntegrityError,
+  3819: SqlIntegrityError,
   // ER_LOCK_DEADLOCK, ER_LOCK_WAIT_TIMEOUT
   1213: SqlDeadlockError,
   1205: SqlDeadlockError,
@@ -265,7 +269,7 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
   }
 
   protected override constraintOf(e: unknown): string | undefined {
-    if (!(e instanceof Error) || this.errorClassOf(e) !== SqlConstraintError) {
+    if (!(e instanceof Error) || !this.isConstraintFailure(e)) {
       return undefined;
     }
     for (const pattern of CONSTRAINT_MESSAGES) {

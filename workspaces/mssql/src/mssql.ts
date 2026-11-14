@@ -2,7 +2,8 @@ import { logger } from '@leyyo/core';
 import {
   SqlAuthenticationError,
   SqlBase,
-  SqlConstraintError,
+  SqlDuplicateError,
+  SqlIntegrityError,
   SqlDeadlockError,
   SqlQueryError,
   SqlRaisedError,
@@ -45,11 +46,12 @@ export class SqlMssqlSetup extends SqlSetup<
 
 /** Error numbers of SQL Server. */
 const NUMBERS: Readonly<Record<number, SqlErrorClass>> = {
-  // unique constraint, unique index, foreign key or check, null into a NOT NULL column
-  2627: SqlConstraintError,
-  2601: SqlConstraintError,
-  547: SqlConstraintError,
-  515: SqlConstraintError,
+  // unique constraint, unique index
+  2627: SqlDuplicateError,
+  2601: SqlDuplicateError,
+  // foreign key or check, null into a NOT NULL column
+  547: SqlIntegrityError,
+  515: SqlIntegrityError,
   // deadlock victim, snapshot update conflict
   1205: SqlDeadlockError,
   3960: SqlDeadlockError,
@@ -296,7 +298,7 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
   }
 
   protected override constraintOf(e: unknown): string | undefined {
-    if (!(e instanceof Error) || this.errorClassOf(e) !== SqlConstraintError) {
+    if (!(e instanceof Error) || !this.isConstraintFailure(e)) {
       return undefined;
     }
     for (const pattern of CONSTRAINT_MESSAGES) {

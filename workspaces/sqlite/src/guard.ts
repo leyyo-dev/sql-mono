@@ -3,4 +3,4 @@
 // Symbol.metadata polyfill the decorators of the package need.
 import { packageGuard } from '@leyyo/core';
 
-packageGuard.register('@leyyo/sql-sqlite');
+packageGuard.register('@leyyo/sql-sqlite', import.meta.url);

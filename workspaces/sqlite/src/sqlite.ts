@@ -4,7 +4,8 @@ import { DeveloperError, logger } from '@leyyo/core';
 import {
   SqlAuthenticationError,
   SqlBase,
-  SqlConstraintError,
+  SqlDuplicateError,
+  SqlIntegrityError,
   SqlQueryError,
   SqlRaisedError,
   SqlSetup,
@@ -42,6 +43,8 @@ const SQLITE_AUTH = 23;
 const SQLITE_RANGE = 25;
 // RAISE(ABORT | FAIL | ROLLBACK, '...') in a trigger.
 const SQLITE_CONSTRAINT_TRIGGER = 1811;
+/** The extended codes of a unique constraint, a primary key and a rowid that is taken. */
+const SQLITE_DUPLICATES: ReadonlySet<number> = new Set([2067, 1555, 2579]);
 
 /** The connection, held for code that runs its statements on it itself. */
 export interface SqlSqliteLease {
@@ -293,7 +296,8 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
     }
     switch (code & 0xff) {
       case SQLITE_CONSTRAINT:
-        return SqlConstraintError;
+        // not null, foreign key and check are the others
+        return SQLITE_DUPLICATES.has(code) ? SqlDuplicateError : SqlIntegrityError;
       case SQLITE_BUSY:
       case SQLITE_LOCKED:
         // the busy timeout ran out while another connection held the lock

@@ -2,7 +2,8 @@ import { Config, Field } from '@leyyo/core';
 import {
   SqlAuthenticationError,
   SqlBase,
-  SqlConstraintError,
+  SqlDuplicateError,
+  SqlIntegrityError,
   SqlDeadlockError,
   SqlRaisedError,
   SqlSetup,
@@ -26,7 +27,7 @@ export interface FakeClient {
 
 /** The kinds of error the fake library throws; the fake driver maps them. */
 export type FakeKind =
-  'constraint' | 'raised' | 'unavailable' | 'deadlock' | 'auth' | 'timeout' | 'other';
+  'duplicate' | 'integrity' | 'raised' | 'unavailable' | 'deadlock' | 'auth' | 'timeout' | 'other';
 
 /** An error of the fake library, with the kind the fake maps it by: a native error, like a library's. */
 export type FakeLibraryError = Error & {
@@ -142,19 +143,21 @@ export class FakeDatabase extends SqlBase<FakeClient, SqlFileOptions> {
     if (!isFakeLibraryError(e)) {
       return undefined;
     }
-    return e.kind === 'constraint'
-      ? SqlConstraintError
-      : e.kind === 'raised'
-        ? SqlRaisedError
-        : e.kind === 'unavailable'
-          ? SqlUnavailableError
-          : e.kind === 'deadlock'
-            ? SqlDeadlockError
-            : e.kind === 'auth'
-              ? SqlAuthenticationError
-              : e.kind === 'timeout'
-                ? SqlTimeoutError
-                : undefined;
+    return e.kind === 'duplicate'
+      ? SqlDuplicateError
+      : e.kind === 'integrity'
+        ? SqlIntegrityError
+        : e.kind === 'raised'
+          ? SqlRaisedError
+          : e.kind === 'unavailable'
+            ? SqlUnavailableError
+            : e.kind === 'deadlock'
+              ? SqlDeadlockError
+              : e.kind === 'auth'
+                ? SqlAuthenticationError
+                : e.kind === 'timeout'
+                  ? SqlTimeoutError
+                  : undefined;
   }
 }
 

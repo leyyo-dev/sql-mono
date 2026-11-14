@@ -1,8 +1,9 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { config, DeveloperError, envSource } from '@leyyo/core';
+import { config, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
 import {
   SqlAuthenticationError,
-  SqlConstraintError,
+  SqlDuplicateError,
+  SqlIntegrityError,
   SqlDatabaseError,
   SqlDeadlockError,
   SqlQueryError,
@@ -56,9 +57,9 @@ describe('[3.1] error mapping', () => {
   it('[3.1.1] maps the error numbers of Oracle', () => {
     const db = SqlOracle.create().configure(SQL).attach();
     const cases: [number, unknown][] = [
-      [1, SqlConstraintError],
-      [2291, SqlConstraintError],
-      [1400, SqlConstraintError],
+      [1, SqlDuplicateError],
+      [2291, SqlIntegrityError],
+      [1400, SqlIntegrityError],
       [60, SqlDeadlockError],
       [8177, SqlDeadlockError],
       [1017, SqlAuthenticationError],
@@ -136,7 +137,7 @@ describe('[3.1] error mapping', () => {
           'Help: https://docs.oracle.com/error-help/db/ora-01452/',
       ),
     );
-    expect(duplicate).toBeInstanceOf(SqlConstraintError);
+    expect(duplicate).toBeInstanceOf(SqlDuplicateError);
     expect(duplicate.params['constraint']).toBeUndefined();
   });
 
@@ -150,5 +151,39 @@ describe('[3.1] error mapping', () => {
     expect(db.mapError(oracleError({ errorNum: 99999, code: 'NJS-503' }))).toBeInstanceOf(
       SqlUnavailableError,
     );
+  });
+
+  it('[3.1.8] a taken key is SqlDuplicateError (409); the other constraints are SqlIntegrityError (422)', () => {
+    const db = SqlOracle.create().configure(SQL).attach();
+    for (const errorNum of [1, 1452]) {
+      expect(db.mapError(oracleError({ errorNum })), String(errorNum)).toBeInstanceOf(
+        SqlDuplicateError,
+      );
+    }
+    for (const errorNum of [2290, 2291, 2292, 1400, 1407]) {
+      expect(db.mapError(oracleError({ errorNum })), String(errorNum)).toBeInstanceOf(
+        SqlIntegrityError,
+      );
+    }
+  });
+
+  it('[3.1.9] the connection fields are sealed (dsr.9.1); the tuning ones are not', () => {
+    const isSealed = (field: string): boolean =>
+      registry
+        .decoratorsOf(SqlOracleConfig, { member: field })
+        .some((e) => e.def.isA(registry.get(Sealed)));
+    for (const field of [
+      'host',
+      'port',
+      'database',
+      'user',
+      'password',
+      'ssl',
+      'connectString',
+      'libDir',
+    ]) {
+      expect(isSealed(field), field).toBe(true);
+    }
+    expect(isSealed('statementTimeoutMs')).toBe(false);
   });
 });

@@ -1,5 +1,9 @@
-import { DeveloperError } from '@leyyo/core';
-import type { SqlBase, SqlLayerDriver } from '@leyyo/sql';
+import {
+  SqlLayerTypeRegistry,
+  type SqlBase,
+  type SqlLayerDriver,
+  type SqlLayerTypeEntry,
+} from '@leyyo/sql';
 import type { SqlMssqlOptions } from '@leyyo/sql-mssql';
 import type { SqlMysqlOptions } from '@leyyo/sql-mysql';
 import type { SqlOracleOptions } from '@leyyo/sql-oracle';
@@ -8,6 +12,7 @@ import type { SqlSqlite, SqlSqliteOptions } from '@leyyo/sql-sqlite';
 import type { Knex } from 'knex';
 import { SqlKnexLeasePool } from './lease-pool.ts';
 import { SqlKnexSqliteClient } from './sqlite-client.ts';
+import { KNEX_SPEC } from './spec.ts';
 
 /**
  * The options of each database type, what `.configure(type, options)` takes. A package that
@@ -29,7 +34,7 @@ export type SqlKnexType = Extract<keyof SqlKnexTypes, string>;
 export type SqlKnexDriver = SqlLayerDriver;
 
 /** What a knex knows of a database type. */
-export interface SqlKnexTypeEntry {
+export interface SqlKnexTypeEntry extends SqlLayerTypeEntry {
   /** The knex client: its name, e.g. `pg`, or a client class of knex's. */
   readonly client: string | typeof Knex.Client;
   /** Whether knex runs on the connection's pool (`poolOf`); otherwise it only builds queries. */
@@ -40,58 +45,19 @@ export interface SqlKnexTypeEntry {
    * here, e.g. a `SqlKnexLeasePool` over the connections it lends (MSSQL, SQLite).
    */
   readonly poolOf?: (database: SqlBase) => object;
-  /** The FQN of the driver's config, read when `.configure(type)` gives no options. */
-  readonly config: string;
-  /** The npm package of the driver, for messages. */
-  readonly packageName: string;
-  /** Loads the driver at bootstrap; the driver is an optional peer of `@leyyo/sql-knex`. */
-  readonly load: () => Promise<SqlKnexDriver>;
 }
 
-/** The database types the knexes know. */
-export interface SqlKnexTypeRegistry {
-  /**
-   * Adds a type; a package does it for its own driver (leyyo/newsql-mono). It is not an attach:
-   * it creates nothing.
-   * @throws {DeveloperError} `leyyo.sql.knex.duplicate-type`.
-   */
-  register(type: string, entry: SqlKnexTypeEntry): void;
-  /** The entry of a type, or `undefined`. */
-  find(type: string): SqlKnexTypeEntry | undefined;
-  /** The registered type names. */
-  list(): string[];
-}
-
-/** The registry, with the drivers of leyyo/sql-mono. */
-class SqlKnexTypeRegistryImpl implements SqlKnexTypeRegistry {
-  private readonly _entries = new Map<string, SqlKnexTypeEntry>();
-
-  register(type: string, entry: SqlKnexTypeEntry): void {
-    if (this._entries.has(type)) {
-      throw new DeveloperError(
-        'leyyo.sql.knex.duplicate-type',
-        'A knex database type of this name is already registered',
-        {
-          type,
-          hint: 'A type name picks one driver for every knex of the process; a second registration would replace the driver silently.',
-          fix: `Register "${type}" once (a package registers its own type when it is imported), or register yours under another name: sqlKnexTypes.register('my-${type}', { ... }).`,
-        },
-      );
-    }
-    this._entries.set(type, entry);
-  }
-
-  find(type: string): SqlKnexTypeEntry | undefined {
-    return this._entries.get(type);
-  }
-
-  list(): string[] {
-    return [...this._entries.keys()];
-  }
-}
+/**
+ * The database types the knexes know: `register(type, entry)` (a package does it for its own
+ * driver, leyyo/newsql-mono; it creates nothing; `leyyo.sql.knex.duplicate-type` for a name
+ * registered twice), `find(type)` and `list()`.
+ */
+export type SqlKnexTypeRegistry = SqlLayerTypeRegistry<SqlKnexTypeEntry>;
 
 /** The database types of the knexes: `sqlKnexTypes.register('cockroachdb', { ... })`. */
-export const sqlKnexTypes: SqlKnexTypeRegistry = new SqlKnexTypeRegistryImpl();
+export const sqlKnexTypes: SqlKnexTypeRegistry = new SqlLayerTypeRegistry<SqlKnexTypeEntry>(
+  KNEX_SPEC,
+);
 
 sqlKnexTypes.register('postgres', {
   client: 'pg',

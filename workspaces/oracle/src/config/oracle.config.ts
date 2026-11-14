@@ -1,4 +1,4 @@
-import { Config, Field, Host, Port, Secret } from '@leyyo/core';
+import { Config, Field, Host, Port, Sealed, Secret } from '@leyyo/core';
 import { SqlPoolConfig, type SqlServerOptions } from '@leyyo/sql';
 
 /** The FQN of `SqlOracleConfig`, its token in `.configure(...)`. */
@@ -32,17 +32,17 @@ export type SqlOracleOptions = Omit<SqlServerOptions, 'host' | 'database'> & {
 @Config(SQL_ORACLE_CONFIG, { prefix: 'SQL_ORACLE', onDemand: true })
 export class SqlOracleConfig implements SqlOracleOptions {
   /** `SQL_ORACLE_HOST`. */
-  @Field('text | undefined') @Host() host: string | undefined;
+  @Field('text | undefined') @Host() @Sealed() host: string | undefined;
   /** `SQL_ORACLE_PORT`. */
-  @Field('integer | undefined') @Port() port: number | undefined;
+  @Field('integer | undefined') @Port() @Sealed() port: number | undefined;
   /** `SQL_ORACLE_DATABASE`: the service name. */
-  @Field('text | undefined') database: string | undefined;
+  @Field('text | undefined') @Sealed() database: string | undefined;
   /** `SQL_ORACLE_CONNECT_STRING`. */
-  @Field('text | undefined') connectString: string | undefined;
+  @Field('text | undefined') @Sealed() connectString: string | undefined;
   /** `SQL_ORACLE_USER`. */
-  @Field('text') user!: string;
+  @Field('text') @Sealed() user!: string;
   /** `SQL_ORACLE_PASSWORD`. */
-  @Field('text | undefined') @Secret() password: string | undefined;
+  @Field('text | undefined') @Secret() @Sealed() password: string | undefined;
   /** `SQL_ORACLE_POOL_MIN`, `_POOL_MAX`, `_POOL_IDLE_TIMEOUT_MS`. */
   @Field(SqlPoolConfig) pool!: SqlPoolConfig;
   /** `SQL_ORACLE_CONNECT_TIMEOUT_MS`. */
@@ -50,7 +50,7 @@ export class SqlOracleConfig implements SqlOracleOptions {
   /** `SQL_ORACLE_STATEMENT_TIMEOUT_MS`. */
   @Field('integer | undefined') statementTimeoutMs: number | undefined;
   /** `SQL_ORACLE_SSL`. */
-  @Field('boolean | undefined') ssl: boolean | undefined;
+  @Field('boolean | undefined') @Sealed() ssl: boolean | undefined;
   /** `SQL_ORACLE_LIB_DIR`. */
-  @Field('text | undefined') libDir: string | undefined;
+  @Field('text | undefined') @Sealed() libDir: string | undefined;
 }

@@ -1,4 +1,4 @@
-import { Config, Field, Host, Port, Secret } from '@leyyo/core';
+import { Config, Field, Host, Port, Sealed, Secret } from '@leyyo/core';
 import { SqlPoolConfig, type SqlServerOptions } from '@leyyo/sql';
 
 /** The FQN of `SqlMssqlConfig`, its token in `.configure(...)`. */
@@ -15,15 +15,15 @@ export type SqlMssqlOptions = SqlServerOptions;
 @Config(SQL_MSSQL_CONFIG, { prefix: 'SQL_MSSQL', onDemand: true })
 export class SqlMssqlConfig implements SqlMssqlOptions {
   /** `SQL_MSSQL_HOST`. */
-  @Field('text') @Host() host!: string;
+  @Field('text') @Host() @Sealed() host!: string;
   /** `SQL_MSSQL_PORT`. */
-  @Field('integer | undefined') @Port() port: number | undefined;
+  @Field('integer | undefined') @Port() @Sealed() port: number | undefined;
   /** `SQL_MSSQL_DATABASE`. */
-  @Field('text') database!: string;
+  @Field('text') @Sealed() database!: string;
   /** `SQL_MSSQL_USER`. */
-  @Field('text') user!: string;
+  @Field('text') @Sealed() user!: string;
   /** `SQL_MSSQL_PASSWORD`. */
-  @Field('text | undefined') @Secret() password: string | undefined;
+  @Field('text | undefined') @Secret() @Sealed() password: string | undefined;
   /** `SQL_MSSQL_POOL_MIN`, `_POOL_MAX`, `_POOL_IDLE_TIMEOUT_MS`. */
   @Field(SqlPoolConfig) pool!: SqlPoolConfig;
   /** `SQL_MSSQL_CONNECT_TIMEOUT_MS`. */
@@ -31,5 +31,5 @@ export class SqlMssqlConfig implements SqlMssqlOptions {
   /** `SQL_MSSQL_STATEMENT_TIMEOUT_MS`. */
   @Field('integer | undefined') statementTimeoutMs: number | undefined;
   /** `SQL_MSSQL_SSL`. */
-  @Field('boolean | undefined') ssl: boolean | undefined;
+  @Field('boolean | undefined') @Sealed() ssl: boolean | undefined;
 }

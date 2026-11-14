@@ -1,6 +1,10 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
-import { DeveloperError } from '@leyyo/core';
-import type { SqlBase, SqlLayerDriver } from '@leyyo/sql';
+import {
+  SqlLayerTypeRegistry,
+  type SqlBase,
+  type SqlLayerDriver,
+  type SqlLayerTypeEntry,
+} from '@leyyo/sql';
 import type { SqlMysqlOptions } from '@leyyo/sql-mysql';
 import type { SqlPostgresOptions } from '@leyyo/sql-postgres';
 import type { SqlSqliteOptions } from '@leyyo/sql-sqlite';
@@ -13,6 +17,7 @@ import {
   type PostgresPool,
   type SqliteDatabase,
 } from 'kysely';
+import { KYSELY_SPEC } from './spec.ts';
 
 /**
  * The options of each database type, by its name; a package that registers a type adds it here
@@ -31,13 +36,7 @@ export type SqlKyselyType = Extract<keyof SqlKyselyTypes, string>;
 export type SqlKyselyDriver = SqlLayerDriver;
 
 /** A database type: its driver package and the Kysely dialect over a connection of it. */
-export interface SqlKyselyTypeEntry {
-  /** The FQN of the driver's config, read when `.configure(type)` has no options. */
-  readonly config: string;
-  /** The driver package, named in the error when it is not installed. */
-  readonly packageName: string;
-  /** Loads the driver's class. */
-  readonly load: () => Promise<SqlKyselyDriver>;
+export interface SqlKyselyTypeEntry extends SqlLayerTypeEntry {
   /**
    * The dialect over the connection's own client; closing the Kysely instance never closes the
    * connection, which stays its owner's.
@@ -45,48 +44,16 @@ export interface SqlKyselyTypeEntry {
   readonly dialectOf: (database: SqlBase) => Dialect;
 }
 
+/**
+ * The database types of the Kysely instances: `register(type, entry)`
+ * (`leyyo.sql.kysely.duplicate-type` for a name registered twice), `find(type)` and `list()`.
+ */
+export type SqlKyselyTypeRegistry = SqlLayerTypeRegistry<SqlKyselyTypeEntry>;
+
 /** The database types of the Kysely instances: `sqlKyselyTypes.register('cockroachdb', ...)`. */
-export interface SqlKyselyTypeRegistry {
-  /**
-   * Registers a database type.
-   * @throws {DeveloperError} `leyyo.sql.kysely.duplicate-type`.
-   */
-  register(type: string, entry: SqlKyselyTypeEntry): void;
-  /** The entry of a type, or `undefined`. */
-  find(type: string): SqlKyselyTypeEntry | undefined;
-  /** The registered types. */
-  list(): string[];
-}
-
-class SqlKyselyTypeRegistryImpl implements SqlKyselyTypeRegistry {
-  private readonly _entries = new Map<string, SqlKyselyTypeEntry>();
-
-  register(type: string, entry: SqlKyselyTypeEntry): void {
-    if (this._entries.has(type)) {
-      throw new DeveloperError(
-        'leyyo.sql.kysely.duplicate-type',
-        'A Kysely database type of this name is already registered',
-        {
-          type,
-          hint: 'A type name picks one driver for every Kysely of the process; a second registration would replace the driver silently.',
-          fix: `Register "${type}" once (a package registers its own type when it is imported), or register yours under another name: sqlKyselyTypes.register('my-${type}', { ... }).`,
-        },
-      );
-    }
-    this._entries.set(type, entry);
-  }
-
-  find(type: string): SqlKyselyTypeEntry | undefined {
-    return this._entries.get(type);
-  }
-
-  list(): string[] {
-    return [...this._entries.keys()];
-  }
-}
-
-/** The database types of the Kysely instances. */
-export const sqlKyselyTypes: SqlKyselyTypeRegistry = new SqlKyselyTypeRegistryImpl();
+export const sqlKyselyTypes: SqlKyselyTypeRegistry = new SqlLayerTypeRegistry<SqlKyselyTypeEntry>(
+  KYSELY_SPEC,
+);
 
 /** A `pg` pool Kysely may use but never end. */
 function keptPostgresPool(pool: PostgresPool): PostgresPool {

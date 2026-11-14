@@ -82,8 +82,9 @@ after `.attach()`.
 | `sqls.get(name?)`, `sqls.get(Class, name?)` | the connection of a name (`main` without one), typed by its class           |
 
 Errors: `SqlUnavailableError` (503), `SqlTimeoutError` (504: a statement timeout, a lock or a
-busy file waited for too long), `SqlConstraintError` and `SqlDeadlockError` (409),
-`SqlAuthenticationError` (500: refused credentials or rights, a problem of the setup),
+busy file waited for too long), `SqlDuplicateError` (409: a unique constraint or a primary key, the
+row is there already), `SqlIntegrityError` (422: a foreign key, check or not-null constraint),
+`SqlDeadlockError` (409), `SqlAuthenticationError` (500: refused credentials or rights, a problem of the setup),
 `SqlRaisedError` (the database's own message), `SqlQueryError` and `SqlDatabaseError` for anything
 else. The original error is the cause.
 
@@ -196,10 +197,22 @@ its own:
 - `SqlBase` gives drivers `fieldOf(e, field)` (a field of a library error) and
   `isNetworkCode(code)` (the socket codes of Node.js that mean a lost or refused connection);
   `SQL_ISOLATION_LEVELS` is the isolation levels as the SQL standard writes them.
-- `SqlLayerPool` is the pool of a virtual layer (`@leyyo/sql-knex`, `@leyyo/sql-kysely`), with the
-  layer's own `not-found` and `duplicate-name` errors; `sqlLayerConnections.resolve(driver, ...)`
-  shares an attached connection with the same parameters or opens one of the layer's own
-  (`{layer}-{name}`).
+- `isConstraintFailure(e)` of `SqlBase` tells a driver whether an error of its library maps to
+  `SqlDuplicateError` or `SqlIntegrityError`, before it reads the constraint's name from the
+  message.
+- A virtual layer (`@leyyo/sql-knex`, `@leyyo/sql-kysely`) is built from the classes of
+  `layer.ts`, with a `SqlLayerSpec`: its names in messages and the factories of its developer
+  errors, each with the layer's own key (`leyyo.sql.knex.not-found`); the base writes the texts.
+  `SqlLayerPool` is its pool, `SqlLayerTypeRegistry` its database types (`SqlLayerTypeEntry` and
+  what the layer adds), `SqlLayerSetup` its setup (`.configure(type, options?)`, `.native(...)`,
+  `.attach()`, with `attachGuard`) and `SqlLayerItemBase` the base of its items (the name, the
+  type, `database`, `isOwned`, `resolve()` loads the driver at bootstrap, `close()`).
+  `sqlLayerConnections.resolve(driver, ...)` shares an attached connection with the same
+  parameters or opens one of the layer's own (`{layer}-{name}`). The host and the inject
+  decorator stay in the layer's package: the lifecycle and the build read them from the class they
+  are written on.
+- The connection fields of a driver's config (host, port, database, user, password, SSL, a file)
+  are `@Sealed()` (`dsr.9.1`); the pool and the timeouts are not.
 
 <!-- lists:start -->
 
@@ -211,16 +224,17 @@ None: the package reads no environment variable.
 
 The error classes the package defines.
 
-| Error                    | Extends                   | Message                                                                        |
-| ------------------------ | ------------------------- | ------------------------------------------------------------------------------ |
-| `SqlAuthenticationError` | `BaseError`               | SQL database {{database}} refused the credentials or a right ({{op}})          |
-| `SqlConstraintError`     | `ConflictError`           | SQL database {{database}} rejected the statement: a constraint failed ({{op}}) |
-| `SqlDatabaseError`       | `BaseError`               | SQL database {{database}} failed ({{op}})                                      |
-| `SqlDeadlockError`       | `ConflictError`           | SQL database {{database}} stopped the statement for a deadlock ({{op}})        |
-| `SqlQueryError`          | `BaseError`               | SQL database {{database}} could not run the statement ({{op}})                 |
-| `SqlRaisedError`         | `BaseError`               | SQL database {{database}} raised an error ({{op}})                             |
-| `SqlTimeoutError`        | `GatewayTimeoutError`     | SQL database {{database}} did not finish the statement in time ({{op}})        |
-| `SqlUnavailableError`    | `ServiceUnavailableError` | SQL database {{database}} is unavailable ({{op}})                              |
+| Error                    | Extends                     | Message                                                                        |
+| ------------------------ | --------------------------- | ------------------------------------------------------------------------------ |
+| `SqlAuthenticationError` | `BaseError`                 | SQL database {{database}} refused the credentials or a right ({{op}})          |
+| `SqlDatabaseError`       | `BaseError`                 | SQL database {{database}} failed ({{op}})                                      |
+| `SqlDeadlockError`       | `ConflictError`             | SQL database {{database}} stopped the statement for a deadlock ({{op}})        |
+| `SqlDuplicateError`      | `ConflictError`             | SQL database {{database}} rejected the statement: the key is taken ({{op}})    |
+| `SqlIntegrityError`      | `UnprocessableContentError` | SQL database {{database}} rejected the statement: a constraint failed ({{op}}) |
+| `SqlQueryError`          | `BaseError`                 | SQL database {{database}} could not run the statement ({{op}})                 |
+| `SqlRaisedError`         | `BaseError`                 | SQL database {{database}} raised an error ({{op}})                             |
+| `SqlTimeoutError`        | `GatewayTimeoutError`       | SQL database {{database}} did not finish the statement in time ({{op}})        |
+| `SqlUnavailableError`    | `ServiceUnavailableError`   | SQL database {{database}} is unavailable ({{op}})                              |
 
 ## Developer error codes
 

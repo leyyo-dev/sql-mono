@@ -92,6 +92,38 @@ export interface SqlSetupLeyyo<D extends SqlBase> {
 }
 
 /**
+ * The setups a virtual layer of `@leyyo/sql` creates to build a connection it owns (`build()`,
+ * outside `sqls`): they are no attach, so `attachGuard` does not check them. Not exported from the
+ * package, so only `layer.ts` opens it.
+ */
+export interface SqlBuildScope {
+  /** Whether a setup is being created inside `run`. */
+  readonly isOpen: boolean;
+  /** Creates a setup inside the scope; `create` is synchronous. */
+  run<T>(create: () => T): T;
+}
+
+class SqlBuildScopeImpl implements SqlBuildScope {
+  private _depth = 0;
+
+  get isOpen(): boolean {
+    return this._depth > 0;
+  }
+
+  run<T>(create: () => T): T {
+    this._depth++;
+    try {
+      return create();
+    } finally {
+      this._depth--;
+    }
+  }
+}
+
+/** The scope of the setups a virtual layer builds; internal. */
+export const sqlBuildScope: SqlBuildScope = new SqlBuildScopeImpl();
+
+/**
  * The setup of a SQL connection: `.configure(...)` (required), `.native(...)` and `.hook(...)`
  * (optional), `.attach()`. Each method but `.hook(...)` is called at most once; a setup is
  * attached once, and one left without `.attach()` is attached at the start. `L` is the type of the library's own
@@ -120,12 +152,15 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
     this._name = name ?? SQL_DEFAULT_NAME;
     this._create = create;
     this._own = own;
-    attachGuard.check({
-      kind: 'SQL connection',
-      name: this._name,
-      owner: '@leyyo/sql',
-      skipCreator: true,
-    });
+    // A connection a virtual layer builds for itself is no attach (`sqlBuildScope`).
+    if (!sqlBuildScope.isOpen) {
+      attachGuard.check({
+        kind: 'SQL connection',
+        name: this._name,
+        owner: '@leyyo/sql',
+        skipCreator: true,
+      });
+    }
     databasePool.track(this);
   }
 

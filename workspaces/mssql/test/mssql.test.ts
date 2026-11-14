@@ -1,8 +1,9 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { config, envSource } from '@leyyo/core';
+import { config, envSource, registry, Sealed } from '@leyyo/core';
 import {
   SqlAuthenticationError,
-  SqlConstraintError,
+  SqlDuplicateError,
+  SqlIntegrityError,
   SqlDatabaseError,
   SqlDeadlockError,
   SqlQueryError,
@@ -57,10 +58,10 @@ describe('[3.1] error mapping', () => {
   it('[3.1.1] maps the error numbers of the server', () => {
     const db = SqlMssql.create().configure(SQL).attach();
     const cases: [number, unknown][] = [
-      [2627, SqlConstraintError],
-      [2601, SqlConstraintError],
-      [547, SqlConstraintError],
-      [515, SqlConstraintError],
+      [2627, SqlDuplicateError],
+      [2601, SqlDuplicateError],
+      [547, SqlIntegrityError],
+      [515, SqlIntegrityError],
       [1205, SqlDeadlockError],
       [18456, SqlAuthenticationError],
       [1222, SqlTimeoutError],
@@ -115,6 +116,29 @@ describe('[3.1] error mapping', () => {
       .attach();
     await expect(db.connect()).rejects.toThrow(SqlUnavailableError);
     expect(db.isConnected).toBe(false);
+  });
+
+  it('[3.1.5] a taken key is SqlDuplicateError (409); the other constraints are SqlIntegrityError (422)', () => {
+    const db = SqlMssql.create().configure(SQL).attach();
+    const map = (num: number): unknown =>
+      db.mapError(mssqlError({ number: num, code: 'EREQUEST' }));
+    for (const num of [2627, 2601]) {
+      expect(map(num), String(num)).toBeInstanceOf(SqlDuplicateError);
+    }
+    for (const num of [547, 515]) {
+      expect(map(num), String(num)).toBeInstanceOf(SqlIntegrityError);
+    }
+  });
+
+  it('[3.1.6] the connection fields are sealed (dsr.9.1); the tuning ones are not', () => {
+    const isSealed = (field: string): boolean =>
+      registry
+        .decoratorsOf(SqlMssqlConfig, { member: field })
+        .some((e) => e.def.isA(registry.get(Sealed)));
+    for (const field of ['host', 'port', 'database', 'user', 'password', 'ssl']) {
+      expect(isSealed(field), field).toBe(true);
+    }
+    expect(isSealed('connectTimeoutMs')).toBe(false);
   });
 });
 

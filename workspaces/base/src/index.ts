@@ -18,9 +18,10 @@ export { SqlIsolationItems, type SqlIsolation } from './sql-isolation.ts';
 export type { SecretDigest, SourceClosed, SourceOpened } from '@leyyo/core';
 export {
   SqlAuthenticationError,
-  SqlConstraintError,
   SqlDatabaseError,
   SqlDeadlockError,
+  SqlDuplicateError,
+  SqlIntegrityError,
   SqlQueryError,
   SqlRaisedError,
   SqlTimeoutError,
@@ -33,12 +34,20 @@ export { InjectSql } from './inject.ts';
 export {
   SqlLayerConnections,
   sqlLayerConnections,
+  SqlLayerItemBase,
   SqlLayerPool,
+  SqlLayerSetup,
+  SqlLayerTypeRegistry,
   type SqlLayerConnection,
   type SqlLayerConnectionRequest,
   type SqlLayerDriver,
+  type SqlLayerErrorOf,
+  type SqlLayerErrors,
+  type SqlLayerGiven,
   type SqlLayerItem,
-  type SqlLayerPoolErrors,
+  type SqlLayerParts,
+  type SqlLayerSpec,
+  type SqlLayerTypeEntry,
 } from './layer.ts';
 export { sqlMetrics, type MetricFactory, type SqlMetrics, type SqlQueryResult } from './metrics.ts';
 export { sqls, type SqlBaseClass, type SqlPool } from './pool.ts';

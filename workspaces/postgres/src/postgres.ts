@@ -2,7 +2,8 @@ import { DeveloperError, logger } from '@leyyo/core';
 import {
   SqlAuthenticationError,
   SqlBase,
-  SqlConstraintError,
+  SqlDuplicateError,
+  SqlIntegrityError,
   SqlDatabaseError,
   SqlDeadlockError,
   SqlQueryError,
@@ -35,6 +36,9 @@ export class SqlPostgresSetup extends SqlSetup<
 
 /** Single SQLSTATE codes; they win over the classes of their two-letter class. */
 const CODES: Readonly<Record<string, SqlErrorClass>> = {
+  // unique_violation, exclusion_violation (a row that overlaps one already there)
+  '23505': SqlDuplicateError,
+  '23P01': SqlDuplicateError,
   P0001: SqlRaisedError,
   '57P01': SqlUnavailableError,
   '57P02': SqlUnavailableError,
@@ -49,7 +53,8 @@ const CODE_CLASSES: Readonly<Record<string, SqlErrorClass>> = {
   '08': SqlUnavailableError,
   '53': SqlUnavailableError,
   '28': SqlAuthenticationError,
-  '23': SqlConstraintError,
+  // not_null, foreign_key, check and restrict violations
+  '23': SqlIntegrityError,
   '22': SqlQueryError,
   '42': SqlQueryError,
 };

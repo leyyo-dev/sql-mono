@@ -10,6 +10,8 @@ import {
 import {
   SqlDatabaseError,
   SqlDeadlockError,
+  SqlDuplicateError,
+  SqlIntegrityError,
   SqlRaisedError,
   SqlUnavailableError,
   type SqlErrorClass,
@@ -568,6 +570,15 @@ export abstract class SqlBase<
       return SqlRaisedError.from(e, raised, params);
     }
     return cls.from(e, params);
+  }
+
+  /**
+   * Whether an error of the library is a failed constraint: it maps to `SqlDuplicateError` or
+   * `SqlIntegrityError`. A driver that reads the constraint's name from the message asks it first.
+   */
+  protected isConstraintFailure(e: unknown): boolean {
+    const cls = this.errorClassOf(e);
+    return cls === SqlDuplicateError || cls === SqlIntegrityError;
   }
 
   /**

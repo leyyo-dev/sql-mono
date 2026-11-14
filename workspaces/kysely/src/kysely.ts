@@ -1,5 +1,5 @@
-import { attachGuard, DeveloperError, testResets } from '@leyyo/core';
-import { sqlLayerConnections, SqlLayerPool, type SqlBase } from '@leyyo/sql';
+import { testResets } from '@leyyo/core';
+import { SqlLayerItemBase, SqlLayerPool, SqlLayerSetup, type SqlLayerGiven } from '@leyyo/sql';
 import { Kysely, type KyselyConfig } from 'kysely';
 import {
   sqlKyselyTypes,
@@ -7,6 +7,7 @@ import {
   type SqlKyselyType,
   type SqlKyselyTypes,
 } from './registry.ts';
+import { KYSELY_SPEC } from './spec.ts';
 
 /** What `.native(...)` takes: Kysely's own config (`plugins`, `log`), without the dialect. */
 export type SqlKyselyNative = Omit<KyselyConfig, 'dialect'>;
@@ -14,30 +15,10 @@ export type SqlKyselyNative = Omit<KyselyConfig, 'dialect'>;
 /** The tables of a database, as Kysely types it: `interface Database { users: UserTable }`. */
 export type SqlKyselyDatabase = object;
 
-/** The name of a Kysely instance created without one. */
-const DEFAULT_NAME = 'main';
-
 /** The pool of the kyselies, with the methods the package uses itself; not exported from the package. */
 export class SqlKyselyPoolImpl extends SqlLayerPool<SqlKysely> implements SqlKyselyPool {
   constructor() {
-    super('kysely', {
-      notFound: (name, known) =>
-        new DeveloperError('leyyo.sql.kysely.not-found', 'No Kysely instance of this name', {
-          name,
-          hint: 'The pool holds only attached Kysely instances, by name (main without one); setups left without .attach() are attached at bootstrap.',
-          fix: `Create the setup under this name: SqlKysely.named('${name}').configure('postgres'), or ask for an attached name (${known.join(', ') || 'none'}); read it after bootstrap.`,
-        }),
-      duplicate: (name) =>
-        new DeveloperError(
-          'leyyo.sql.kysely.duplicate-name',
-          'A Kysely instance of this name is already attached',
-          {
-            name,
-            hint: 'Every Kysely instance is found by its name; a second one with the same name could not be found again.',
-            fix: `Create the "${name}" setup once, or give the second one another name: SqlKysely.named('other-name').configure(...).`,
-          },
-        ),
-    });
+    super(KYSELY_SPEC);
   }
 }
 
@@ -68,128 +49,33 @@ testResets.register('leyyo.sql-kysely.kyselies', () => {
 const kyselyPool = kyselies as SqlKyselyPoolImpl;
 
 /** What `.configure(...)` was given: the database type and its options, if any. */
-interface SqlKyselyGiven {
-  readonly type: string;
-  readonly entry: SqlKyselyTypeEntry;
-  readonly options: object | undefined;
-}
+type SqlKyselyGiven = SqlLayerGiven<SqlKyselyTypeEntry>;
 
 /**
- * The setup of a Kysely instance: `.configure(type, options?)` (required), `.native(...)` (optional),
- * `.attach()`. Each method is called at most once; a setup is attached once, and one never
- * attached stops the start.
+ * The setup of a Kysely instance: `.configure(type, options?)` (required), `.native(...)`
+ * (optional), `.attach()`. Each method is called at most once; a setup is attached once, and one
+ * never attached stops the start. `.configure('postgres')` without options reads `SQL_POSTGRES_*`
+ * at bootstrap (an instance named `reports` `SQL_POSTGRES_REPORTS_*`); `.native(...)` takes
+ * Kysely's own config (`plugins`, `log`), the dialect comes from the database type. Its errors are
+ * `leyyo.sql.kysely.unknown-type`, `.repeated-option`, `.attached`, `.missing-options` and
+ * `.duplicate-name`.
  */
-export class SqlKyselySetup {
-  private readonly _name: string;
-  private _given: SqlKyselyGiven | undefined;
-  private _native: SqlKyselyNative | undefined;
-  private _isUsed = false;
-
+export class SqlKyselySetup extends SqlLayerSetup<
+  SqlKyselyTypes,
+  SqlKyselyTypeEntry,
+  SqlKyselyNative,
+  SqlKysely
+> {
   /** Takes the name given to `create`. */
   constructor(name: string | undefined) {
-    this._name = name ?? DEFAULT_NAME;
-    attachGuard.check({ kind: 'kysely', name: this._name, owner: '@leyyo/sql-kysely' });
-    kyselyPool.track(this);
-  }
-
-  /**
-   * The database type and its options. Without options the driver's config is read at bootstrap
-   * (`.configure('postgres')` reads `SQL_POSTGRES_*`, a Kysely instance named `reports`
-   * `SQL_POSTGRES_REPORTS_*`).
-   * @throws {DeveloperError} `leyyo.sql.kysely.unknown-type`, `leyyo.sql.kysely.repeated-option`,
-   * `leyyo.sql.kysely.attached`.
-   */
-  configure<T extends SqlKyselyType>(type: T, options?: SqlKyselyTypes[T]): this {
-    this._assertOpen();
-    this._assertOnce(this._given, 'configure');
-    const entry = sqlKyselyTypes.find(type);
-    if (entry === undefined) {
-      throw new DeveloperError(
-        'leyyo.sql.kysely.unknown-type',
-        'No Kysely database type of this name',
-        {
-          type,
-          known: sqlKyselyTypes.list(),
-          hint: 'A Kysely instance runs on a registered database type, which names the driver package to load at bootstrap.',
-          fix: `Use one of the registered types: ${sqlKyselyTypes.list().join(', ')}.\nA type of another package is registered by importing that package first; your own one with sqlKyselyTypes.register('${type}', { ... }).`,
-        },
-      );
-    }
-    this._given = { type, entry, options };
-    return this;
-  }
-
-  /**
-   * Kysely's own config (`plugins`, `log`); the dialect comes from the database type.
-   * @throws {DeveloperError} `leyyo.sql.kysely.repeated-option`, `leyyo.sql.kysely.attached`.
-   */
-  native(options: SqlKyselyNative): this {
-    this._assertOpen();
-    this._assertOnce(this._native, 'native');
-    this._native = options;
-    return this;
-  }
-
-  /**
-   * Creates the Kysely instance and adds it to the pool; its connection is opened or shared at bootstrap.
-   * @throws {DeveloperError} `leyyo.core.pool.attach-in-construction`,
-   * `leyyo.core.pool.attach-from-package` (`attachGuard`), `leyyo.sql.kysely.missing-options`
-   * without `.configure(...)`, `leyyo.sql.kysely.attached`, `leyyo.sql.kysely.duplicate-name`,
-   * `leyyo.sql.invalid-name`.
-   */
-  attach(): SqlKysely {
-    this._assertOpen();
-    attachGuard.check({ kind: 'kysely', name: this._name, owner: '@leyyo/sql-kysely' });
-    const given = this._given;
-    if (given === undefined) {
-      throw new DeveloperError(
-        'leyyo.sql.kysely.missing-options',
-        'A Kysely instance setup needs .configure(...) before .attach()',
-        {
-          name: this._name,
-          method: 'configure',
-          hint: 'A Kysely instance needs its database type, and the options or the driver config to read.',
-          fix: `Configure the "${this._name}" setup before it is attached: .configure('postgres') reads SQL_POSTGRES_*; .configure('postgres', { host, database, user, ... }) takes the options.\nOr start with the static form: SqlKysely.named('${this._name}').configure('postgres').`,
-        },
-      );
-    }
-    this._isUsed = true;
-    const item = new SqlKysely(this._name, given, this._native ?? {});
-    kyselyPool.add(this, item);
-    return item;
-  }
-
-  private _assertOnce(value: unknown, method: string): void {
-    if (value !== undefined) {
-      throw new DeveloperError(
-        'leyyo.sql.kysely.repeated-option',
-        `.${method}() can be called once on a Kysely instance setup`,
-        {
-          name: this._name,
-          method,
-          hint: 'Each step of a Kysely instance setup is given once; a second call would silently replace the first.',
-          fix: `Call .${method}(...) once on the "${this._name}" setup, with everything in that one call; for a second Kysely instance create another setup with another name.`,
-        },
-      );
-    }
-  }
-
-  private _assertOpen(): void {
-    if (this._isUsed) {
-      throw new DeveloperError(
-        'leyyo.sql.kysely.attached',
-        'This Kysely setup is already attached; create a new one',
-        {
-          name: this._name,
-          hint: 'A setup builds its Kysely instance once, at .attach() or at bootstrap; changing it afterwards would not reach it.',
-          fix: `Call .configure(...) and .native(...) before .attach() on the "${this._name}" setup; for another Kysely instance create a new setup: SqlKysely.named('other-name').configure(...).`,
-        },
-      );
-    }
+    super(name, {
+      spec: KYSELY_SPEC,
+      pool: kyselyPool,
+      types: sqlKyselyTypes,
+      create: (itemName, given, native) => new SqlKysely(itemName, given, native ?? {}),
+    });
   }
 }
-
-const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 
 /**
  * Kysely on a SQL database of a type: `SqlKysely.create().configure('postgres').attach()`. At
@@ -198,15 +84,10 @@ const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
  * client (the pool, or the SQLite database) through its dialect, and destroying it never closes the
  * connection.
  */
-export class SqlKysely<DB extends SqlKyselyDatabase = SqlKyselyDatabase> {
-  /** The name of the instance, unique among the Kysely instances of the process. */
-  readonly name: string;
-  /** The database type, e.g. `postgres`. */
-  readonly type: string;
-  private readonly _given: SqlKyselyGiven;
-  private readonly _options: SqlKyselyNative;
-  private _database: SqlBase | undefined;
-  private _isOwned = false;
+export class SqlKysely<DB extends SqlKyselyDatabase = SqlKyselyDatabase> extends SqlLayerItemBase<
+  SqlKyselyTypeEntry,
+  SqlKyselyNative
+> {
   private _native: Kysely<DB> | undefined;
 
   /** The setup of a Kysely instance. */
@@ -215,8 +96,8 @@ export class SqlKysely<DB extends SqlKyselyDatabase = SqlKyselyDatabase> {
   }
 
   /**
-   * The setup of the Kysely instance `main`, configured: `SqlKysely.configure('postgres')`. The steps after it
-   * chain; `.attach()` is optional, else it is attached when the application starts.
+   * The setup of the Kysely instance `main`, configured: `SqlKysely.configure('postgres')`. The
+   * steps after it chain; `.attach()` is optional, else it is attached when the application starts.
    */
   static configure<T extends SqlKyselyType>(type: T, options?: SqlKyselyTypes[T]): SqlKyselySetup {
     return new SqlKyselySetup(undefined).configure(type, options);
@@ -233,41 +114,7 @@ export class SqlKysely<DB extends SqlKyselyDatabase = SqlKyselyDatabase> {
    * @throws {DeveloperError} `leyyo.sql.invalid-name`.
    */
   constructor(name: string, given: SqlKyselyGiven, options: SqlKyselyNative) {
-    if (!NAME.test(name)) {
-      throw new DeveloperError('leyyo.sql.invalid-name', 'A Kysely instance name is kebab-case', {
-        name,
-        hint: 'A Kysely instance name is a lookup key and the name of its own SQL connection (config prefix SQL_{DRIVER}_{NAME}_*); kebab-case keeps one form.',
-        fix: "Give the setup a kebab-case name: SqlKysely.named('orders-admin').configure('postgres'), or SqlKysely.configure('postgres') for main.",
-      });
-    }
-    this.name = name;
-    this.type = given.type;
-    this._given = given;
-    this._options = options;
-  }
-
-  /**
-   * The SQL connection of the instance: its own, or the attached one it shares.
-   * @throws {DeveloperError} `leyyo.sql.kysely.not-resolved` before bootstrap.
-   */
-  get database(): SqlBase {
-    if (this._database === undefined) {
-      throw new DeveloperError(
-        'leyyo.sql.kysely.not-resolved',
-        'The SQL connection of a Kysely instance is known once the application starts',
-        {
-          name: this.name,
-          hint: 'The Kysely instance loads its driver and opens or shares its SQL connection at bootstrap, after the config is loaded.',
-          fix: `Use the Kysely instance in code that runs after bootstrap (a request handler, a job), not at import or in a constructor: kyselies.get('${this.name}').database.`,
-        },
-      );
-    }
-    return this._database;
-  }
-
-  /** Whether the instance opened its connection itself, instead of sharing an attached one. */
-  get isOwned(): boolean {
-    return this._isOwned;
+    super(name, given, options, KYSELY_SPEC);
   }
 
   /**
@@ -278,61 +125,20 @@ export class SqlKysely<DB extends SqlKyselyDatabase = SqlKyselyDatabase> {
    */
   get native(): Kysely<DB> {
     this._native ??= new Kysely<DB>({
-      ...this._options,
-      dialect: this._given.entry.dialectOf(this.database),
+      ...this.options,
+      dialect: this.entry.dialectOf(this.database),
     });
     return this._native;
-  }
-
-  /**
-   * Loads the driver of the type and makes the connection: an attached connection of the driver
-   * with the same parameters (options and `.native(...)`) is shared, otherwise the instance opens
-   * one of its own. `SqlKyselyHost` calls it at bootstrap, after the config is loaded.
-   * @throws {DeveloperError} `leyyo.sql.kysely.missing-driver` when the driver is not installed,
-   * `leyyo.sql.ambiguous-share` when several attached connections match, the errors of the
-   * driver's config and of its connect.
-   */
-  async resolve(): Promise<void> {
-    if (this._database !== undefined) {
-      return;
-    }
-    const { type, entry, options } = this._given;
-    let driver;
-    try {
-      driver = await entry.load();
-    } catch (e) {
-      throw new DeveloperError(
-        'leyyo.sql.kysely.missing-driver',
-        `The Kysely type ${type} needs ${entry.packageName}; install it`,
-        {
-          name: this.name,
-          type,
-          packageName: entry.packageName,
-          reason: e instanceof Error ? e.message : String(e),
-          hint: 'The drivers are optional peer dependencies; only the driver of a type in use is installed, and it is loaded at bootstrap.',
-          fix: `npm install ${entry.packageName}\nIf it is installed, the reason param says why it did not load.`,
-        },
-      );
-    }
-    const connection = await sqlLayerConnections.resolve(driver, {
-      label: 'kysely',
-      name: this.name,
-      source: options ?? entry.config,
-    });
-    this._database = connection.database;
-    this._isOwned = connection.isOwned;
   }
 
   /**
    * Destroys the Kysely instance and closes the connection it owns; a shared one is closed by its
    * own lifecycle.
    */
-  async close(): Promise<void> {
+  override async close(): Promise<void> {
     const native = this._native;
     this._native = undefined;
     await native?.destroy();
-    if (this._isOwned) {
-      await this._database?.close();
-    }
+    await super.close();
   }
 }

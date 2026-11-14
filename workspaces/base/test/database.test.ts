@@ -2,14 +2,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   config,
   ConfigLoadError,
+  ConflictError,
   DeveloperError,
   Injectable,
   logger,
+  UnprocessableContentError,
   type ConfigSource,
 } from '@leyyo/core';
 import {
   InjectSql,
-  SqlConstraintError,
+  SqlDuplicateError,
+  SqlIntegrityError,
   SqlDatabaseError,
   SqlDeadlockError,
   SqlHost,
@@ -174,19 +177,19 @@ describe('[3.4] execute and errors', () => {
   it('[3.4.3] maps the errors of the library, the original as the cause', async () => {
     const db = FakeDatabase.create().configure(FILE).attach();
     await db.connect();
-    const original = fakeLibraryError('constraint', 'duplicate key', 'uq_name');
+    const original = fakeLibraryError('duplicate', 'duplicate key', 'uq_name');
     db.native.next = original;
     const error = await db.execute('INSERT').then(
       () => undefined,
       (e: unknown) => e,
     );
-    expect(error).toBeInstanceOf(SqlConstraintError);
-    expect((error as SqlConstraintError).params).toMatchObject({
+    expect(error).toBeInstanceOf(SqlDuplicateError);
+    expect((error as SqlDuplicateError).params).toMatchObject({
       database: 'main',
       op: 'execute',
       constraint: 'uq_name',
     });
-    expect((error as SqlConstraintError).$causes).toContain(original);
+    expect((error as SqlDuplicateError).$causes).toContain(original);
   });
 
   it('[3.4.4] a raised error keeps the message of the database', () => {
@@ -202,6 +205,18 @@ describe('[3.4] execute and errors', () => {
     expect(db.mapError(fakeLibraryError('other'))).toBeInstanceOf(SqlDatabaseError);
     const own = new SqlUnavailableError({ database: 'x', op: 'y' });
     expect(db.mapError(own)).toBe(own);
+  });
+
+  it('[3.4.6] a taken key is a conflict (409); a foreign key, check or not-null failure is 422', () => {
+    const db = FakeDatabase.create().configure(FILE).attach();
+    const taken = db.mapError(fakeLibraryError('duplicate', 'duplicate key', 'uq_name'));
+    const broken = db.mapError(fakeLibraryError('integrity', 'fk failed', 'fk_owner'));
+    expect(taken).toBeInstanceOf(SqlDuplicateError);
+    expect(taken).toBeInstanceOf(ConflictError);
+    expect(broken).toBeInstanceOf(SqlIntegrityError);
+    expect(broken).toBeInstanceOf(UnprocessableContentError);
+    expect(broken).not.toBeInstanceOf(ConflictError);
+    expect(broken.params).toMatchObject({ constraint: 'fk_owner' });
   });
 });
 
@@ -325,10 +340,8 @@ describe('[3.8] transactions, streams and batches', () => {
       'COMMIT',
     ]);
     db.native.calls.length = 0;
-    db.native.next = fakeLibraryError('constraint', 'dup');
-    await expect(db.transaction((tx) => tx.execute('INSERT 2'))).rejects.toThrow(
-      SqlConstraintError,
-    );
+    db.native.next = fakeLibraryError('duplicate', 'dup');
+    await expect(db.transaction((tx) => tx.execute('INSERT 2'))).rejects.toThrow(SqlDuplicateError);
     expect(db.native.calls.map((c) => c.sql)).toEqual(['BEGIN {}', 'INSERT 2', 'ROLLBACK']);
   });
 

@@ -1,8 +1,9 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { config, envSource } from '@leyyo/core';
+import { config, envSource, registry, Sealed } from '@leyyo/core';
 import {
   SqlAuthenticationError,
-  SqlConstraintError,
+  SqlDuplicateError,
+  SqlIntegrityError,
   SqlDatabaseError,
   SqlDeadlockError,
   SqlQueryError,
@@ -53,10 +54,10 @@ describe('[3.1] error mapping', () => {
   it('[3.1.1] maps the error numbers of the server', () => {
     const db = SqlMysql.create().configure(SQL).attach();
     const cases: [number, unknown][] = [
-      [1062, SqlConstraintError],
-      [1452, SqlConstraintError],
-      [1048, SqlConstraintError],
-      [3819, SqlConstraintError],
+      [1062, SqlDuplicateError],
+      [1452, SqlIntegrityError],
+      [1048, SqlIntegrityError],
+      [3819, SqlIntegrityError],
       [1213, SqlDeadlockError],
       [1045, SqlAuthenticationError],
       [1040, SqlUnavailableError],
@@ -103,6 +104,27 @@ describe('[3.1] error mapping', () => {
       .attach();
     await expect(db.connect()).rejects.toThrow(SqlUnavailableError);
     expect(db.isConnected).toBe(false);
+  });
+
+  it('[3.1.5] a taken key is SqlDuplicateError (409); the other constraints are SqlIntegrityError (422)', () => {
+    const db = SqlMysql.create().configure(SQL).attach();
+    for (const errno of [1022, 1062, 1586]) {
+      expect(db.mapError(mysqlError({ errno })), String(errno)).toBeInstanceOf(SqlDuplicateError);
+    }
+    for (const errno of [1216, 1217, 1451, 1452, 1048, 1364, 3819]) {
+      expect(db.mapError(mysqlError({ errno })), String(errno)).toBeInstanceOf(SqlIntegrityError);
+    }
+  });
+
+  it('[3.1.6] the connection fields are sealed (dsr.9.1); the tuning ones are not', () => {
+    const isSealed = (field: string): boolean =>
+      registry
+        .decoratorsOf(SqlMysqlConfig, { member: field })
+        .some((e) => e.def.isA(registry.get(Sealed)));
+    for (const field of ['host', 'port', 'database', 'user', 'password', 'ssl']) {
+      expect(isSealed(field), field).toBe(true);
+    }
+    expect(isSealed('connectTimeoutMs')).toBe(false);
   });
 });
 
@@ -152,7 +174,7 @@ describe.skipIf(!isSet)('[4.1] stream timeout', () => {
     }
   });
 
-  it('[4.1.2] a statement slower than the timeout fails with SqlUnavailableError', async () => {
+  it('[4.1.2] a statement slower than the timeout fails with SqlTimeoutError', async () => {
     const db = await open(200);
     try {
       const read = async (): Promise<void> => {
@@ -160,7 +182,7 @@ describe.skipIf(!isSet)('[4.1] stream timeout', () => {
           expect(row).toBeUndefined();
         }
       };
-      await expect(read()).rejects.toThrow(SqlUnavailableError);
+      await expect(read()).rejects.toThrow(SqlTimeoutError);
     } finally {
       await db.close();
     }

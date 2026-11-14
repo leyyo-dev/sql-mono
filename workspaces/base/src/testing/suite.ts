@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DeveloperError } from '@leyyo/core';
+import { ConflictError, DeveloperError, UnprocessableContentError } from '@leyyo/core';
 import {
-  SqlConstraintError,
+  SqlDuplicateError,
+  SqlIntegrityError,
   SqlQueryError,
   SqlUnavailableError,
   type SqlBase,
@@ -89,9 +90,9 @@ export function sqlSuite(file: number, target: SqlSuiteTarget): void {
   });
 
   describe(`[${n}.2] errors`, () => {
-    it(`[${n}.2.1] a duplicate key is SqlConstraintError`, async () => {
+    it(`[${n}.2.1] a duplicate key is SqlDuplicateError (409)`, async () => {
       await expect(db.execute(dialect.insert(table), dialect.params(1, 'again'))).rejects.toThrow(
-        SqlConstraintError,
+        SqlDuplicateError,
       );
     });
 
@@ -107,6 +108,16 @@ export function sqlSuite(file: number, target: SqlSuiteTarget): void {
       );
       expect(error).toBeInstanceOf(SqlQueryError);
       expect((error as SqlQueryError).params).toMatchObject({ database: db.name, op: 'execute' });
+    });
+
+    it(`[${n}.2.4] a NULL into a NOT NULL column is SqlIntegrityError (422), not a duplicate`, async () => {
+      // `name` is NOT NULL; the dialect's params pass the value through as it is.
+      const error = await db
+        .execute(dialect.insert(table), dialect.params(90, null as unknown as string))
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(SqlIntegrityError);
+      expect(error).toBeInstanceOf(UnprocessableContentError);
+      expect(error).not.toBeInstanceOf(ConflictError);
     });
   });
 
@@ -152,7 +163,7 @@ export function sqlSuite(file: number, target: SqlSuiteTarget): void {
           await tx.execute(dialect.insert(table), dialect.params(10, 'ten again'));
         })
         .catch((e: unknown) => e);
-      expect(failure).toBeInstanceOf(SqlConstraintError);
+      expect(failure).toBeInstanceOf(SqlDuplicateError);
       expect(await ids()).not.toContain(12);
     });
 
@@ -160,7 +171,7 @@ export function sqlSuite(file: number, target: SqlSuiteTarget): void {
       const sets = [20, 21, 22, 23, 24].map((id) => dialect.params(id, `n${String(id)}`));
       expect((await db.batch(dialect.insert(table), sets)).affected).toBe(5);
       const broken = [30, 31, 30].map((id) => dialect.params(id, `b${String(id)}`));
-      await expect(db.batch(dialect.insert(table), broken)).rejects.toThrow(SqlConstraintError);
+      await expect(db.batch(dialect.insert(table), broken)).rejects.toThrow(SqlDuplicateError);
       expect(await ids()).toEqual(expect.arrayContaining([20, 21, 22, 23, 24]));
       expect(await ids()).not.toContain(30);
     });

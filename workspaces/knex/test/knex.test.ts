@@ -1,8 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { config, DeveloperError, Injectable, logger, type ConfigSource } from '@leyyo/core';
+import {
+  config,
+  DeveloperError,
+  Injectable,
+  logger,
+  packageGuard,
+  type ConfigSource,
+} from '@leyyo/core';
 import {
   SqlBase,
-  SqlConstraintError,
+  SqlDuplicateError,
   SqlRaisedError,
   SqlSetup,
   sqls,
@@ -22,6 +29,7 @@ import {
 } from '@leyyo/sql-knex';
 import { SqlSqlite } from '@leyyo/sql-sqlite';
 import type { Knex } from 'knex';
+import { attachHere, createHere } from './fixtures/attacher.ts';
 
 // The types the tests register, as a package registers its own.
 declare module '@leyyo/sql-knex' {
@@ -327,7 +335,7 @@ describe('[2.2] execute on SQLite', () => {
     await new SqlKnexHost().resolve();
     await kx.execute(kx.native.raw('CREATE TABLE t (id INTEGER PRIMARY KEY)'));
     await kx.execute(kx.native('t').insert({ id: 1 }));
-    await expect(kx.execute(kx.native('t').insert({ id: 1 }))).rejects.toThrow(SqlConstraintError);
+    await expect(kx.execute(kx.native('t').insert({ id: 1 }))).rejects.toThrow(SqlDuplicateError);
   });
 });
 
@@ -494,7 +502,7 @@ for (const server of SERVERS) {
             await tx(table).insert({ id: 1 });
           })
           .catch((e: unknown) => e);
-        expect(kx.database.mapError(failed)).toBeInstanceOf(SqlConstraintError);
+        expect(kx.database.mapError(failed)).toBeInstanceOf(SqlDuplicateError);
         // Knex streams on PostgreSQL only with pg-query-stream, which the package does not install.
         const query = k(table).select('id').orderBy('id');
         const rows: unknown[] = [];
@@ -564,5 +572,27 @@ describe('[2.6] await on SQLite', () => {
       { active: 0, at: at.valueOf(), note: 'two' },
     ]);
     expect(await k('t').del()).toBe(2);
+  });
+});
+
+describe('[2.7] only the application attaches (prv.6.5, prv.6.6)', () => {
+  afterEach(() => {
+    packageGuard.$testReset('@test/knex-attacher');
+  });
+
+  it('[2.7.1] a knex created or attached by the code of another package is refused; the application may', () => {
+    packageGuard.register(
+      '@test/knex-attacher',
+      new URL('./fixtures/attacher.ts', import.meta.url).href,
+    );
+    expect(() => createHere('from-lib')).toThrow(
+      expect.objectContaining({ code: 'leyyo.core.pool.attach-from-package' }),
+    );
+    knexes.$testReset();
+    expect(() => attachHere(SqlKnex.create('lent').configure('sqlite', FILE))).toThrow(
+      expect.objectContaining({ code: 'leyyo.core.pool.attach-from-package' }),
+    );
+    knexes.$testReset();
+    expect(SqlKnex.create('own').configure('sqlite', FILE).attach().name).toBe('own');
   });
 });

@@ -4,6 +4,7 @@ import {
   ErrorDef,
   GatewayTimeoutError,
   ServiceUnavailableError,
+  UnprocessableContentError,
 } from '@leyyo/core';
 
 /**
@@ -36,12 +37,25 @@ export class SqlAuthenticationError extends BaseError {}
 })
 export class SqlTimeoutError extends GatewayTimeoutError {}
 
-/** A unique, foreign key, not-null or check constraint failed. */
+/**
+ * A unique constraint or a primary key failed: the row is there already (409). The `constraint`
+ * param names it when the library tells it.
+ */
+@ErrorDef({
+  message: 'SQL database {{database}} rejected the statement: the key is taken ({{op}})',
+  fqn: 'leyyo.sql.SqlDuplicateError',
+})
+export class SqlDuplicateError extends ConflictError {}
+
+/**
+ * A foreign key, check or not-null constraint failed: the data breaks a rule of the schema (422).
+ * The `constraint` param names it when the library tells it.
+ */
 @ErrorDef({
   message: 'SQL database {{database}} rejected the statement: a constraint failed ({{op}})',
-  fqn: 'leyyo.sql.SqlConstraintError',
+  fqn: 'leyyo.sql.SqlIntegrityError',
 })
-export class SqlConstraintError extends ConflictError {}
+export class SqlIntegrityError extends UnprocessableContentError {}
 
 /** A deadlock or a serialization failure; retrying may help. */
 @ErrorDef({
@@ -76,7 +90,8 @@ export type SqlErrorClass =
   | typeof SqlUnavailableError
   | typeof SqlAuthenticationError
   | typeof SqlTimeoutError
-  | typeof SqlConstraintError
+  | typeof SqlDuplicateError
+  | typeof SqlIntegrityError
   | typeof SqlDeadlockError
   | typeof SqlRaisedError
   | typeof SqlQueryError

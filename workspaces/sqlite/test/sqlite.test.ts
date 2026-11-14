@@ -1,8 +1,17 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { config } from '@leyyo/core';
-import { SqlHost, SqlRaisedError, sqls, SqlTimeoutError, SqlUnavailableError } from '@leyyo/sql';
+import { config, packageGuard, registry, Sealed } from '@leyyo/core';
+import {
+  SqlDuplicateError,
+  SqlHost,
+  SqlIntegrityError,
+  SqlRaisedError,
+  sqls,
+  SqlTimeoutError,
+  SqlUnavailableError,
+} from '@leyyo/sql';
 import { sqlSuite } from '@leyyo/sql/testing';
-import { SQL_SQLITE_CONFIG, SqlSqlite } from '@leyyo/sql-sqlite';
+import { SQL_SQLITE_CONFIG, SqlSqlite, SqlSqliteConfig } from '@leyyo/sql-sqlite';
+import { attachHere, createHere } from './fixtures/attacher.ts';
 
 // SQLite runs in memory, so the shared suite always runs.
 sqlSuite(2, {
@@ -125,5 +134,60 @@ describe('[3.1] SQLite', () => {
     expect(db.mapError(sqliteError(5))).toBeInstanceOf(SqlTimeoutError);
     expect(db.mapError(sqliteError(6))).toBeInstanceOf(SqlTimeoutError);
     expect(db.mapError(sqliteError(14))).toBeInstanceOf(SqlUnavailableError);
+  });
+
+  it('[3.1.8] a taken key is SqlDuplicateError (409); a foreign key, check or NOT NULL is SqlIntegrityError (422)', async () => {
+    const db = SqlSqlite.create('keys').configure({ file: ':memory:' }).attach();
+    await db.connect();
+    await db.execute('CREATE TABLE p (id INTEGER PRIMARY KEY)');
+    await db.execute(
+      'CREATE TABLE c (id INTEGER PRIMARY KEY, pid INTEGER REFERENCES p (id), ' +
+        'n INTEGER CHECK (n > 0), u TEXT UNIQUE, v TEXT NOT NULL)',
+    );
+    await db.execute('INSERT INTO p (id) VALUES (1)');
+    await db.execute("INSERT INTO c (id, pid, n, u, v) VALUES (1, 1, 1, 'a', 'x')");
+    const fail = (sql: string): Promise<unknown> => db.execute(sql).catch((e: unknown) => e);
+    expect(await fail("INSERT INTO c (id, v) VALUES (1, 'x')")).toBeInstanceOf(SqlDuplicateError);
+    expect(await fail("INSERT INTO c (id, u, v) VALUES (2, 'a', 'x')")).toBeInstanceOf(
+      SqlDuplicateError,
+    );
+    expect(await fail("INSERT INTO c (id, pid, v) VALUES (3, 9, 'x')")).toBeInstanceOf(
+      SqlIntegrityError,
+    );
+    expect(await fail("INSERT INTO c (id, n, v) VALUES (4, 0, 'x')")).toBeInstanceOf(
+      SqlIntegrityError,
+    );
+    expect(await fail('INSERT INTO c (id) VALUES (5)')).toBeInstanceOf(SqlIntegrityError);
+    await db.close();
+  });
+
+  it('[3.1.9] the connection fields are sealed (dsr.9.1)', () => {
+    const isSealed = (field: string): boolean =>
+      registry
+        .decoratorsOf(SqlSqliteConfig, { member: field })
+        .some((e) => e.def.isA(registry.get(Sealed)));
+    for (const field of ['file', 'isReadOnly']) {
+      expect(isSealed(field), field).toBe(true);
+    }
+  });
+
+  it('[3.1.10] a connection created or attached by the code of another package is refused; the application may', () => {
+    packageGuard.register(
+      '@test/sql-attacher',
+      new URL('./fixtures/attacher.ts', import.meta.url).href,
+    );
+    try {
+      expect(() => createHere('from-lib')).toThrow(
+        expect.objectContaining({ code: 'leyyo.core.pool.attach-from-package' }),
+      );
+      sqls.$testReset();
+      expect(() => attachHere(SqlSqlite.create('lent').configure({ file: ':memory:' }))).toThrow(
+        expect.objectContaining({ code: 'leyyo.core.pool.attach-from-package' }),
+      );
+      sqls.$testReset();
+      expect(SqlSqlite.create('own').configure({ file: ':memory:' }).attach().name).toBe('own');
+    } finally {
+      packageGuard.$testReset('@test/sql-attacher');
+    }
   });
 });

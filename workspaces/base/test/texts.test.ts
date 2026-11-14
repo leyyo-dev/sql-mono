@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   SqlAuthenticationError,
-  SqlConstraintError,
   SqlDatabaseError,
   SqlDeadlockError,
+  SqlDuplicateError,
+  SqlIntegrityError,
   SqlIsolationItems,
   SqlQueryError,
   SqlRaisedError,
@@ -20,9 +21,10 @@ describe('[2.1] en texts', () => {
     const errors = texts['leyyo.sql.error'] ?? {};
     const classes = [
       SqlAuthenticationError,
-      SqlConstraintError,
       SqlDatabaseError,
       SqlDeadlockError,
+      SqlDuplicateError,
+      SqlIntegrityError,
       SqlQueryError,
       SqlRaisedError,
       SqlTimeoutError,

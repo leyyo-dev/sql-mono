@@ -2,7 +2,8 @@ import { DeveloperError, logger } from '@leyyo/core';
 import {
   SqlAuthenticationError,
   SqlBase,
-  SqlConstraintError,
+  SqlDuplicateError,
+  SqlIntegrityError,
   SqlDeadlockError,
   SqlQueryError,
   SqlRaisedError,
@@ -124,15 +125,15 @@ const instantClient = new InstantClientLoader();
 
 /** Error numbers of Oracle (`ORA-nnnnn`). */
 const ERROR_NUMS: Readonly<Record<number, SqlErrorClass>> = {
-  // unique, check, foreign key (parent missing, child found), NULL into or updated to NOT NULL,
-  // a unique index the rows already break (its message names no index)
-  1: SqlConstraintError,
-  2290: SqlConstraintError,
-  2291: SqlConstraintError,
-  2292: SqlConstraintError,
-  1400: SqlConstraintError,
-  1407: SqlConstraintError,
-  1452: SqlConstraintError,
+  // unique, a unique index the rows already break (its message names no index)
+  1: SqlDuplicateError,
+  1452: SqlDuplicateError,
+  // check, foreign key (parent missing, child found), NULL into or updated to NOT NULL
+  2290: SqlIntegrityError,
+  2291: SqlIntegrityError,
+  2292: SqlIntegrityError,
+  1400: SqlIntegrityError,
+  1407: SqlIntegrityError,
   // deadlock, serialization failure
   60: SqlDeadlockError,
   8177: SqlDeadlockError,
@@ -401,7 +402,7 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
   }
 
   protected override constraintOf(e: unknown): string | undefined {
-    if (!(e instanceof Error) || this.errorClassOf(e) !== SqlConstraintError) {
+    if (!(e instanceof Error) || !this.isConstraintFailure(e)) {
       return undefined;
     }
     return CONSTRAINT.exec(e.message)?.[1];

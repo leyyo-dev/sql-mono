@@ -1,8 +1,9 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { config, DeveloperError, envSource } from '@leyyo/core';
+import { config, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
 import {
   SqlAuthenticationError,
-  SqlConstraintError,
+  SqlDuplicateError,
+  SqlIntegrityError,
   SqlDatabaseError,
   SqlDeadlockError,
   SqlQueryError,
@@ -54,8 +55,8 @@ describe('[3.1] error mapping', () => {
   it('[3.1.1] maps SQLSTATE codes and their classes', () => {
     const db = SqlPostgres.create().configure(SQL).attach();
     const cases: [string, unknown][] = [
-      ['23505', SqlConstraintError],
-      ['23503', SqlConstraintError],
+      ['23505', SqlDuplicateError],
+      ['23503', SqlIntegrityError],
       ['40P01', SqlDeadlockError],
       ['40001', SqlDeadlockError],
       ['28P01', SqlAuthenticationError],
@@ -98,6 +99,27 @@ describe('[3.1] error mapping', () => {
       .attach();
     await expect(db.connect()).rejects.toThrow(SqlUnavailableError);
     expect(db.isConnected).toBe(false);
+  });
+
+  it('[3.1.5] a taken key is SqlDuplicateError (409); the other constraints are SqlIntegrityError (422)', () => {
+    const db = SqlPostgres.create().configure(SQL).attach();
+    for (const code of ['23505', '23P01']) {
+      expect(db.mapError(pgError({ code })), code).toBeInstanceOf(SqlDuplicateError);
+    }
+    for (const code of ['23502', '23503', '23514', '23001', '23000']) {
+      expect(db.mapError(pgError({ code })), code).toBeInstanceOf(SqlIntegrityError);
+    }
+  });
+
+  it('[3.1.6] the connection fields are sealed (dsr.9.1); the tuning ones are not', () => {
+    const isSealed = (field: string): boolean =>
+      registry
+        .decoratorsOf(SqlPostgresConfig, { member: field })
+        .some((e) => e.def.isA(registry.get(Sealed)));
+    for (const field of ['host', 'port', 'database', 'user', 'password', 'ssl']) {
+      expect(isSealed(field), field).toBe(true);
+    }
+    expect(isSealed('connectTimeoutMs')).toBe(false);
   });
 });
 

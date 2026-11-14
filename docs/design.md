@@ -202,16 +202,17 @@ Each driver has a mapper from its library's errors to these classes; the origina
 `cause`. No class carries a code (`err.1.1`): SQLSTATE, `errno` and the like stay inside the
 `cause`.
 
-| Class                    | Extends                   | When                                                                                                                                     |
-| ------------------------ | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `SqlUnavailableError`    | `ServiceUnavailableError` | the server cannot be reached, the connection broke, the pool had no free connection in time; the only class that marks a connection down |
-| `SqlTimeoutError`        | `GatewayTimeoutError`     | one statement did not finish in time: the statement timeout, a lock or a busy file waited for too long                                   |
-| `SqlAuthenticationError` | `BaseError`               | the server refused the user or the password, or a right; a problem of the setup (500)                                                    |
-| `SqlConstraintError`     | `ConflictError`           | a unique, foreign key, not-null or check constraint failed                                                                               |
-| `SqlDeadlockError`       | `ConflictError`           | a deadlock or a serialization failure; retrying may help                                                                                 |
-| `SqlRaisedError`         | `BaseError`               | the database code raised an error on purpose (`RAISE`, `SIGNAL`, `THROW`, `RAISE_APPLICATION_ERROR`); the message is the database's      |
-| `SqlQueryError`          | `BaseError`               | the statement is wrong: syntax, unknown table or column, wrong types                                                                     |
-| `SqlDatabaseError`       | `BaseError`               | any other failure of the database or its library                                                                                         |
+| Class                    | Extends                     | When                                                                                                                                     |
+| ------------------------ | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `SqlUnavailableError`    | `ServiceUnavailableError`   | the server cannot be reached, the connection broke, the pool had no free connection in time; the only class that marks a connection down |
+| `SqlTimeoutError`        | `GatewayTimeoutError`       | one statement did not finish in time: the statement timeout, a lock or a busy file waited for too long                                   |
+| `SqlAuthenticationError` | `BaseError`                 | the server refused the user or the password, or a right; a problem of the setup (500)                                                    |
+| `SqlDuplicateError`      | `ConflictError`             | a unique constraint or a primary key failed: the row is there already (409)                                                              |
+| `SqlIntegrityError`      | `UnprocessableContentError` | a foreign key, check or not-null constraint failed: the data breaks a rule of the schema (422)                                           |
+| `SqlDeadlockError`       | `ConflictError`             | a deadlock or a serialization failure; retrying may help                                                                                 |
+| `SqlRaisedError`         | `BaseError`                 | the database code raised an error on purpose (`RAISE`, `SIGNAL`, `THROW`, `RAISE_APPLICATION_ERROR`); the message is the database's      |
+| `SqlQueryError`          | `BaseError`                 | the statement is wrong: syntax, unknown table or column, wrong types                                                                     |
+| `SqlDatabaseError`       | `BaseError`                 | any other failure of the database or its library                                                                                         |
 
 - Params: `database` (the connection name), `op` (`execute`, `connect`, `close` or what the caller
   gives `mapError`), and for constraints `constraint` when the library tells it. Never the SQL
@@ -269,6 +270,21 @@ Taken on 2026-11-01:
    and the one SQLite database, held in the driver's own queue (`SqlSqlite.lease()`) through a
    knex client of our own over `node:sqlite` (knex's SQLite dialect, better-sqlite3's client with
    `_query` on `node:sqlite`). Every type now runs `await`, transactions and streams.
+10. **Constraint classes** (2026-11-14). A failed constraint is two classes, since a different
+    status is a different class (`err.1.2`): `SqlDuplicateError` (409) for a unique constraint, a
+    primary key (and PostgreSQL's exclusion constraint, a row that overlaps one there), and
+    `SqlIntegrityError` (422) for a foreign key, check or not-null constraint. `SqlConstraintError`
+    is gone; every driver maps its codes to the two.
+11. **Shared layer code** (2026-11-14, `mon.3.11`). The setup, the item base, the type registry
+    and the pool of the virtual layers live in `layer.ts` of `@leyyo/sql`; knex and Kysely keep
+    their library code, their entries, their spec (names and the factories of their developer
+    errors, with literal keys) and their host and inject decorator, which the lifecycle and the
+    build read from the class they are written on.
+    Every package registers its guard with `import.meta.url`, so `attachGuard` refuses a
+    connection, knex or Kysely instance created or attached by another package's code; the
+    connections a layer builds for itself are created inside `sqlBuildScope` and are no attach.
+12. **Sealed connection fields** (2026-11-14, `dsr.9.1`). The connection fields of the drivers'
+    configs are `@Sealed()`; the pool and the timeouts are not.
 
 ## 12. Knex
 
@@ -290,6 +306,8 @@ await kx.execute(kx.native('users').where({ id: 7 }).update({ name: 'Ada' })); /
   with it through `SqlSetup.$leyyo.build()`, outside `sqls`; the knex opens it and closes it at
   shutdown. An attached connection of the same driver with the same parameters (deep-equal
   options, no `.native(...)`) is shared instead (`dsr.5.5`); two of them stop the start.
+- The setup, the item base, the registry and the pool are the shared classes of `layer.ts` in
+  `@leyyo/sql` (decision 11); Kysely is built on them the same way.
 - The types are in a registry, `sqlKnexTypes`: the drivers of this repository are there from the
   start; another package registers its own (leyyo/newsql-mono's `cockroachdb`, `yugabytedb`,
   `tidb`) and adds their options to `SqlKnexTypes`. Each entry gives the knex client, whether knex

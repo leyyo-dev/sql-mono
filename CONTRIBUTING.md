@@ -39,6 +39,15 @@ standard TC39 decorators, `@leyyo/core` imported first.
   without a name, `@InjectSql`), and `SqlHost` reads the config and opens and closes the
   connections with the lifecycle.
 - A driver maps the errors of its library to the error classes of `@leyyo/sql` in `errorClassOf`.
+  A taken key (unique, primary key) is `SqlDuplicateError` (409); a foreign key, check or
+  not-null failure `SqlIntegrityError` (422).
+- The connection fields of a driver's config (host, port, database, user, password, SSL, a file
+  and the like) are `@Sealed()` (`dsr.9.1`); the pool, the timeouts and other tuning are not.
+- The virtual layers (`@leyyo/sql-knex`, `@leyyo/sql-kysely`) build on `layer.ts` of `@leyyo/sql`
+  (`mon.3.11`): `SqlLayerSetup`, `SqlLayerItemBase`, `SqlLayerTypeRegistry` and `SqlLayerPool`,
+  given the layer's `SqlLayerSpec` (`src/spec.ts`: its names and the factories of its developer
+  errors, each with a literal key). A layer keeps its library code, its type entries, its host and
+  its inject decorator.
 - Hooks (`docs/hooks.md` of leyyo/common-mono): `sqls.hook(...)` adds to the `HookSet<SqlHook>` of
   `src/hooks.ts`; `SqlBase.connect()` sends `opened` through `sourceHookTool` after the open and
   `close()` sends `closed`, so every driver (NewSQL ones included) reports without code of its
@@ -51,7 +60,10 @@ standard TC39 decorators, `@leyyo/core` imported first.
   area's; `sourceHookTool` decides and builds nothing when no hook would take the event. Tests
   that use `sourceHooks` reset it with `sourceHooks.$testReset()`.
 - Every package registers itself with `packageGuard` in `src/guard.ts`, the first import of its
-  `index.ts`.
+  `index.ts`, with `import.meta.url`: `attachGuard` and the `where` of developer errors know the
+  package's frames only then, so a connection created or attached by another package's code is
+  refused. A connection a virtual layer builds for itself (`build()`, outside `sqls`) is no attach:
+  `layer.ts` creates its setup inside `sqlBuildScope` (internal to `@leyyo/sql`).
 - Error texts live in `src/assets/i18n/en.json` (the leyyo `txt` rule); a test checks them.
 
 ## Tests

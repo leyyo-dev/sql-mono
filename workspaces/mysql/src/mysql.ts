@@ -7,9 +7,10 @@ import {
   SqlQueryError,
   SqlRaisedError,
   SqlSetup,
+  SqlTimeoutError,
   SqlUnavailableError,
+  SQL_ISOLATION_LEVELS,
   type SqlErrorClass,
-  type SqlIsolation,
   type SqlNativeTransaction,
   type SqlParams,
   type SqlResult,
@@ -18,6 +19,7 @@ import {
 } from '@leyyo/sql';
 import mysql from 'mysql2/promise';
 import type { Pool, PoolConnection, PoolOptions, QueryOptions } from 'mysql2/promise';
+import type { Readable } from 'node:stream';
 import { SqlMysqlConfig, type SqlMysqlOptions } from './config/mysql.config.ts';
 
 /**
@@ -52,12 +54,13 @@ const ERRNOS: Readonly<Record<number, SqlErrorClass>> = {
   1698: SqlAuthenticationError,
   // ER_SIGNAL_EXCEPTION: SIGNAL SQLSTATE '45000'
   1644: SqlRaisedError,
-  // ER_CON_COUNT_ERROR, ER_SERVER_SHUTDOWN, ER_QUERY_INTERRUPTED, ER_QUERY_TIMEOUT, client codes
-  // of a lost or refused connection
+  // ER_QUERY_TIMEOUT: max_execution_time
+  3024: SqlTimeoutError,
+  // ER_CON_COUNT_ERROR, ER_SERVER_SHUTDOWN, ER_QUERY_INTERRUPTED, client codes of a lost or
+  // refused connection
   1040: SqlUnavailableError,
   1053: SqlUnavailableError,
   1317: SqlUnavailableError,
-  3024: SqlUnavailableError,
   2002: SqlUnavailableError,
   2003: SqlUnavailableError,
   2006: SqlUnavailableError,
@@ -79,17 +82,8 @@ const ERRNOS: Readonly<Record<number, SqlErrorClass>> = {
   1305: SqlQueryError,
 };
 
-/** Error codes of Node.js sockets and of mysql2 for a connection that broke. */
-const NETWORK_CODES = new Set([
-  'ECONNREFUSED',
-  'ECONNRESET',
-  'ENOTFOUND',
-  'EHOSTUNREACH',
-  'ETIMEDOUT',
-  'EPIPE',
-  'PROTOCOL_CONNECTION_LOST',
-  'PROTOCOL_SEQUENCE_TIMEOUT',
-]);
+/** The code of mysql2 for a connection that broke; the socket codes are the base's. */
+const CONNECTION_LOST = 'PROTOCOL_CONNECTION_LOST';
 
 /** Where MySQL names the constraint in its message. */
 const CONSTRAINT_MESSAGES = [
@@ -98,17 +92,9 @@ const CONSTRAINT_MESSAGES = [
   /Check constraint '([^']+)'/,
 ];
 
-/** The isolation levels as MySQL writes them. */
-const ISOLATION: Readonly<Record<SqlIsolation, string>> = {
-  'read-uncommitted': 'READ UNCOMMITTED',
-  'read-committed': 'READ COMMITTED',
-  'repeatable-read': 'REPEATABLE READ',
-  serializable: 'SERIALIZABLE',
-};
-
 /** The callback connection under a pool connection of mysql2, whose queries stream rows. */
 interface CoreConnection {
-  query(options: QueryOptions, values?: unknown[]): { stream(): AsyncIterable<unknown> };
+  query(options: QueryOptions, values?: unknown[]): { stream(): Readable };
 }
 
 /**
@@ -170,7 +156,9 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
     const connection = await native.getConnection();
     try {
       if (options.isolation !== undefined) {
-        await connection.query(`SET TRANSACTION ISOLATION LEVEL ${ISOLATION[options.isolation]}`);
+        await connection.query(
+          `SET TRANSACTION ISOLATION LEVEL ${SQL_ISOLATION_LEVELS[options.isolation]}`,
+        );
       }
       await connection.query(
         options.isReadOnly === undefined
@@ -202,7 +190,9 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
 
   /**
    * The rows as they come, on a connection of its own; a stream broken off ends that connection,
-   * whose unread rows would block it.
+   * whose unread rows would block it. The statement timeout runs until the statement answers (its
+   * columns, or its end), never while the reader takes the rows: mysql2's own `timeout` would
+   * count the reader's time too.
    * @yields {R} Each row.
    */
   protected override async *streamRows<R>(
@@ -212,25 +202,31 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
   ): AsyncGenerator<R> {
     const connection = await native.getConnection();
     let isRead = false;
+    let timer: NodeJS.Timeout | undefined;
     try {
       const core = (connection as PoolConnection & { connection: CoreConnection }).connection;
-      const rows = core.query(this._statementOf(sql), params as unknown[] | undefined).stream();
+      const rows = core.query({ sql }, params as unknown[] | undefined).stream();
+      if (this._timeoutMs !== undefined) {
+        timer = setTimeout(() => {
+          rows.destroy(new SqlTimeoutError({ database: this.name, op: 'stream' }));
+        }, this._timeoutMs);
+        const answered = (): void => {
+          clearTimeout(timer);
+        };
+        rows.once('fields', answered).once('end', answered).once('error', answered);
+      }
       for await (const row of rows) {
         yield row as R;
       }
       isRead = true;
     } finally {
+      clearTimeout(timer);
       if (isRead) {
         connection.release();
       } else {
         connection.destroy();
       }
     }
-  }
-
-  /** The options of a statement: its text and the statement timeout. */
-  private _statementOf(sql: string): QueryOptions {
-    return { sql, ...(this._timeoutMs === undefined ? {} : { timeout: this._timeoutMs }) };
   }
 
   /** One statement on the pool or on a connection of it. */
@@ -253,12 +249,16 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
   }
 
   protected errorClassOf(e: unknown): SqlErrorClass | undefined {
-    const errno = this._fieldOf(e, 'errno');
+    const errno = this.fieldOf(e, 'errno');
     if (typeof errno === 'number' && ERRNOS[errno] !== undefined) {
       return ERRNOS[errno];
     }
-    const code = this._fieldOf(e, 'code');
-    if (typeof code === 'string' && NETWORK_CODES.has(code)) {
+    const code = this.fieldOf(e, 'code');
+    if (code === 'PROTOCOL_SEQUENCE_TIMEOUT') {
+      // mysql2's own `timeout` of a statement
+      return SqlTimeoutError;
+    }
+    if (this.isNetworkCode(code) || code === CONNECTION_LOST) {
       return SqlUnavailableError;
     }
     return undefined;
@@ -306,12 +306,5 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
       delete config.ssl;
     }
     return config;
-  }
-
-  /** A field of a mysql2 error. */
-  private _fieldOf(e: unknown, field: 'errno' | 'code'): unknown {
-    return typeof e === 'object' && e !== null && field in e
-      ? (e as Record<string, unknown>)[field]
-      : undefined;
   }
 }

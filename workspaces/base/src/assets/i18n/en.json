@@ -1,11 +1,18 @@
 {
   "leyyo.sql.error": {
     "SqlUnavailableError": "SQL database {{database}} is unavailable ({{op}})",
-    "SqlAuthenticationError": "SQL database {{database}} refused the credentials ({{op}})",
+    "SqlAuthenticationError": "SQL database {{database}} refused the credentials or a right ({{op}})",
+    "SqlTimeoutError": "SQL database {{database}} did not finish the statement in time ({{op}})",
     "SqlConstraintError": "SQL database {{database}} rejected the statement: a constraint failed ({{op}})",
     "SqlDeadlockError": "SQL database {{database}} stopped the statement for a deadlock ({{op}})",
     "SqlRaisedError": "SQL database {{database}} raised an error ({{op}})",
     "SqlQueryError": "SQL database {{database}} could not run the statement ({{op}})",
     "SqlDatabaseError": "SQL database {{database}} failed ({{op}})"
+  },
+  "leyyo.sql.SqlIsolation": {
+    "read-uncommitted": "Read uncommitted",
+    "read-committed": "Read committed",
+    "repeatable-read": "Repeatable read",
+    "serializable": "Serializable"
   }
 }

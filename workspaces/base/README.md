@@ -81,9 +81,11 @@ after `.attach()`.
 | `mapError(e, op?)`                          | turns an error of `native` into the classes below                           |
 | `sqls.get(name?)`, `sqls.get(Class, name?)` | the connection of a name (`main` without one), typed by its class           |
 
-Errors: `SqlUnavailableError` and `SqlAuthenticationError` (503), `SqlConstraintError` and
-`SqlDeadlockError` (409), `SqlRaisedError` (the database's own message), `SqlQueryError` and
-`SqlDatabaseError` for anything else. The original error is the cause.
+Errors: `SqlUnavailableError` (503), `SqlTimeoutError` (504: a statement timeout, a lock or a
+busy file waited for too long), `SqlConstraintError` and `SqlDeadlockError` (409),
+`SqlAuthenticationError` (500: refused credentials or rights, a problem of the setup),
+`SqlRaisedError` (the database's own message), `SqlQueryError` and `SqlDatabaseError` for anything
+else. The original error is the cause.
 
 ```ts
 const total = await db.transaction(
@@ -99,7 +101,9 @@ await db.batch('INSERT INTO tags (id, name) VALUES ($1, $2)', tags.map((t) => [t
 ```
 
 - `transaction` runs `work` on one connection of the pool: committed when it ends, rolled back
-  when it throws, which it throws again; a statement after the work ended is a developer error
+  when it throws, which it throws again as it is (an error of the work's own code is never
+  mapped to a SQL error class); a COMMIT the database refuses (PostgreSQL answers ROLLBACK for a
+  transaction a failed statement aborted) throws too; a statement after the work ended is a developer error
   (`leyyo.sql.transaction-ended`). `isolation` (`SqlIsolation`: `read-uncommitted`,
   `read-committed`, `repeatable-read`, `serializable`) and `isReadOnly` are the database's own;
   one it has not is a developer error (`leyyo.sql.unsupported-transaction`: SQL Server has no
@@ -112,7 +116,9 @@ await db.batch('INSERT INTO tags (id, name) VALUES ($1, $2)', tags.map((t) => [t
   (whole on MySQL and SQL Server, whose connection runs one statement at a time).
 - `batch` runs in a transaction of its own (or the one it is in): Oracle with `executeMany`, the
   others one set after another.
-- SQLite has one connection: a transaction or a stream holds it, and other statements wait.
+- SQLite has one connection: a transaction or a stream holds it, and other statements wait. A
+  statement of the connection itself (not of `tx`) inside the work of its own transaction would
+  wait forever; it is a developer error (`leyyo.sql.sqlite.statement-in-transaction`).
 
 `@leyyo/sql/testing` has `sqlSuite`, the tests every driver passes. A driver's config uses
 `SqlPoolConfig` for its `pool` fields.
@@ -128,22 +134,25 @@ SqlPostgres.named('reports').configure(SQL_POSTGRES_CONFIG).optional();
 
 When it cannot open, it is logged once as down (`connections` of `@leyyo/core`) and tried again in
 the background; its statements fail at once with `SqlUnavailableError` until it is back, logged
-once too. A statement that fails with `SqlUnavailableError` (or `SqlAuthenticationError`) marks it
-down the same way. Its health check shows `required: false`, and `usedBy` lists the classes that
+once too. A statement that fails with `SqlUnavailableError` marks it down the same way; no other
+class does (a timeout or a refused right fails only that statement). Its health check shows `required: false`, and `usedBy` lists the classes that
 inject it (`@InjectSql`).
 
 ## Health and metrics
 
 When the application has imported `@leyyo/app-infra`, `SqlHost` gives every connection a
-non-critical health check, `sql-<name>` (`ping`), and `sqlMetrics` measures the statements of
-`execute` on the metrics endpoint:
+non-critical health check, `sql-<name>` (`ping`), and `sqlMetrics` measures the statements on
+the metrics endpoint:
 
 | Metric                       | Labels                 |
 | ---------------------------- | ---------------------- |
 | `sql_queries_total`          | `connection`, `result` |
 | `sql_query_duration_seconds` | `connection`           |
 
-`result` is `ok` or `error`. `ping` is not measured, and the SQL text never becomes a label.
+`result` is `ok` or `error`. Every statement counts once: one of `execute` or of a transaction, a
+stream (timed until its last row is read; a reader that stops early ends it `ok`) and a `batch`,
+whether the driver sends its sets at once (Oracle's `executeMany`) or one after the other. `ping`
+is not measured, and the SQL text never becomes a label.
 Without `@leyyo/app-infra` nothing is measured.
 
 ## Hooks
@@ -179,6 +188,19 @@ takes its events anyway, and its own hooks are skipped then. `.hook(...)` may be
 times on a setup, each call adding a hook. The precedence is in section 1.1 of `docs/hooks.md` of
 leyyo/common-mono.
 
+## For drivers and virtual layers
+
+What the drivers and the layers of this repository share lives here, so each keeps only what is
+its own:
+
+- `SqlBase` gives drivers `fieldOf(e, field)` (a field of a library error) and
+  `isNetworkCode(code)` (the socket codes of Node.js that mean a lost or refused connection);
+  `SQL_ISOLATION_LEVELS` is the isolation levels as the SQL standard writes them.
+- `SqlLayerPool` is the pool of a virtual layer (`@leyyo/sql-knex`, `@leyyo/sql-kysely`), with the
+  layer's own `not-found` and `duplicate-name` errors; `sqlLayerConnections.resolve(driver, ...)`
+  shares an attached connection with the same parameters or opens one of the layer's own
+  (`{layer}-{name}`).
+
 <!-- lists:start -->
 
 ## Environment variables
@@ -191,12 +213,13 @@ The error classes the package defines.
 
 | Error                    | Extends                   | Message                                                                        |
 | ------------------------ | ------------------------- | ------------------------------------------------------------------------------ |
-| `SqlAuthenticationError` | `ServiceUnavailableError` | SQL database {{database}} refused the credentials ({{op}})                     |
+| `SqlAuthenticationError` | `BaseError`               | SQL database {{database}} refused the credentials or a right ({{op}})          |
 | `SqlConstraintError`     | `ConflictError`           | SQL database {{database}} rejected the statement: a constraint failed ({{op}}) |
 | `SqlDatabaseError`       | `BaseError`               | SQL database {{database}} failed ({{op}})                                      |
 | `SqlDeadlockError`       | `ConflictError`           | SQL database {{database}} stopped the statement for a deadlock ({{op}})        |
 | `SqlQueryError`          | `BaseError`               | SQL database {{database}} could not run the statement ({{op}})                 |
 | `SqlRaisedError`         | `BaseError`               | SQL database {{database}} raised an error ({{op}})                             |
+| `SqlTimeoutError`        | `GatewayTimeoutError`     | SQL database {{database}} did not finish the statement in time ({{op}})        |
 | `SqlUnavailableError`    | `ServiceUnavailableError` | SQL database {{database}} is unavailable ({{op}})                              |
 
 ## Developer error codes

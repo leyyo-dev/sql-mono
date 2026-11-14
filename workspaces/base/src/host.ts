@@ -1,6 +1,7 @@
 import {
   connections,
   Injectable,
+  logger,
   type Connection,
   OnBootstrap,
   OnShutdown,
@@ -45,11 +46,22 @@ export class SqlHost {
     await this._attachInfra();
   }
 
-  /** Closes every connection; one that fails to close does not keep the others open. */
+  /**
+   * Closes every connection; one that fails to close does not keep the others open, and its error
+   * is logged.
+   */
   @OnShutdown()
   async close(): Promise<void> {
     connections.stop('sql');
-    await Promise.allSettled(databasePool.list().map((d) => d.close()));
+    const list = databasePool.list();
+    const results = await Promise.allSettled(list.map((d) => d.close()));
+    results.forEach((r, index) => {
+      if (r.status === 'rejected') {
+        logger
+          .named(this)
+          .error('A SQL connection failed to close', r.reason, { database: list[index]?.name });
+      }
+    });
   }
 
   /**

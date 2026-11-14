@@ -18,6 +18,27 @@ import type { SqlIsolation } from './sql-isolation.ts';
 import { sqlHooks, type SqlHook } from './hooks.ts';
 import { sqlMetrics, type SqlQueryResult } from './metrics.ts';
 
+/** Error codes of Node.js sockets that could not connect or broke. */
+const NETWORK_CODES: ReadonlySet<string> = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ENOTFOUND',
+  'EHOSTUNREACH',
+  'ETIMEDOUT',
+  'EPIPE',
+]);
+
+/**
+ * The isolation levels as the SQL standard writes them (`SET TRANSACTION ISOLATION LEVEL ...`);
+ * a driver whose database writes them otherwise keeps its own map.
+ */
+export const SQL_ISOLATION_LEVELS: Readonly<Record<SqlIsolation, string>> = {
+  'read-uncommitted': 'READ UNCOMMITTED',
+  'read-committed': 'READ COMMITTED',
+  'repeatable-read': 'REPEATABLE READ',
+  serializable: 'SERIALIZABLE',
+};
+
 /**
  * The parameters of a statement, written as the database writes them: an array for positional
  * ones (`$1`, `?`), an object for named ones (`@name`, `:name`).
@@ -319,7 +340,7 @@ export abstract class SqlBase<
   /**
    * Runs `work` in a transaction on one connection of the pool: its statements (`tx.execute`,
    * `tx.stream`, `tx.batch`) are committed when it ends, rolled back when it throws, which
-   * `transaction` throws again. A conflict with another transaction (`SqlDeadlockError`) runs
+   * `transaction` throws again as it is (an error of the work's own code is never mapped). A conflict with another transaction (`SqlDeadlockError`) runs
    * the whole work again, `retries` times, after 50, 100, 200... ms.
    * @throws {SqlUnavailableError} when the connection is not open, and the other error classes,
    * mapped from the library's error.
@@ -407,20 +428,23 @@ export abstract class SqlBase<
           ? this._rowsOf(execute<R>(sql, params))
           : this._mapped(tx.stream<R>(sql, params), 'transaction');
       },
-      batch: async (sql, paramSets) => {
+      batch: (sql, paramSets) => {
         assertOpen();
-        if (tx.batch !== undefined) {
+        // One statement for the metrics, whether the driver sends it at once or one set at a time.
+        return this._measured(async () => {
           try {
-            return { affected: await tx.batch(sql, paramSets) };
+            if (tx.batch !== undefined) {
+              return { affected: await tx.batch(sql, paramSets) };
+            }
+            let affected = 0;
+            for (const params of paramSets) {
+              affected += (await tx.run(sql, params)).affected;
+            }
+            return { affected };
           } catch (e) {
             throw this.mapError(e, 'transaction');
           }
-        }
-        let affected = 0;
-        for (const params of paramSets) {
-          affected += (await execute(sql, params)).affected;
-        }
-        return { affected };
+        });
       },
     };
     let result: T;
@@ -428,9 +452,11 @@ export abstract class SqlBase<
       result = await work(facade);
     } catch (e) {
       isOpen = false;
-      // The work's error is what the caller hears; a failed rollback only ends the transaction.
+      // The work's error is what the caller hears, as it is: the statements of tx map their own
+      // errors, and an error of the work's own code is never taken for the database's. A failed
+      // rollback only ends the transaction.
       await tx.rollback().catch(() => undefined);
-      throw this.mapError(e, 'transaction');
+      throw e;
     }
     isOpen = false;
     try {
@@ -455,10 +481,30 @@ export abstract class SqlBase<
    * @yields {R} Each row as it comes.
    */
   private async *_mapped<R>(rows: AsyncIterable<R>, op: string): AsyncGenerator<R> {
+    // Measured as one statement, until its last row is read (or the reader stops).
+    const startedAt = performance.now();
+    // A reader that stops early ends the stream; only an error of the stream fails it.
+    let result: SqlQueryResult = 'ok';
     try {
       yield* rows;
     } catch (e) {
+      result = 'error';
       throw this.mapError(e, op);
+    } finally {
+      sqlMetrics.executed(this.name, result, (performance.now() - startedAt) / 1000);
+    }
+  }
+
+  /** Runs `work` measured as one statement. */
+  private async _measured<T>(work: () => Promise<T>): Promise<T> {
+    const startedAt = performance.now();
+    let result: SqlQueryResult = 'error';
+    try {
+      const answer = await work();
+      result = 'ok';
+      return answer;
+    } finally {
+      sqlMetrics.executed(this.name, result, (performance.now() - startedAt) / 1000);
     }
   }
 
@@ -541,6 +587,18 @@ export abstract class SqlBase<
    */
   protected raisedMessageOf(e: unknown): string | undefined {
     return e instanceof Error ? e.message : undefined;
+  }
+
+  /** A field of a library error (`code`, `errno`, `number`, ...); `undefined` when it has none. */
+  protected fieldOf(e: unknown, field: string): unknown {
+    return typeof e === 'object' && e !== null && field in e
+      ? (e as Record<string, unknown>)[field]
+      : undefined;
+  }
+
+  /** Whether `code` is an error code of a Node.js socket that could not connect or broke. */
+  protected isNetworkCode(code: unknown): boolean {
+    return typeof code === 'string' && NETWORK_CODES.has(code);
   }
 
   /**

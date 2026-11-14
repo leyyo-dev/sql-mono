@@ -1,6 +1,6 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { DeveloperError } from '@leyyo/core';
-import type { SqlBase } from '@leyyo/sql';
+import type { SqlBase, SqlLayerDriver } from '@leyyo/sql';
 import type { SqlMysqlOptions } from '@leyyo/sql-mysql';
 import type { SqlPostgresOptions } from '@leyyo/sql-postgres';
 import type { SqlSqliteOptions } from '@leyyo/sql-sqlite';
@@ -28,11 +28,7 @@ export interface SqlKyselyTypes {
 export type SqlKyselyType = Extract<keyof SqlKyselyTypes, string>;
 
 /** What the layer needs of a SQL driver: its setup, to build a connection outside its pool. */
-export interface SqlKyselyDriver {
-  create(name: string): {
-    configure(value: object | string): { readonly $leyyo: { build(): SqlBase } };
-  };
-}
+export type SqlKyselyDriver = SqlLayerDriver;
 
 /** A database type: its driver package and the Kysely dialect over a connection of it. */
 export interface SqlKyselyTypeEntry {

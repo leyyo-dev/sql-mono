@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { config, DeveloperError, Injectable, type ConfigSource } from '@leyyo/core';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { config, DeveloperError, Injectable, logger, type ConfigSource } from '@leyyo/core';
 import {
   SqlBase,
   SqlConstraintError,
@@ -232,7 +232,6 @@ describe('[2.1] setup and the pool', () => {
     expect(await codeOf(() => SqlKnex.create('c').configure('sqlite', FILE).attach())).toBe(
       'leyyo.sql.knex.duplicate-name',
     );
-    knexes.$testReset();
   });
 
   it('[2.1.4] a setup left without attach() and its options stops the start', async () => {
@@ -268,6 +267,39 @@ describe('[2.1] setup and the pool', () => {
     SqlSqlite.create('two').configure(FILE).attach();
     SqlKnex.create().configure('sqlite', FILE).attach();
     expect(await codeOf(() => new SqlKnexHost().resolve())).toBe('leyyo.sql.ambiguous-share');
+  });
+
+  it('[2.1.8] a connection of its own has a name of its own, never an attached one', async () => {
+    const main = SqlSqlite.create().configure(FILE).attach();
+    const own = SqlKnex.create()
+      .configure('sqlite', { file: ':memory:', isReadOnly: false })
+      .attach();
+    await new SqlKnexHost().resolve();
+    expect(own.isOwned).toBe(true);
+    expect(own.database.name).toBe('knex-main');
+    expect(main.name).toBe('main');
+  });
+
+  it('[2.1.9] a connection that fails to close is logged; the others still close', async () => {
+    const one = SqlKnex.create('one').configure('sqlite', FILE).attach();
+    const two = SqlKnex.create('two').configure('sqlite', FILE).attach();
+    await new SqlKnexHost().resolve();
+    const broken = new SqlRaisedError({ database: 'knex-one', op: 'close' });
+    vi.spyOn(one, 'close').mockRejectedValue(broken);
+    const error = vi.fn();
+    vi.spyOn(logger, 'named').mockReturnValue({ error } as unknown as ReturnType<
+      typeof logger.named
+    >);
+    try {
+      await new SqlKnexHost().close();
+    } finally {
+      vi.restoreAllMocks();
+    }
+    expect(two.database.isConnected).toBe(false);
+    expect(error).toHaveBeenCalledWith('A connection of a knex failed to close', broken, {
+      knex: 'one',
+    });
+    await one.database.close();
   });
 });
 

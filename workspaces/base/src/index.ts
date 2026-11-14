@@ -1,7 +1,9 @@
 import './guard.ts';
+import './literals.ts';
 
 export {
   SQL_DEFAULT_NAME,
+  SQL_ISOLATION_LEVELS,
   SqlBase,
   type SqlParams,
   type SqlBaseLeyyo,
@@ -21,12 +23,23 @@ export {
   SqlDeadlockError,
   SqlQueryError,
   SqlRaisedError,
+  SqlTimeoutError,
   SqlUnavailableError,
   type SqlErrorClass,
 } from './errors.ts';
 export type { SqlHook } from './hooks.ts';
 export { SqlHost } from './host.ts';
 export { InjectSql } from './inject.ts';
+export {
+  SqlLayerConnections,
+  sqlLayerConnections,
+  SqlLayerPool,
+  type SqlLayerConnection,
+  type SqlLayerConnectionRequest,
+  type SqlLayerDriver,
+  type SqlLayerItem,
+  type SqlLayerPoolErrors,
+} from './layer.ts';
 export { sqlMetrics, type MetricFactory, type SqlMetrics, type SqlQueryResult } from './metrics.ts';
 export { sqls, type SqlBaseClass, type SqlPool } from './pool.ts';
 export {

@@ -1,5 +1,6 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { DatabaseSync, type DatabaseSyncOptions, type SQLInputValue } from 'node:sqlite';
-import { logger } from '@leyyo/core';
+import { DeveloperError, logger } from '@leyyo/core';
 import {
   SqlAuthenticationError,
   SqlBase,
@@ -7,12 +8,14 @@ import {
   SqlQueryError,
   SqlRaisedError,
   SqlSetup,
+  SqlTimeoutError,
   SqlUnavailableError,
   type SqlErrorClass,
   type SqlNativeTransaction,
   type SqlParams,
   type SqlResult,
   type SqlSettings,
+  type SqlTransaction,
   type SqlTransactionOptions,
 } from '@leyyo/sql';
 import { SqlSqliteConfig, type SqlSqliteOptions } from './config/sqlite.config.ts';
@@ -59,6 +62,8 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
   private readonly _library: DatabaseSyncOptions;
   /** Settles when the statement, the stream or the transaction holding the connection ends. */
   private _queue: Promise<void> = Promise.resolve();
+  /** Set in the work of a transaction while it holds the connection. */
+  private readonly _transactions = new AsyncLocalStorage<{ isHeld: boolean }>();
 
   /** The setup of a SQLite database. */
   static create(name?: string): SqlSqliteSetup {
@@ -137,6 +142,25 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
   }
 
   /**
+   * Runs `work` in a transaction that holds the connection; see `SqlBase.transaction`.
+   * @throws {DeveloperError} `leyyo.sql.sqlite.statement-in-transaction` when the work runs a
+   * statement, a stream, a lease or a transaction of the connection itself instead of `tx`: it
+   * would wait for the transaction, which waits for it.
+   */
+  override async transaction<T>(
+    work: (tx: SqlTransaction) => Promise<T>,
+    options?: SqlTransactionOptions,
+  ): Promise<T> {
+    // `begin` marks it once it holds the connection, the end of the transaction unmarks it.
+    const held = { isHeld: false };
+    try {
+      return await this._transactions.run(held, () => super.transaction(work, options));
+    } finally {
+      held.isHeld = false;
+    }
+  }
+
+  /**
    * A transaction that holds the connection until it ends. SQLite always runs serializable, the
    * strongest level, whatever the options ask; a read-only one turns `query_only` on for its time.
    */
@@ -145,6 +169,7 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
     options: SqlTransactionOptions,
   ): Promise<SqlNativeTransaction> {
     const release = await this._acquire();
+    const held = this._transactions.getStore();
     try {
       native.exec('BEGIN');
       if (options.isReadOnly === true) {
@@ -154,12 +179,18 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
       release();
       throw e;
     }
+    if (held !== undefined) {
+      held.isHeld = true;
+    }
     const end = (sql: string): Promise<void> => {
       try {
         native.exec(sql);
       } finally {
         if (options.isReadOnly === true) {
           native.exec('PRAGMA query_only = OFF');
+        }
+        if (held !== undefined) {
+          held.isHeld = false;
         }
         release();
       }
@@ -211,8 +242,23 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
     }
   }
 
-  /** Waits for the connection; the function frees it again. */
+  /**
+   * Waits for the connection; the function frees it again.
+   * @throws {DeveloperError} `leyyo.sql.sqlite.statement-in-transaction` inside the work of a
+   * transaction of this connection, which would wait for itself.
+   */
   private async _acquire(): Promise<() => void> {
+    if (this._transactions.getStore()?.isHeld === true) {
+      throw new DeveloperError(
+        'leyyo.sql.sqlite.statement-in-transaction',
+        `A statement of ${this.name} ran on the connection inside its own transaction`,
+        {
+          database: this.name,
+          hint: 'A SQLite transaction holds the connection until its work ends; a statement of the connection itself inside the work would wait for it forever.',
+          fix: 'Run the statements of the work through tx (tx.execute, tx.stream, tx.batch), never through the connection.',
+        },
+      );
+    }
     let release: () => void = () => undefined;
     const next = new Promise<void>((resolve) => {
       release = resolve;
@@ -237,7 +283,8 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
   }
 
   protected errorClassOf(e: unknown): SqlErrorClass | undefined {
-    const code = this._codeOf(e);
+    const errcode = this.fieldOf(e, 'errcode');
+    const code = typeof errcode === 'number' ? errcode : undefined;
     if (code === undefined) {
       return undefined;
     }
@@ -249,6 +296,8 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
         return SqlConstraintError;
       case SQLITE_BUSY:
       case SQLITE_LOCKED:
+        // the busy timeout ran out while another connection held the lock
+        return SqlTimeoutError;
       case SQLITE_CANTOPEN:
         return SqlUnavailableError;
       case SQLITE_AUTH:
@@ -267,13 +316,5 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
     return params === undefined || Array.isArray(params)
       ? undefined
       : (params as Record<string, SQLInputValue>);
-  }
-
-  /** The extended result code of a `node:sqlite` error. */
-  private _codeOf(e: unknown): number | undefined {
-    if (typeof e !== 'object' || e === null || !('errcode' in e)) {
-      return undefined;
-    }
-    return typeof e.errcode === 'number' ? e.errcode : undefined;
   }
 }

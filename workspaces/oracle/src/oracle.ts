@@ -7,6 +7,7 @@ import {
   SqlQueryError,
   SqlRaisedError,
   SqlSetup,
+  SqlTimeoutError,
   SqlUnavailableError,
   type SqlErrorClass,
   type SqlIsolation,
@@ -141,16 +142,17 @@ const ERROR_NUMS: Readonly<Record<number, SqlErrorClass>> = {
   1045: SqlAuthenticationError,
   28000: SqlAuthenticationError,
   28001: SqlAuthenticationError,
-  // end of file on the channel, not connected, connection lost, cancelled, no listener, unknown
-  // service, timeouts, starting up, not available, shutting down
-  1013: SqlUnavailableError,
+  // cancelled (the call timeout of thick mode), the call timed out
+  1013: SqlTimeoutError,
+  3156: SqlTimeoutError,
+  // end of file on the channel, not connected, connection lost, no listener, unknown service,
+  // connect timeouts, starting up, not available, shutting down
   1033: SqlUnavailableError,
   1034: SqlUnavailableError,
   1089: SqlUnavailableError,
   3113: SqlUnavailableError,
   3114: SqlUnavailableError,
   3135: SqlUnavailableError,
-  3156: SqlUnavailableError,
   12170: SqlUnavailableError,
   12514: SqlUnavailableError,
   12528: SqlUnavailableError,
@@ -185,15 +187,11 @@ const USER_NUMS = { first: 20000, last: 20999 };
 /** Codes of oracledb and its client for a connection that broke, timed out or was refused. */
 const UNAVAILABLE_CODES = new Set([
   'DPI-1010', // not connected
-  'DPI-1067', // call timeout
   'DPI-1080', // connection closed
   'NJS-040', // the pool queue timed out
   'NJS-500', // connection broken
   'NJS-503', // connection refused
   'NJS-510', // connect timeout
-  'ECONNREFUSED',
-  'ECONNRESET',
-  'ETIMEDOUT',
 ]);
 
 const CODE = /^ORA-(\d{5})/;
@@ -391,8 +389,12 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
       return byNum;
     }
     // A number the map does not know may still come with a code of oracledb (NJS-500, ...).
-    const code = this._fieldOf(e, 'code');
-    if (typeof code === 'string' && UNAVAILABLE_CODES.has(code)) {
+    const code = this.fieldOf(e, 'code');
+    if (code === 'DPI-1067') {
+      // the call timeout of a statement
+      return SqlTimeoutError;
+    }
+    if (this.isNetworkCode(code) || (typeof code === 'string' && UNAVAILABLE_CODES.has(code))) {
       return SqlUnavailableError;
     }
     return undefined;
@@ -466,18 +468,11 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
 
   /** The Oracle error number: `errorNum`, or the `ORA-nnnnn` the message starts with. */
   private _numOf(e: unknown): number | undefined {
-    const num = this._fieldOf(e, 'errorNum');
+    const num = this.fieldOf(e, 'errorNum');
     if (typeof num === 'number' && num > 0) {
       return num;
     }
     const found = e instanceof Error ? CODE.exec(e.message) : null;
     return found === null ? undefined : Number(found[1]);
-  }
-
-  /** A field of an oracledb error. */
-  private _fieldOf(e: unknown, field: 'errorNum' | 'code'): unknown {
-    return typeof e === 'object' && e !== null && field in e
-      ? (e as Record<string, unknown>)[field]
-      : undefined;
   }
 }

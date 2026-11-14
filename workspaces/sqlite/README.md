@@ -49,7 +49,11 @@ await cache.execute('SELECT * FROM items WHERE id = :id', { id: 1 });
 Statements run synchronously in the process; `native` is the `DatabaseSync` of `node:sqlite`.
 `RAISE(...)` in a trigger comes out as `SqlRaisedError` with its message.
 
-One statement, stream or transaction holds the connection at a time; the others wait for it.
+One statement, stream or transaction holds the connection at a time; the others wait for it. Inside
+the work of a transaction, run the statements through `tx`: a statement of the connection itself
+would wait for the transaction forever, so it is a developer error
+(`leyyo.sql.sqlite.statement-in-transaction`).
+
 Code that runs its own statements on `native` (a knex of `@leyyo/sql-knex`) holds it the same way:
 
 ```ts

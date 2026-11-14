@@ -1,6 +1,5 @@
-import { isDeepStrictEqual } from 'node:util';
-import { attachGuard, DeveloperError, logger, testResets } from '@leyyo/core';
-import { sqls, type SqlBase, type SqlResult } from '@leyyo/sql';
+import { attachGuard, DeveloperError, testResets } from '@leyyo/core';
+import { sqlLayerConnections, SqlLayerPool, type SqlBase, type SqlResult } from '@leyyo/sql';
 import knex, { type Knex } from 'knex';
 import {
   sqlKnexTypes,
@@ -19,75 +18,26 @@ export type SqlKnexQuery = Knex.QueryBuilder | Knex.Raw | Knex.SchemaBuilder;
 const DEFAULT_NAME = 'main';
 
 /** The pool of the knexes, with the methods the package uses itself; not exported from the package. */
-export class SqlKnexPoolImpl implements SqlKnexPool {
-  private readonly _knexes = new Map<string, SqlKnex>();
-  private readonly _pending = new Set<object>();
-
-  get(name = DEFAULT_NAME): SqlKnex {
-    const found = this._knexes.get(name);
-    if (found === undefined) {
-      throw new DeveloperError('leyyo.sql.knex.not-found', 'No knex of this name', {
-        name,
-        hint: 'The pool holds only attached knexes, by name (main without one); setups left without .attach() are attached at bootstrap.',
-        fix: `Create the setup under this name: SqlKnex.named('${name}').configure('postgres'), or ask for an attached name (${[...this._knexes.keys()].join(', ') || 'none'}); read it after bootstrap.`,
-      });
-    }
-    return found;
-  }
-
-  find(name = DEFAULT_NAME): SqlKnex | undefined {
-    return this._knexes.get(name);
-  }
-
-  list(): SqlKnex[] {
-    return [...this._knexes.values()];
-  }
-
-  $testReset(): void {
-    this._knexes.clear();
-    this._pending.clear();
-  }
-
-  /** Remembers a setup until it is attached. */
-  track(setup: object): void {
-    this._pending.add(setup);
-  }
-
-  /**
-   * Adds an attached knex.
-   * @throws {DeveloperError} `leyyo.sql.knex.duplicate-name`.
-   */
-  add(setup: object, item: SqlKnex): void {
-    this._pending.delete(setup);
-    if (this._knexes.has(item.name)) {
-      throw new DeveloperError(
-        'leyyo.sql.knex.duplicate-name',
-        'A knex of this name is already attached',
-        {
-          name: item.name,
-          hint: 'Every knex is found by its name; a second one with the same name could not be found again.',
-          fix: `Create the "${item.name}" setup once, or give the second one another name: SqlKnex.named('other-name').configure(...).`,
-        },
-      );
-    }
-    this._knexes.set(item.name, item);
-  }
-
-  /**
-   * Attaches every setup left without `.attach()`, then opens or shares the connection of every
-   * knex.
-   * @throws {DeveloperError} the errors of `attach()`, and the errors of `SqlKnex.resolve`.
-   */
-  async verify(): Promise<void> {
-    for (const setup of [...this._pending]) {
-      (setup as { attach(): unknown }).attach();
-    }
-    await Promise.all([...this._knexes.values()].map((i) => i.resolve()));
-  }
-
-  /** Closes the connections the knexes own; one that fails does not keep the others open. */
-  async close(): Promise<void> {
-    await Promise.allSettled([...this._knexes.values()].map((i) => i.close()));
+export class SqlKnexPoolImpl extends SqlLayerPool<SqlKnex> implements SqlKnexPool {
+  constructor() {
+    super('knex', {
+      notFound: (name, known) =>
+        new DeveloperError('leyyo.sql.knex.not-found', 'No knex of this name', {
+          name,
+          hint: 'The pool holds only attached knexes, by name (main without one); setups left without .attach() are attached at bootstrap.',
+          fix: `Create the setup under this name: SqlKnex.named('${name}').configure('postgres'), or ask for an attached name (${known.join(', ') || 'none'}); read it after bootstrap.`,
+        }),
+      duplicate: (name) =>
+        new DeveloperError(
+          'leyyo.sql.knex.duplicate-name',
+          'A knex of this name is already attached',
+          {
+            name,
+            hint: 'Every knex is found by its name; a second one with the same name could not be found again.',
+            fix: `Create the "${name}" setup once, or give the second one another name: SqlKnex.named('other-name').configure(...).`,
+          },
+        ),
+    });
   }
 }
 
@@ -400,43 +350,13 @@ export class SqlKnex {
         },
       );
     }
-    const own = driver
-      .create(this.name)
-      .configure(options ?? entry.config)
-      .$leyyo.build();
-    const wanted = own.$leyyo.options();
-    const matches = sqls
-      .list()
-      .filter(
-        (d) =>
-          d.constructor === own.constructor &&
-          isDeepStrictEqual(d.$leyyo.options(), wanted) &&
-          d.$leyyo.library === undefined,
-      );
-    if (matches.length > 1) {
-      throw new DeveloperError(
-        'leyyo.sql.ambiguous-share',
-        'Several SQL connections have the parameters of this knex',
-        {
-          name: this.name,
-          connections: matches.map((d) => d.name),
-          hint: 'A knex shares an attached connection with the same parameters and no .native(...); with several it cannot choose one.',
-          fix: `Keep one connection of these parameters (${matches.map((d) => d.name).join(', ')}), or give the others their own .native(...) so the knex shares the remaining one.`,
-        },
-      );
-    }
-    const shared = matches[0];
-    if (shared !== undefined) {
-      this._database = shared;
-      logger.named(this).info('A knex shares a SQL connection', {
-        knex: this.name,
-        connection: shared.name,
-      });
-      return;
-    }
-    await own.connect();
-    this._database = own;
-    this._isOwned = true;
+    const connection = await sqlLayerConnections.resolve(driver, {
+      label: 'knex',
+      name: this.name,
+      source: options ?? entry.config,
+    });
+    this._database = connection.database;
+    this._isOwned = connection.isOwned;
   }
 
   /** Closes the connection the knex owns; a shared one is closed by its own lifecycle. */

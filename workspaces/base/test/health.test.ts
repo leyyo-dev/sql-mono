@@ -1,9 +1,17 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { config, connections, Injectable } from '@leyyo/core';
 import '@leyyo/app-infra';
 import { health } from '@leyyo/app-infra';
-import { InjectSql, SqlHost, sqls, SqlUnavailableError, type SqlBase } from '@leyyo/sql';
-import { FakeDatabase, FakeLibraryError } from './fake.ts';
+import {
+  InjectSql,
+  SqlAuthenticationError,
+  SqlHost,
+  sqls,
+  SqlTimeoutError,
+  SqlUnavailableError,
+  type SqlBase,
+} from '@leyyo/sql';
+import { FakeDatabase, fakeLibraryError, type FakeLibraryError } from './fake.ts';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -31,7 +39,7 @@ describe('[5.1] health checks', () => {
     vi.useFakeTimers();
     config.load({ sources: [{ name: 'test', keys: () => [], get: () => undefined }] });
     const cache = FakeDatabase.create('cache').configure({ file: ':memory:' }).optional().attach();
-    cache.failOpen = new FakeLibraryError('unavailable', 'refused');
+    cache.failOpen = fakeLibraryError('unavailable', 'refused');
     const host = new SqlHost();
     await host.connect();
     expect((await health.check()).components['sql-cache']).toMatchObject({
@@ -50,7 +58,7 @@ describe('[5.1] health checks', () => {
   it('[5.1.3] a required connection that cannot open stops the start', async () => {
     config.load({ sources: [{ name: 'test', keys: () => [], get: () => undefined }] });
     const main = FakeDatabase.create('main').configure({ file: ':memory:' }).attach();
-    main.failOpen = new FakeLibraryError('unavailable', 'refused');
+    main.failOpen = fakeLibraryError('unavailable', 'refused');
     await expect(new SqlHost().connect()).rejects.toBeInstanceOf(SqlUnavailableError);
   });
 
@@ -69,5 +77,30 @@ describe('[5.1] health checks', () => {
       usedBy: ['FriendRepo'],
     });
     await host.close();
+  });
+
+  it('[5.1.5] refused credentials or a statement timeout fail that call only; the connection stays up', async () => {
+    config.load({ sources: [{ name: 'test', keys: () => [], get: () => undefined }] });
+    const cache = FakeDatabase.create('cache').configure({ file: ':memory:' }).optional().attach();
+    const host = new SqlHost();
+    await host.connect();
+    onTestFinished(() => host.close());
+    const cases: [FakeLibraryError, unknown, number | undefined][] = [
+      [fakeLibraryError('auth', 'permission denied'), SqlAuthenticationError, undefined],
+      [
+        fakeLibraryError('timeout', 'canceling statement due to statement timeout'),
+        SqlTimeoutError,
+        504,
+      ],
+    ];
+    for (const [error, cls, status] of cases) {
+      cache.native.next = error;
+      const failure = await cache.execute('SELECT 1').catch((e: unknown) => e);
+      expect(failure, error.message).toBeInstanceOf(cls);
+      expect(failure, error.message).not.toBeInstanceOf(SqlUnavailableError);
+      expect((failure as SqlTimeoutError).params['$status'], error.message).toBe(status);
+      expect(connections.find('sql', 'cache')?.isUp, error.message).toBe(true);
+    }
+    await expect(cache.execute('SELECT 1')).resolves.toBeDefined();
   });
 });

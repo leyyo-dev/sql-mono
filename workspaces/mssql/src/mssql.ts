@@ -7,6 +7,7 @@ import {
   SqlQueryError,
   SqlRaisedError,
   SqlSetup,
+  SqlTimeoutError,
   SqlUnavailableError,
   type SqlErrorClass,
   type SqlIsolation,
@@ -58,8 +59,9 @@ const NUMBERS: Readonly<Record<number, SqlErrorClass>> = {
   18486: SqlAuthenticationError,
   18487: SqlAuthenticationError,
   4060: SqlAuthenticationError,
-  // lock request timeout, the server is shutting down or paused
-  1222: SqlUnavailableError,
+  // lock request timeout
+  1222: SqlTimeoutError,
+  // the server is shutting down or paused
   6005: SqlUnavailableError,
   17142: SqlUnavailableError,
   // syntax, unknown column, object or procedure, conversion, truncation, overflow, undeclared
@@ -90,10 +92,6 @@ const UNAVAILABLE_CODES = new Set([
   'EINSTLOOKUP',
   'ENOTOPEN',
   'ENOCONN',
-  'ECONNREFUSED',
-  'ECONNRESET',
-  'ENOTFOUND',
-  'EHOSTUNREACH',
 ]);
 
 /** Where SQL Server names the constraint in its message. */
@@ -263,23 +261,35 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
     }
     const result = await request.query(sql);
     // A statement that returns rows has a record set; the others only count the affected rows.
-    const [rows] = result.recordsets as unknown as R[][];
+    // A request in stream mode gives its rows as events and resolves without record sets (null).
+    const recordsets = result.recordsets as unknown as R[][] | null | undefined;
+    const [rows] = recordsets ?? [];
     if (rows !== undefined) {
       return { rows, affected: 0 };
     }
-    return { rows: [], affected: result.rowsAffected.reduce((a, b) => a + b, 0) };
+    return {
+      rows: [],
+      affected: ((result.rowsAffected as number[] | null | undefined) ?? []).reduce(
+        (a, b) => a + b,
+        0,
+      ),
+    };
   }
 
   protected errorClassOf(e: unknown): SqlErrorClass | undefined {
-    const num = this._fieldOf(e, 'number');
+    const num = this.fieldOf(e, 'number');
     if (typeof num === 'number') {
       return num >= FIRST_USER_NUMBER ? SqlRaisedError : NUMBERS[num];
     }
-    const code = this._fieldOf(e, 'code');
+    const code = this.fieldOf(e, 'code');
     if (code === 'ELOGIN') {
       return SqlAuthenticationError;
     }
-    if (typeof code === 'string' && UNAVAILABLE_CODES.has(code)) {
+    if (code === 'ETIMEOUT' && this.fieldOf(e, 'name') === 'RequestError') {
+      // the requestTimeout of a statement; a ConnectionError with ETIMEOUT could not connect
+      return SqlTimeoutError;
+    }
+    if (this.isNetworkCode(code) || (typeof code === 'string' && UNAVAILABLE_CODES.has(code))) {
       return SqlUnavailableError;
     }
     return undefined;
@@ -337,12 +347,5 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
       pool: { ...own.pool, ...pool },
       options: { ...own.options, ...(sql.ssl === undefined ? {} : { encrypt: sql.ssl }) },
     };
-  }
-
-  /** A field of an mssql error. */
-  private _fieldOf(e: unknown, field: 'number' | 'code'): unknown {
-    return typeof e === 'object' && e !== null && field in e
-      ? (e as Record<string, unknown>)[field]
-      : undefined;
   }
 }

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { config } from '@leyyo/core';
-import { SqlHost, SqlRaisedError, sqls } from '@leyyo/sql';
+import { SqlHost, SqlRaisedError, sqls, SqlTimeoutError, SqlUnavailableError } from '@leyyo/sql';
 import { sqlSuite } from '@leyyo/sql/testing';
 import { SQL_SQLITE_CONFIG, SqlSqlite } from '@leyyo/sql-sqlite';
 
@@ -70,16 +70,15 @@ describe('[3.1] SQLite', () => {
     const db = SqlSqlite.create().configure({ file: ':memory:' }).attach();
     await db.connect();
     await db.execute('CREATE TABLE t (id INTEGER PRIMARY KEY)');
-    let outside: Promise<unknown> | undefined;
-    const failed = await db
+    const running = db
       .transaction(async (tx) => {
         await tx.execute('INSERT INTO t (id) VALUES (1)');
-        outside = db.execute('INSERT INTO t (id) VALUES (2)');
         await new Promise((resolve) => setTimeout(resolve, 10));
         throw new SqlRaisedError('stop');
       })
       .catch((e: unknown) => e);
-    expect(failed).toBeInstanceOf(SqlRaisedError);
+    const outside = db.execute('INSERT INTO t (id) VALUES (2)');
+    expect(await running).toBeInstanceOf(SqlRaisedError);
     await outside;
     expect((await db.execute<{ id: number }>('SELECT id FROM t')).rows).toEqual([{ id: 2 }]);
     await db.close();
@@ -101,5 +100,30 @@ describe('[3.1] SQLite', () => {
     expect((await db.execute<{ id: number }>('SELECT id FROM t')).rows).toEqual([{ id: 2 }]);
     await db.close();
     await expect(db.lease()).rejects.toMatchObject({ code: 'leyyo.sql.not-open' });
+  });
+
+  it('[3.1.6] a statement of the connection inside its own transaction is a developer error', async () => {
+    const db = SqlSqlite.create().configure({ file: ':memory:' }).attach();
+    await db.connect();
+    await db.execute('CREATE TABLE t (id INTEGER PRIMARY KEY)');
+    const failed = await db
+      .transaction(async (tx) => {
+        await tx.execute('INSERT INTO t (id) VALUES (1)');
+        // Waited for the transaction, which waits for it: it would never settle.
+        await db.execute('INSERT INTO t (id) VALUES (2)');
+      })
+      .catch((e: unknown) => e);
+    expect(failed).toMatchObject({ code: 'leyyo.sql.sqlite.statement-in-transaction' });
+    expect((await db.execute<{ id: number }>('SELECT id FROM t')).rows).toEqual([]);
+    await db.close();
+  });
+
+  it('[3.1.7] a busy or locked database is a timeout of the statement, not a lost connection', () => {
+    const db = SqlSqlite.create('busy').configure({ file: ':memory:' }).attach();
+    const sqliteError = (errcode: number): Error =>
+      Object.assign(new Error('database is locked'), { errcode });
+    expect(db.mapError(sqliteError(5))).toBeInstanceOf(SqlTimeoutError);
+    expect(db.mapError(sqliteError(6))).toBeInstanceOf(SqlTimeoutError);
+    expect(db.mapError(sqliteError(14))).toBeInstanceOf(SqlUnavailableError);
   });
 });

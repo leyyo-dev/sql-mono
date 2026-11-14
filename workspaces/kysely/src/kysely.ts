@@ -1,6 +1,5 @@
-import { isDeepStrictEqual } from 'node:util';
-import { attachGuard, DeveloperError, logger, testResets } from '@leyyo/core';
-import { sqls, type SqlBase } from '@leyyo/sql';
+import { attachGuard, DeveloperError, testResets } from '@leyyo/core';
+import { sqlLayerConnections, SqlLayerPool, type SqlBase } from '@leyyo/sql';
 import { Kysely, type KyselyConfig } from 'kysely';
 import {
   sqlKyselyTypes,
@@ -19,75 +18,26 @@ export type SqlKyselyDatabase = object;
 const DEFAULT_NAME = 'main';
 
 /** The pool of the kyselies, with the methods the package uses itself; not exported from the package. */
-export class SqlKyselyPoolImpl implements SqlKyselyPool {
-  private readonly _kyselies = new Map<string, SqlKysely>();
-  private readonly _pending = new Set<object>();
-
-  get(name = DEFAULT_NAME): SqlKysely {
-    const found = this._kyselies.get(name);
-    if (found === undefined) {
-      throw new DeveloperError('leyyo.sql.kysely.not-found', 'No Kysely instance of this name', {
-        name,
-        hint: 'The pool holds only attached Kysely instances, by name (main without one); setups left without .attach() are attached at bootstrap.',
-        fix: `Create the setup under this name: SqlKysely.named('${name}').configure('postgres'), or ask for an attached name (${[...this._kyselies.keys()].join(', ') || 'none'}); read it after bootstrap.`,
-      });
-    }
-    return found;
-  }
-
-  find(name = DEFAULT_NAME): SqlKysely | undefined {
-    return this._kyselies.get(name);
-  }
-
-  list(): SqlKysely[] {
-    return [...this._kyselies.values()];
-  }
-
-  $testReset(): void {
-    this._kyselies.clear();
-    this._pending.clear();
-  }
-
-  /** Remembers a setup until it is attached. */
-  track(setup: object): void {
-    this._pending.add(setup);
-  }
-
-  /**
-   * Adds an attached Kysely instance.
-   * @throws {DeveloperError} `leyyo.sql.kysely.duplicate-name`.
-   */
-  add(setup: object, item: SqlKysely): void {
-    this._pending.delete(setup);
-    if (this._kyselies.has(item.name)) {
-      throw new DeveloperError(
-        'leyyo.sql.kysely.duplicate-name',
-        'A Kysely instance of this name is already attached',
-        {
-          name: item.name,
-          hint: 'Every Kysely instance is found by its name; a second one with the same name could not be found again.',
-          fix: `Create the "${item.name}" setup once, or give the second one another name: SqlKysely.named('other-name').configure(...).`,
-        },
-      );
-    }
-    this._kyselies.set(item.name, item);
-  }
-
-  /**
-   * Attaches every setup left without `.attach()`, then opens or shares the connection of every
-   * Kysely instance.
-   * @throws {DeveloperError} the errors of `attach()`, and the errors of `SqlKysely.resolve`.
-   */
-  async verify(): Promise<void> {
-    for (const setup of [...this._pending]) {
-      (setup as { attach(): unknown }).attach();
-    }
-    await Promise.all([...this._kyselies.values()].map((i) => i.resolve()));
-  }
-
-  /** Closes the connections the kyselies own; one that fails does not keep the others open. */
-  async close(): Promise<void> {
-    await Promise.allSettled([...this._kyselies.values()].map((i) => i.close()));
+export class SqlKyselyPoolImpl extends SqlLayerPool<SqlKysely> implements SqlKyselyPool {
+  constructor() {
+    super('kysely', {
+      notFound: (name, known) =>
+        new DeveloperError('leyyo.sql.kysely.not-found', 'No Kysely instance of this name', {
+          name,
+          hint: 'The pool holds only attached Kysely instances, by name (main without one); setups left without .attach() are attached at bootstrap.',
+          fix: `Create the setup under this name: SqlKysely.named('${name}').configure('postgres'), or ask for an attached name (${known.join(', ') || 'none'}); read it after bootstrap.`,
+        }),
+      duplicate: (name) =>
+        new DeveloperError(
+          'leyyo.sql.kysely.duplicate-name',
+          'A Kysely instance of this name is already attached',
+          {
+            name,
+            hint: 'Every Kysely instance is found by its name; a second one with the same name could not be found again.',
+            fix: `Create the "${name}" setup once, or give the second one another name: SqlKysely.named('other-name').configure(...).`,
+          },
+        ),
+    });
   }
 }
 
@@ -364,43 +314,13 @@ export class SqlKysely<DB extends SqlKyselyDatabase = SqlKyselyDatabase> {
         },
       );
     }
-    const own = driver
-      .create(this.name)
-      .configure(options ?? entry.config)
-      .$leyyo.build();
-    const wanted = own.$leyyo.options();
-    const matches = sqls
-      .list()
-      .filter(
-        (d) =>
-          d.constructor === own.constructor &&
-          isDeepStrictEqual(d.$leyyo.options(), wanted) &&
-          d.$leyyo.library === undefined,
-      );
-    if (matches.length > 1) {
-      throw new DeveloperError(
-        'leyyo.sql.ambiguous-share',
-        'Several SQL connections have the parameters of this Kysely instance',
-        {
-          name: this.name,
-          connections: matches.map((d) => d.name),
-          hint: 'A Kysely instance shares an attached connection with the same parameters and no .native(...); with several it cannot choose one.',
-          fix: `Keep one connection of these parameters (${matches.map((d) => d.name).join(', ')}), or give the others their own .native(...) so the Kysely instance shares the remaining one.`,
-        },
-      );
-    }
-    const shared = matches[0];
-    if (shared !== undefined) {
-      this._database = shared;
-      logger.named(this).info('A Kysely instance shares a SQL connection', {
-        kysely: this.name,
-        connection: shared.name,
-      });
-      return;
-    }
-    await own.connect();
-    this._database = own;
-    this._isOwned = true;
+    const connection = await sqlLayerConnections.resolve(driver, {
+      label: 'kysely',
+      name: this.name,
+      source: options ?? entry.config,
+    });
+    this._database = connection.database;
+    this._isOwned = connection.isOwned;
   }
 
   /**

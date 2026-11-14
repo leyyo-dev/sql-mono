@@ -60,7 +60,8 @@ Parameters are `?` (an array) or `:name` (an object; `namedPlaceholders` is on u
 `.native(...)` turns it off). `native` is mysql2's promise `Pool`; transactions go through it
 (`main.native.getConnection()`), and `main.mapError(e)` turns its errors into the error classes of
 `@leyyo/sql`. `pool.min` is mysql2's `maxIdle`, `statementTimeoutMs` the `timeout` of every
-`execute`. Where `.native(...)` and the options set the same thing, the options win and a warning
+`execute`; a `stream` gets it only until its statement answers, never while the reader takes the
+rows. Where `.native(...)` and the options set the same thing, the options win and a warning
 is logged.
 
 <!-- lists:start -->

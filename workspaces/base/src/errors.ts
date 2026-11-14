@@ -1,8 +1,14 @@
-import { BaseError, ConflictError, ErrorDef, ServiceUnavailableError } from '@leyyo/core';
+import {
+  BaseError,
+  ConflictError,
+  ErrorDef,
+  GatewayTimeoutError,
+  ServiceUnavailableError,
+} from '@leyyo/core';
 
 /**
- * The database could not be reached, the connection broke, the pool had no free connection in
- * time or the statement timed out; retrying later may help.
+ * The database could not be reached, the connection broke or the pool had no free connection in
+ * time; retrying later may help. The only class that marks an optional connection down (503).
  */
 @ErrorDef({
   message: 'SQL database {{database}} is unavailable ({{op}})',
@@ -10,12 +16,25 @@ import { BaseError, ConflictError, ErrorDef, ServiceUnavailableError } from '@le
 })
 export class SqlUnavailableError extends ServiceUnavailableError {}
 
-/** The database refused the user or the password. */
+/**
+ * The database refused the user or the password, or they have no right to the database: a problem
+ * of the setup (500), not of the connection, so it never marks the connection down.
+ */
 @ErrorDef({
-  message: 'SQL database {{database}} refused the credentials ({{op}})',
+  message: 'SQL database {{database}} refused the credentials or a right ({{op}})',
   fqn: 'leyyo.sql.SqlAuthenticationError',
 })
-export class SqlAuthenticationError extends ServiceUnavailableError {}
+export class SqlAuthenticationError extends BaseError {}
+
+/**
+ * One statement did not finish in time: the statement timeout, a lock it waited for too long, a
+ * busy database file; retrying later may help (504). The connection stays up.
+ */
+@ErrorDef({
+  message: 'SQL database {{database}} did not finish the statement in time ({{op}})',
+  fqn: 'leyyo.sql.SqlTimeoutError',
+})
+export class SqlTimeoutError extends GatewayTimeoutError {}
 
 /** A unique, foreign key, not-null or check constraint failed. */
 @ErrorDef({
@@ -56,6 +75,7 @@ export class SqlDatabaseError extends BaseError {}
 export type SqlErrorClass =
   | typeof SqlUnavailableError
   | typeof SqlAuthenticationError
+  | typeof SqlTimeoutError
   | typeof SqlConstraintError
   | typeof SqlDeadlockError
   | typeof SqlRaisedError

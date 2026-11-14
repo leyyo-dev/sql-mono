@@ -7,6 +7,7 @@ import {
   SqlDeadlockError,
   SqlQueryError,
   SqlRaisedError,
+  SqlTimeoutError,
   SqlUnavailableError,
   sqls,
   type SqlServerOptions,
@@ -59,7 +60,7 @@ describe('[3.1] error mapping', () => {
       [1213, SqlDeadlockError],
       [1045, SqlAuthenticationError],
       [1040, SqlUnavailableError],
-      [3024, SqlUnavailableError],
+      [3024, SqlTimeoutError],
       [1064, SqlQueryError],
       [1146, SqlQueryError],
       [1054, SqlQueryError],
@@ -102,5 +103,66 @@ describe('[3.1] error mapping', () => {
       .attach();
     await expect(db.connect()).rejects.toThrow(SqlUnavailableError);
     expect(db.isConnected).toBe(false);
+  });
+});
+
+describe.skipIf(!isSet)('[4.1] stream timeout', () => {
+  beforeAll(() => {
+    config.load({ sources: [envSource()] });
+  });
+
+  afterEach(() => {
+    sqls.$testReset();
+  });
+
+  /** A connection whose statements time out after `statementTimeoutMs`. */
+  const open = async (statementTimeoutMs: number): Promise<SqlMysql> => {
+    const given = config.get(SqlMysqlConfig);
+    const db = SqlMysql.create()
+      .configure({
+        host: given.host,
+        port: given.port,
+        database: given.database,
+        user: given.user,
+        password: given.password,
+        statementTimeoutMs,
+      })
+      .attach();
+    await db.connect();
+    return db;
+  };
+
+  it('[4.1.1] the timeout never counts the time the reader takes', async () => {
+    const db = await open(200);
+    try {
+      // More rows than the stream buffers, so the statement waits for the reader.
+      const sql =
+        'WITH RECURSIVE n (id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n WHERE id < 1000) ' +
+        'SELECT id FROM n';
+      let count = 0;
+      for await (const row of db.stream(sql)) {
+        expect(row).toBeDefined();
+        if (count++ === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 400));
+        }
+      }
+      expect(count).toBe(1000);
+    } finally {
+      await db.close();
+    }
+  });
+
+  it('[4.1.2] a statement slower than the timeout fails with SqlUnavailableError', async () => {
+    const db = await open(200);
+    try {
+      const read = async (): Promise<void> => {
+        for await (const row of db.stream('SELECT SLEEP(2) AS slept')) {
+          expect(row).toBeUndefined();
+        }
+      };
+      await expect(read()).rejects.toThrow(SqlUnavailableError);
+    } finally {
+      await db.close();
+    }
   });
 });

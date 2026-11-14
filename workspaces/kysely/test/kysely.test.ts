@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { Injectable, type DeveloperError } from '@leyyo/core';
-import { sqls } from '@leyyo/sql';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Injectable, logger, type DeveloperError } from '@leyyo/core';
+import { SqlRaisedError, sqls } from '@leyyo/sql';
 import {
   InjectKysely,
   kyselies,
@@ -129,6 +129,43 @@ describe('[2.2] SQLite', () => {
     } finally {
       await database.close();
     }
+  });
+
+  it('[2.2.3] a database of its own has a name of its own, never an attached one', async () => {
+    const database = SqlSqlite.create().configure({ file: ':memory:' }).attach();
+    const item = SqlKysely.create()
+      .configure('sqlite', { file: ':memory:', isReadOnly: false })
+      .attach() as SqlKysely<Database>;
+    const host = new SqlKyselyHost();
+    await host.resolve();
+    expect(item.isOwned).toBe(true);
+    expect(item.database.name).toBe('kysely-main');
+    expect(database.name).toBe('main');
+    await host.close();
+  });
+
+  it('[2.2.4] a database that fails to close is logged; the others still close', async () => {
+    const one = SqlKysely.create('one').configure('sqlite', { file: ':memory:' }).attach();
+    const two = SqlKysely.create('two').configure('sqlite', { file: ':memory:' }).attach();
+    const host = new SqlKyselyHost();
+    await host.resolve();
+    const broken = new SqlRaisedError({ database: 'kysely-one', op: 'close' });
+    vi.spyOn(one, 'close').mockRejectedValue(broken);
+    const error = vi.fn();
+    vi.spyOn(logger, 'named').mockReturnValue({ error } as unknown as ReturnType<
+      typeof logger.named
+    >);
+    try {
+      await host.close();
+    } finally {
+      vi.restoreAllMocks();
+    }
+    expect(two.isOwned).toBe(true);
+    await expect(two.database.ping()).rejects.toBeDefined();
+    expect(error).toHaveBeenCalledWith('A connection of a kysely failed to close', broken, {
+      kysely: 'one',
+    });
+    await one.close();
   });
 });
 

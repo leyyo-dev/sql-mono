@@ -1,10 +1,12 @@
 import { Config, Field } from '@leyyo/core';
 import {
+  SqlAuthenticationError,
   SqlBase,
   SqlConstraintError,
   SqlDeadlockError,
   SqlRaisedError,
   SqlSetup,
+  SqlTimeoutError,
   SqlUnavailableError,
   type SqlErrorClass,
   type SqlFileOptions,
@@ -22,20 +24,29 @@ export interface FakeClient {
   isClosed: boolean;
 }
 
-/** An error of the fake library, with the kind the fake maps it by. */
-export class FakeLibraryError extends Error {
-  readonly kind: 'constraint' | 'raised' | 'unavailable' | 'deadlock' | 'other';
-  readonly constraint: string | undefined;
+/** The kinds of error the fake library throws; the fake driver maps them. */
+export type FakeKind =
+  'constraint' | 'raised' | 'unavailable' | 'deadlock' | 'auth' | 'timeout' | 'other';
 
-  constructor(
-    kind: 'constraint' | 'raised' | 'unavailable' | 'deadlock' | 'other',
-    message = '',
-    constraint?: string,
-  ) {
-    super(message);
-    this.kind = kind;
-    this.constraint = constraint;
-  }
+/** An error of the fake library, with the kind the fake maps it by: a native error, like a library's. */
+export type FakeLibraryError = Error & {
+  readonly name: 'FakeLibraryError';
+  readonly kind: FakeKind;
+  readonly constraint: string | undefined;
+};
+
+/** Creates an error of the fake library. */
+export function fakeLibraryError(
+  kind: FakeKind,
+  message = '',
+  constraint?: string,
+): FakeLibraryError {
+  return Object.assign(new Error(message), { name: 'FakeLibraryError' as const, kind, constraint });
+}
+
+/** Whether `e` is an error of the fake library; matched by its name, like a library's class. */
+function isFakeLibraryError(e: unknown): e is FakeLibraryError {
+  return e instanceof Error && e.name === 'FakeLibraryError';
 }
 
 /** The FQN of `FakeConfig`. */
@@ -128,7 +139,7 @@ export class FakeDatabase extends SqlBase<FakeClient, SqlFileOptions> {
   }
 
   protected errorClassOf(e: unknown): SqlErrorClass | undefined {
-    if (!(e instanceof FakeLibraryError)) {
+    if (!isFakeLibraryError(e)) {
       return undefined;
     }
     return e.kind === 'constraint'
@@ -139,7 +150,11 @@ export class FakeDatabase extends SqlBase<FakeClient, SqlFileOptions> {
           ? SqlUnavailableError
           : e.kind === 'deadlock'
             ? SqlDeadlockError
-            : undefined;
+            : e.kind === 'auth'
+              ? SqlAuthenticationError
+              : e.kind === 'timeout'
+                ? SqlTimeoutError
+                : undefined;
   }
 }
 

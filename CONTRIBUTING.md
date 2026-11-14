@@ -67,6 +67,8 @@ standard TC39 decorators, `@leyyo/core` imported first.
   configs.
 - A local run, on the containers of `~/projects/manage/docker/README.md`, whose Env blocks give
   the variables: `my-postgres`, `my-mysql`, `my-mssql` (SQL Server 2025, amd64) and `my-oracle`.
+  `my-mssql` answers with a self-signed certificate: the knex MSSQL tests need
+  `SQL_MSSQL_SSL=false` (tedious refuses the certificate otherwise).
 
 ## Before committing
 

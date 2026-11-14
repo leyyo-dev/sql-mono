@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   config,
   ConfigLoadError,
   DeveloperError,
   Injectable,
+  logger,
   type ConfigSource,
 } from '@leyyo/core';
 import {
@@ -22,7 +23,7 @@ import {
   FAKE_CONFIG,
   FakeConfig,
   FakeDatabase,
-  FakeLibraryError,
+  fakeLibraryError,
   OtherConfig,
   OtherDatabase,
 } from './fake.ts';
@@ -122,13 +123,35 @@ describe('[3.3] host', () => {
 
   it('[3.3.3] a connection that cannot open stops the bootstrap with a mapped error', async () => {
     const db = FakeDatabase.create('broken').configure(FILE).attach();
-    db.failOpen = new FakeLibraryError('other', 'refused');
+    db.failOpen = fakeLibraryError('other', 'refused');
     const error = await new SqlHost().connect().then(
       () => undefined,
       (e: unknown) => e,
     );
     expect(error).toBeInstanceOf(SqlDatabaseError);
     expect((error as SqlDatabaseError).params).toMatchObject({ database: 'broken', op: 'connect' });
+  });
+
+  it('[3.3.4] a connection that fails to close is logged; the others still close', async () => {
+    const one = FakeDatabase.create('one').configure(FILE).attach();
+    const two = FakeDatabase.create('two').configure(FILE).attach();
+    const host = new SqlHost();
+    await host.connect();
+    const broken = new SqlDatabaseError({ database: 'one', op: 'close' });
+    vi.spyOn(one, 'close').mockRejectedValue(broken);
+    const error = vi.fn();
+    vi.spyOn(logger, 'named').mockReturnValue({ error } as unknown as ReturnType<
+      typeof logger.named
+    >);
+    try {
+      await host.close();
+    } finally {
+      vi.restoreAllMocks();
+    }
+    expect(two.isConnected).toBe(false);
+    expect(error).toHaveBeenCalledWith('A SQL connection failed to close', broken, {
+      database: 'one',
+    });
   });
 });
 
@@ -151,7 +174,7 @@ describe('[3.4] execute and errors', () => {
   it('[3.4.3] maps the errors of the library, the original as the cause', async () => {
     const db = FakeDatabase.create().configure(FILE).attach();
     await db.connect();
-    const original = new FakeLibraryError('constraint', 'duplicate key', 'uq_name');
+    const original = fakeLibraryError('constraint', 'duplicate key', 'uq_name');
     db.native.next = original;
     const error = await db.execute('INSERT').then(
       () => undefined,
@@ -168,7 +191,7 @@ describe('[3.4] execute and errors', () => {
 
   it('[3.4.4] a raised error keeps the message of the database', () => {
     const db = FakeDatabase.create().configure(FILE).attach();
-    const error = db.mapError(new FakeLibraryError('raised', 'stock is too low'), 'order');
+    const error = db.mapError(fakeLibraryError('raised', 'stock is too low'), 'order');
     expect(error).toBeInstanceOf(SqlRaisedError);
     expect(error.message).toBe('stock is too low');
     expect(error.params).toMatchObject({ op: 'order' });
@@ -176,7 +199,7 @@ describe('[3.4] execute and errors', () => {
 
   it('[3.4.5] an unknown error is SqlDatabaseError; an error of the platform stays', () => {
     const db = FakeDatabase.create().configure(FILE).attach();
-    expect(db.mapError(new FakeLibraryError('other'))).toBeInstanceOf(SqlDatabaseError);
+    expect(db.mapError(fakeLibraryError('other'))).toBeInstanceOf(SqlDatabaseError);
     const own = new SqlUnavailableError({ database: 'x', op: 'y' });
     expect(db.mapError(own)).toBe(own);
   });
@@ -302,7 +325,7 @@ describe('[3.8] transactions, streams and batches', () => {
       'COMMIT',
     ]);
     db.native.calls.length = 0;
-    db.native.next = new FakeLibraryError('constraint', 'dup');
+    db.native.next = fakeLibraryError('constraint', 'dup');
     await expect(db.transaction((tx) => tx.execute('INSERT 2'))).rejects.toThrow(
       SqlConstraintError,
     );
@@ -328,7 +351,7 @@ describe('[3.8] transactions, streams and batches', () => {
     const work = async (tx: { execute(sql: string): Promise<unknown> }): Promise<number> => {
       runs++;
       if (runs < 3) {
-        db.native.next = new FakeLibraryError('deadlock');
+        db.native.next = fakeLibraryError('deadlock');
       }
       await tx.execute('UPDATE 1');
       return runs;
@@ -357,5 +380,23 @@ describe('[3.8] transactions, streams and batches', () => {
       rows.push(row);
     }
     expect(rows).toEqual([{ id: 1 }, { id: 2 }]);
+  });
+
+  it('[3.8.5] an error of the own code of the work is thrown as it is, never mapped', async () => {
+    const db = FakeDatabase.create().configure(FILE).attach();
+    await db.connect();
+    const own = new TypeError('a bug of the work');
+    const thrown = await db.transaction(() => Promise.reject(own)).catch((e: unknown) => e);
+    expect(thrown).toBe(own);
+    // Another library's error inside the work (an HTTP call refused) is not the database's.
+    const other = fakeLibraryError('unavailable', 'ECONNREFUSED');
+    const thrownOther = await db
+      .transaction(async (tx) => {
+        await tx.execute('INSERT 1');
+        throw other;
+      })
+      .catch((e: unknown) => e);
+    expect(thrownOther).toBe(other);
+    expect(db.native.calls.map((c) => c.sql)).toContain('ROLLBACK');
   });
 });

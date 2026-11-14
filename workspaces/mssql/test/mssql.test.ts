@@ -7,6 +7,7 @@ import {
   SqlDeadlockError,
   SqlQueryError,
   SqlRaisedError,
+  SqlTimeoutError,
   SqlUnavailableError,
   sqls,
   type SqlServerOptions,
@@ -62,7 +63,7 @@ describe('[3.1] error mapping', () => {
       [515, SqlConstraintError],
       [1205, SqlDeadlockError],
       [18456, SqlAuthenticationError],
-      [1222, SqlUnavailableError],
+      [1222, SqlTimeoutError],
       [102, SqlQueryError],
       [208, SqlQueryError],
       [2812, SqlQueryError],
@@ -103,6 +104,9 @@ describe('[3.1] error mapping', () => {
     expect(db.mapError(mssqlError({ code: 'ELOGIN' }))).toBeInstanceOf(SqlAuthenticationError);
     expect(db.mapError(mssqlError({ code: 'ESOCKET' }))).toBeInstanceOf(SqlUnavailableError);
     expect(db.mapError(mssqlError({ code: 'ETIMEOUT' }))).toBeInstanceOf(SqlUnavailableError);
+    expect(db.mapError(mssqlError({ code: 'ETIMEOUT', name: 'RequestError' }))).toBeInstanceOf(
+      SqlTimeoutError,
+    );
   });
 
   it('[3.1.4] a server that cannot be reached stops connect', async () => {
@@ -132,6 +136,35 @@ describe.skipIf(!isSet)('[4.1] positional parameters', () => {
     try {
       const result = await db.execute<{ total: number }>('SELECT @p0 + @p1 AS total', [2, 3]);
       expect(result.rows).toEqual([{ total: 5 }]);
+    } finally {
+      await db.close();
+    }
+  });
+});
+
+describe.skipIf(!isSet)('[4.2] streams', () => {
+  beforeAll(() => {
+    config.load({ sources: [envSource()] });
+  });
+
+  afterEach(() => {
+    sqls.$testReset();
+  });
+
+  it('[4.2.1] a slow reader gets every row and no error after the last', async () => {
+    const db = SqlMssql.create()
+      .configure(SQL_MSSQL_CONFIG)
+      .native({ options: { trustServerCertificate: true } })
+      .attach();
+    await db.connect();
+    try {
+      const rows: unknown[] = [];
+      for await (const row of db.stream('SELECT 1 AS id UNION ALL SELECT 2 UNION ALL SELECT 3')) {
+        rows.push(row);
+        // Behind the request: it is done before the reader takes the next row.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect(rows).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
     } finally {
       await db.close();
     }

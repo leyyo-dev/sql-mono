@@ -7,6 +7,7 @@ import {
   SqlDeadlockError,
   SqlQueryError,
   SqlRaisedError,
+  SqlTimeoutError,
   SqlUnavailableError,
   sqls,
 } from '@leyyo/sql';
@@ -64,6 +65,8 @@ describe('[3.1] error mapping', () => {
       [28000, SqlAuthenticationError],
       [3113, SqlUnavailableError],
       [12541, SqlUnavailableError],
+      [1013, SqlTimeoutError],
+      [3156, SqlTimeoutError],
       [900, SqlQueryError],
       [904, SqlQueryError],
       [942, SqlQueryError],
@@ -93,6 +96,8 @@ describe('[3.1] error mapping', () => {
     const db = SqlOracle.create().configure(SQL).attach();
     expect(db.mapError(oracleError({ code: 'NJS-503' }))).toBeInstanceOf(SqlUnavailableError);
     expect(db.mapError(oracleError({ code: 'DPI-1080' }))).toBeInstanceOf(SqlUnavailableError);
+    expect(db.mapError(oracleError({ code: 'DPI-1067' }))).toBeInstanceOf(SqlTimeoutError);
+    expect(db.mapError(oracleError({ code: 'ECONNRESET' }))).toBeInstanceOf(SqlUnavailableError);
     expect(db.mapError(oracleError({}, 'ORA-12541: Cannot connect. No listener'))).toBeInstanceOf(
       SqlUnavailableError,
     );

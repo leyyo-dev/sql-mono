@@ -1,5 +1,5 @@
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { config, envSource } from '@leyyo/core';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { config, DeveloperError, envSource } from '@leyyo/core';
 import {
   SqlAuthenticationError,
   SqlConstraintError,
@@ -7,12 +7,14 @@ import {
   SqlDeadlockError,
   SqlQueryError,
   SqlRaisedError,
+  SqlTimeoutError,
   SqlUnavailableError,
   sqls,
   type SqlServerOptions,
 } from '@leyyo/sql';
 import { sqlSuite } from '@leyyo/sql/testing';
 import { SqlPostgres, SqlPostgresConfig } from '@leyyo/sql-postgres';
+import type { PoolClient } from 'pg';
 
 // Runs against a real server when SQL_POSTGRES_HOST is set, with the other SQL_POSTGRES_* keys of its
 // config; skipped otherwise.
@@ -58,7 +60,7 @@ describe('[3.1] error mapping', () => {
       ['40001', SqlDeadlockError],
       ['28P01', SqlAuthenticationError],
       ['08006', SqlUnavailableError],
-      ['57014', SqlUnavailableError],
+      ['57014', SqlTimeoutError],
       ['53300', SqlUnavailableError],
       ['42601', SqlQueryError],
       ['42P01', SqlQueryError],
@@ -96,5 +98,99 @@ describe('[3.1] error mapping', () => {
       .attach();
     await expect(db.connect()).rejects.toThrow(SqlUnavailableError);
     expect(db.isConnected).toBe(false);
+  });
+});
+
+describe.skipIf(!isSet)('[5] PostgreSQL commits and streams', () => {
+  const TABLE = 'leyyo_pg_commit_test';
+  let db: SqlPostgres;
+
+  beforeAll(async () => {
+    config.load({ sources: [envSource()] });
+    db = SqlPostgres.create('pg-commit').configure(config.get(SqlPostgresConfig)).attach();
+    await db.connect();
+    await db.execute(`DROP TABLE IF EXISTS ${TABLE}`);
+    await db.execute(`CREATE TABLE ${TABLE} (id INTEGER PRIMARY KEY)`);
+  });
+
+  afterAll(async () => {
+    await db.execute(`DROP TABLE IF EXISTS ${TABLE}`);
+    await db.close();
+    sqls.$testReset();
+    config.$testReset();
+  });
+
+  describe('[5.1] commit', () => {
+    it('[5.1.1] a COMMIT answered with ROLLBACK throws; nothing was written', async () => {
+      const done = db.transaction(async (tx) => {
+        await tx.execute(`INSERT INTO ${TABLE} (id) VALUES (1)`);
+        // The work swallows a failed statement; PostgreSQL has aborted the transaction.
+        await tx.execute('SELECT * FROM leyyo_no_such_table').catch(() => undefined);
+        return 'ok';
+      });
+      await expect(done).rejects.toThrow(SqlDatabaseError);
+      const { rows } = await db.execute<{ n: string }>(`SELECT count(*) AS n FROM ${TABLE}`);
+      expect(rows[0]?.n).toBe('0');
+    });
+  });
+
+  describe('[5.2] streams', () => {
+    /** The statements the clients of the pool run until `stop()`. */
+    const watch = (): { seen: string[]; stop: () => void } => {
+      const seen: string[] = [];
+      const pool = db.native;
+      const connect = pool.connect.bind(pool) as () => Promise<PoolClient>;
+      // Only the promise form, which streams use; pool.query passes a callback and is not watched.
+      // The wrappers are own properties over the methods of the prototypes; deleting them restores.
+      pool.connect = (async () => {
+        const client = await connect();
+        const query = client.query.bind(client) as (...args: unknown[]) => unknown;
+        client.query = ((sql: unknown, ...rest: unknown[]) => {
+          seen.push(typeof sql === 'string' ? sql : '?');
+          return query(sql, ...rest);
+        }) as typeof client.query;
+        const release = client.release.bind(client);
+        client.release = (e?: Error | boolean) => {
+          delete (client as { query?: unknown }).query;
+          release(e);
+        };
+        return client;
+      }) as typeof pool.connect;
+      return {
+        seen,
+        stop: () => {
+          delete (pool as { connect?: unknown }).connect;
+        },
+      };
+    };
+
+    it('[5.2.1] a stream read to its end commits and runs no ROLLBACK', async () => {
+      const watched = watch();
+      const { seen } = watched;
+      const rows: unknown[] = [];
+      try {
+        for await (const row of db.stream('SELECT 1 AS id')) {
+          rows.push(row);
+        }
+      } finally {
+        watched.stop();
+      }
+      expect(rows).toEqual([{ id: 1 }]);
+      expect(seen).toContain('COMMIT');
+      expect(seen).not.toContain('ROLLBACK');
+    });
+
+    it('[5.2.2] a developer error after BEGIN gives a healthy client back to the pool', async () => {
+      const pool = db.native;
+      await db.execute('SELECT 1');
+      const before = pool.totalCount;
+      const read = async (): Promise<void> => {
+        for await (const row of db.stream('SELECT $1::int AS id', { id: 1 })) {
+          expect(row).toBeUndefined();
+        }
+      };
+      await expect(read()).rejects.toThrow(DeveloperError);
+      expect(pool.totalCount).toBe(before);
+    });
   });
 });

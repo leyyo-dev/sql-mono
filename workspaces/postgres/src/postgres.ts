@@ -3,13 +3,15 @@ import {
   SqlAuthenticationError,
   SqlBase,
   SqlConstraintError,
+  SqlDatabaseError,
   SqlDeadlockError,
   SqlQueryError,
   SqlRaisedError,
   SqlSetup,
+  SqlTimeoutError,
   SqlUnavailableError,
+  SQL_ISOLATION_LEVELS,
   type SqlErrorClass,
-  type SqlIsolation,
   type SqlNativeTransaction,
   type SqlParams,
   type SqlResult,
@@ -37,7 +39,7 @@ const CODES: Readonly<Record<string, SqlErrorClass>> = {
   '57P01': SqlUnavailableError,
   '57P02': SqlUnavailableError,
   '57P03': SqlUnavailableError,
-  '57014': SqlUnavailableError,
+  '57014': SqlTimeoutError,
   '40P01': SqlDeadlockError,
   '40001': SqlDeadlockError,
 };
@@ -52,16 +54,6 @@ const CODE_CLASSES: Readonly<Record<string, SqlErrorClass>> = {
   '42': SqlQueryError,
 };
 
-/** Error codes of Node.js sockets. */
-const NETWORK_CODES = new Set([
-  'ECONNREFUSED',
-  'ECONNRESET',
-  'ENOTFOUND',
-  'EHOSTUNREACH',
-  'ETIMEDOUT',
-  'EPIPE',
-]);
-
 /** Messages of pg for a connection that broke or could not be made. */
 const CONNECTION_MESSAGES = [
   /connection terminated/i,
@@ -71,14 +63,6 @@ const CONNECTION_MESSAGES = [
 ];
 
 const SQLSTATE = /^[0-9A-Z]{5}$/;
-
-/** The isolation levels as PostgreSQL writes them. */
-const ISOLATION: Readonly<Record<SqlIsolation, string>> = {
-  'read-uncommitted': 'READ UNCOMMITTED',
-  'read-committed': 'READ COMMITTED',
-  'repeatable-read': 'REPEATABLE READ',
-  serializable: 'SERIALIZABLE',
-};
 
 /** The rows a stream fetches at a time. */
 const CURSOR_ROWS = 500;
@@ -156,7 +140,11 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
       run: (sql, params) => this._query(client, sql, params),
       stream: (sql, params) => this._cursor(client, sql, params),
       commit: async () => {
-        await client.query('COMMIT');
+        const answer = await client.query('COMMIT');
+        if (answer.command === 'ROLLBACK') {
+          // An aborted transaction (a statement of it failed) answers COMMIT with ROLLBACK.
+          throw this._rolledBack();
+        }
         release();
       },
       rollback: async () => {
@@ -183,21 +171,36 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
     params?: SqlParams,
   ): AsyncGenerator<R> {
     const client = await native.connect();
-    let failure: unknown;
+    let isEnded = false;
     try {
       await client.query('BEGIN');
       yield* this._cursor<R>(client, sql, params);
-      await client.query('COMMIT');
-    } catch (e) {
-      failure = e;
-      throw e;
-    } finally {
-      if (failure === undefined) {
-        // Broken off: the open transaction ends with its cursor.
-        await client.query('ROLLBACK').catch(() => undefined);
+      const answer = await client.query('COMMIT');
+      isEnded = true;
+      if (answer.command === 'ROLLBACK') {
+        throw this._rolledBack();
       }
-      client.release(failure instanceof Error ? failure : undefined);
+    } finally {
+      if (isEnded) {
+        client.release();
+      } else {
+        // Failed or broken off: the open transaction ends with its cursor. Only a client whose
+        // rollback failed is broken; a healthy one goes back to the pool.
+        let broken: Error | boolean | undefined;
+        await client.query('ROLLBACK').catch((e: unknown) => {
+          broken = e instanceof Error ? e : true;
+        });
+        client.release(broken);
+      }
     }
+  }
+
+  /**
+   * The error of a COMMIT that PostgreSQL answered with ROLLBACK (a statement of the transaction
+   * failed and the work went on): nothing was written.
+   */
+  private _rolledBack(): SqlDatabaseError {
+    return new SqlDatabaseError({ database: this.name, op: 'commit' });
   }
 
   /**
@@ -229,7 +232,7 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
     const parts = [
       ...(options.isolation === undefined
         ? []
-        : [`ISOLATION LEVEL ${ISOLATION[options.isolation]}`]),
+        : [`ISOLATION LEVEL ${SQL_ISOLATION_LEVELS[options.isolation]}`]),
       ...(options.isReadOnly === undefined
         ? []
         : [options.isReadOnly ? 'READ ONLY' : 'READ WRITE']),
@@ -263,11 +266,11 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
   }
 
   protected errorClassOf(e: unknown): SqlErrorClass | undefined {
-    const code = this._codeOf(e);
-    if (code !== undefined && SQLSTATE.test(code)) {
+    const code = this.fieldOf(e, 'code');
+    if (typeof code === 'string' && SQLSTATE.test(code)) {
       return CODES[code] ?? CODE_CLASSES[code.slice(0, 2)];
     }
-    if (code !== undefined && NETWORK_CODES.has(code)) {
+    if (this.isNetworkCode(code)) {
       return SqlUnavailableError;
     }
     if (e instanceof Error && CONNECTION_MESSAGES.some((i) => i.test(e.message))) {
@@ -308,13 +311,5 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
       });
     }
     return { ...own, ...leyyo };
-  }
-
-  /** The `code` of a pg error: a SQLSTATE of the server or a socket code of Node.js. */
-  private _codeOf(e: unknown): string | undefined {
-    if (typeof e !== 'object' || e === null || !('code' in e)) {
-      return undefined;
-    }
-    return typeof e.code === 'string' ? e.code : undefined;
   }
 }

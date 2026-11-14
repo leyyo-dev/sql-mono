@@ -154,7 +154,7 @@ sqls.list();
   `DeveloperError` on that first access.
 - `SqlHost` is `@Injectable` and joins the application when `@leyyo/sql` is imported: it reads the
   config of the connections that take one and opens every connection at bootstrap (all at once; one that fails stops the start) and closes them at
-  shutdown (one that fails to close does not keep the others open). No signal handlers of its own.
+  shutdown (one that fails to close does not keep the others open, and its error is logged). No signal handlers of its own.
 - `sqls.hook(hookOrTransport, { digestKey? })` attaches a `SqlHook` (`SourceHook` of
   `@leyyo/core`) or a transport: `connect()` sends `opened` once a connection is open, `close()`
   sends `closed` with how long it was open, after the work and unawaited (`docs/hooks.md` of
@@ -202,15 +202,16 @@ Each driver has a mapper from its library's errors to these classes; the origina
 `cause`. No class carries a code (`err.1.1`): SQLSTATE, `errno` and the like stay inside the
 `cause`.
 
-| Class                    | Extends                   | When                                                                                                                                |
-| ------------------------ | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `SqlUnavailableError`    | `ServiceUnavailableError` | the server cannot be reached, the connection broke, the pool had no free connection in time, the statement timed out                |
-| `SqlAuthenticationError` | `ServiceUnavailableError` | the server refused the user or the password                                                                                         |
-| `SqlConstraintError`     | `ConflictError`           | a unique, foreign key, not-null or check constraint failed                                                                          |
-| `SqlDeadlockError`       | `ConflictError`           | a deadlock or a serialization failure; retrying may help                                                                            |
-| `SqlRaisedError`         | `BaseError`               | the database code raised an error on purpose (`RAISE`, `SIGNAL`, `THROW`, `RAISE_APPLICATION_ERROR`); the message is the database's |
-| `SqlQueryError`          | `BaseError`               | the statement is wrong: syntax, unknown table or column, wrong types                                                                |
-| `SqlDatabaseError`       | `BaseError`               | any other failure of the database or its library                                                                                    |
+| Class                    | Extends                   | When                                                                                                                                     |
+| ------------------------ | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `SqlUnavailableError`    | `ServiceUnavailableError` | the server cannot be reached, the connection broke, the pool had no free connection in time; the only class that marks a connection down |
+| `SqlTimeoutError`        | `GatewayTimeoutError`     | one statement did not finish in time: the statement timeout, a lock or a busy file waited for too long                                   |
+| `SqlAuthenticationError` | `BaseError`               | the server refused the user or the password, or a right; a problem of the setup (500)                                                    |
+| `SqlConstraintError`     | `ConflictError`           | a unique, foreign key, not-null or check constraint failed                                                                               |
+| `SqlDeadlockError`       | `ConflictError`           | a deadlock or a serialization failure; retrying may help                                                                                 |
+| `SqlRaisedError`         | `BaseError`               | the database code raised an error on purpose (`RAISE`, `SIGNAL`, `THROW`, `RAISE_APPLICATION_ERROR`); the message is the database's      |
+| `SqlQueryError`          | `BaseError`               | the statement is wrong: syntax, unknown table or column, wrong types                                                                     |
+| `SqlDatabaseError`       | `BaseError`               | any other failure of the database or its library                                                                                         |
 
 - Params: `database` (the connection name), `op` (`execute`, `connect`, `close` or what the caller
   gives `mapError`), and for constraints `constraint` when the library tells it. Never the SQL
@@ -242,7 +243,9 @@ Taken on 2026-11-01:
 1. **Injection form.** `@InjectSql(name?)` and `@InjectSql(Class, name?)`, lazy accessors over the
    pool (section 6); no token per name.
 2. **Deadlock status.** `SqlDeadlockError` extends `ConflictError` (409).
-3. **Authentication status.** `SqlAuthenticationError` extends `ServiceUnavailableError` (503).
+3. **Authentication status.** `SqlAuthenticationError` extends `BaseError` (500), and a statement
+   timeout is `SqlTimeoutError` (504) (2026-11-14): only `SqlUnavailableError` marks an optional
+   connection down, so one refused right or one slow statement never takes it out.
 4. **SQLite library.** `node:sqlite`, built in, no dependency. It is synchronous; `execute` stays
    async for the same signature as the other drivers.
 5. **Oracle mode** (2026-11-07). Thin mode by default; `.instantClient({ libDir })` is optional and

@@ -1,5 +1,5 @@
 import { DeveloperError } from '@leyyo/core';
-import type { SqlBase } from '@leyyo/sql';
+import type { SqlBase, SqlLayerDriver } from '@leyyo/sql';
 import type { SqlMssqlOptions } from '@leyyo/sql-mssql';
 import type { SqlMysqlOptions } from '@leyyo/sql-mysql';
 import type { SqlOracleOptions } from '@leyyo/sql-oracle';
@@ -26,11 +26,7 @@ export interface SqlKnexTypes {
 export type SqlKnexType = Extract<keyof SqlKnexTypes, string>;
 
 /** The class of a driver as a knex uses it: `create(name)` and the setup chain. */
-export interface SqlKnexDriver {
-  create(name: string): {
-    configure(value: object | string): { readonly $leyyo: { build(): SqlBase } };
-  };
-}
+export type SqlKnexDriver = SqlLayerDriver;
 
 /** What a knex knows of a database type. */
 export interface SqlKnexTypeEntry {

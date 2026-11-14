@@ -26,8 +26,8 @@
 SQL databases of the Leyyo platform for Node.js: the SQL base and its drivers. A connection is
 named, set up the same way for every database, opens at bootstrap and closes at shutdown, and is
 injected into services. It runs plain statements with `execute`; everything else goes through the
-library's own client (`native`). Errors of every library come out as the same error classes. All
-workspaces share one version.
+library's own client (`native`). Errors of every library come out as the same error classes. Each
+workspace versions on its own.
 
 | Workspace | Folder                | Package               | What it is                                            |
 | --------- | --------------------- | --------------------- | ----------------------------------------------------- |

@@ -70,6 +70,10 @@ standard TC39 decorators, `@leyyo/core` imported first.
 
 - Vitest; tests live in each package's `test/` folder as `*.test.ts`, with hierarchical ids.
 - Test runs are quiet: console output shows only for failing tests.
+- Shared helpers come from `@leyyo/core/testing` (`testTool`: config sources, `codeOf`,
+  `rejectionOf`, `settle`, a recording hook transport, `envOf` for the keys of a server); never
+  copy them into a test file. `sqlSuite` keeps its own few lines, since its peer range of
+  `@leyyo/core` predates `@leyyo/core/testing`.
 - Every driver runs the shared suite of `@leyyo/sql/testing` (`sqlSuite`). SQLite runs it always,
   in memory; the server drivers run it through their own config when its host is set and are
   skipped otherwise: `SQL_POSTGRES_HOST` (or `PGHOST`), `SQL_MYSQL_HOST`, `SQL_MSSQL_HOST`,
@@ -84,6 +88,4 @@ standard TC39 decorators, `@leyyo/core` imported first.
 
 ## Before committing
 
-`npm run check` must pass. Every commit raises the version, the same in every workspace:
-`leyyo commit "<message>"` raises the build number when needed. The pre-commit hook
-(`leyyo guard`) refuses a commit whose version is not greater than the one in `HEAD`.
+`npm run check` must pass. Packages version on their own: every commit raises the version of each package it changes and leaves the others as they are. Stage the files (`git add`), then `leyyo commit "<message>"` raises the build number of the changed packages when needed (`leyyo bump minor -w <workspace>` and the like for a bigger step). The pre-commit hook (`leyyo guard`) refuses a commit that leaves a changed package at its version in `HEAD` or moves the version of a package that did not change.

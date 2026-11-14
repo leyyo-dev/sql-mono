@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Injectable, logger, type DeveloperError } from '@leyyo/core';
+import { Injectable, logger } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { SqlRaisedError, sqls } from '@leyyo/sql';
 import {
   InjectKysely,
@@ -18,16 +19,6 @@ interface Database {
   kysely_note: { id: number; title: string };
 }
 
-/** The key of a developer error, or `undefined` for anything else. */
-async function codeOf(call: () => unknown): Promise<string | undefined> {
-  try {
-    await call();
-  } catch (e) {
-    return (e as DeveloperError).code;
-  }
-  return undefined;
-}
-
 afterEach(() => {
   kyselies.$testReset();
   sqls.$testReset();
@@ -44,21 +35,23 @@ describe('[2.1] setup and the pool', () => {
   });
 
   it('[2.1.2] refuses an unknown type, a missing configure and a repeated option', async () => {
-    expect(await codeOf(() => SqlKysely.create().configure('nope' as SqlKyselyType))).toBe(
-      'leyyo.sql.kysely.unknown-type',
-    );
+    expect(
+      await testTool.rejectionCodeOf(() => SqlKysely.create().configure('nope' as SqlKyselyType)),
+    ).toBe('leyyo.sql.kysely.unknown-type');
     kyselies.$testReset();
-    expect(await codeOf(() => SqlKysely.create().attach())).toBe(
+    expect(await testTool.rejectionCodeOf(() => SqlKysely.create().attach())).toBe(
       'leyyo.sql.kysely.missing-options',
     );
     kyselies.$testReset();
     const setup = SqlKysely.create().native({});
-    expect(await codeOf(() => setup.native({}))).toBe('leyyo.sql.kysely.repeated-option');
+    expect(await testTool.rejectionCodeOf(() => setup.native({}))).toBe(
+      'leyyo.sql.kysely.repeated-option',
+    );
   });
 
   it('[2.1.3] the connection is known only after bootstrap; a setup left without attach() is attached then', async () => {
     const item = SqlKysely.create().configure('sqlite', { file: ':memory:' }).attach();
-    expect(await codeOf(() => item.native)).toBe('leyyo.sql.kysely.not-resolved');
+    expect(await testTool.rejectionCodeOf(() => item.native)).toBe('leyyo.sql.kysely.not-resolved');
     kyselies.$testReset();
     SqlKysely.create().configure('sqlite', { file: ':memory:' });
     await new SqlKyselyHost().resolve();

@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { config, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   SqlAuthenticationError,
   SqlDuplicateError,
@@ -19,8 +20,8 @@ import { SqlOracle, SqlOracleConfig, type SqlOracleOptions } from '@leyyo/sql-or
 // other SQL_ORACLE_* keys of its config: in thin mode, or in thick mode when SQL_ORACLE_LIB_DIR
 // names the folder of Instant Client; skipped otherwise.
 const isSet =
-  process.env['SQL_ORACLE_HOST'] !== undefined ||
-  process.env['SQL_ORACLE_CONNECT_STRING'] !== undefined;
+  testTool.envOf('SQL_ORACLE')['host'] !== undefined ||
+  testTool.envOf('SQL_ORACLE')['connectString'] !== undefined;
 
 const SQL: SqlOracleOptions = { host: 'localhost', database: 'xe', user: 'x', password: 'x' };
 
@@ -112,10 +113,7 @@ describe('[3.1] error mapping', () => {
       .configure({ user: 'x', password: 'x', connectString: '127.0.0.1:1/x' })
       .attach();
     // Nothing listens there: the connect string is taken, and only the server is missing.
-    const error = await db.connect().then(
-      () => undefined,
-      (e: unknown) => e,
-    );
+    const error = await testTool.rejectionOf(db.connect());
     expect(error).toBeDefined();
     expect(error).not.toBeInstanceOf(DeveloperError);
   });

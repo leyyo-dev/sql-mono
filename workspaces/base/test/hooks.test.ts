@@ -1,29 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { config, sourceHooks, type HookTransport, type ConfigSource } from '@leyyo/core';
+import { config, sourceHooks } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { sqls, type SourceClosed, type SourceOpened } from '@leyyo/sql';
 import { BareDatabase, FAKE_CONFIG, FakeDatabase } from './fake.ts';
-
-/** Waits until the hooks' calls, which are not awaited, ran. */
-const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
-
-/** A config source of fixed values. */
-const env = (values: Record<string, string>): ConfigSource => ({
-  name: 'env',
-  keys: () => Object.keys(values),
-  get: (key) => values[key],
-});
-
-/** A transport that keeps what it is sent. */
-function fakeTransport(sent: { channel: string; data: object }[]): HookTransport {
-  return {
-    send: (channel, data) => {
-      sent.push({ channel, data });
-      return Promise.resolve();
-    },
-    request: () => Promise.reject(new Error('no request')),
-    consume: () => Promise.resolve(() => Promise.resolve()),
-  };
-}
 
 const FILE = { file: ':memory:' };
 
@@ -39,11 +18,11 @@ describe('[7.1] hooks', () => {
     const closed: SourceClosed[] = [];
     const sent: { channel: string; data: object }[] = [];
     sqls.hook({ opened: (e) => void opened.push(e), closed: (e) => void closed.push(e) });
-    sqls.hook(fakeTransport(sent));
+    sqls.hook(testTool.transport(sent));
     const db = FakeDatabase.create('reports').configure(FILE).attach();
     await db.connect();
     await db.connect();
-    await settle();
+    await testTool.settle();
     expect(opened).toHaveLength(1);
     expect(opened[0]).toMatchObject({
       area: 'sql',
@@ -59,7 +38,7 @@ describe('[7.1] hooks', () => {
     expect(Date.parse(opened[0]?.openedAt ?? '')).not.toBeNaN();
     await db.close();
     await db.close();
-    await settle();
+    await testTool.settle();
     expect(closed).toHaveLength(1);
     expect(closed[0]).toMatchObject({ area: 'sql', tech: 'fake', name: 'reports' });
     expect(closed[0]?.openMs).toBeGreaterThanOrEqual(0);
@@ -68,14 +47,14 @@ describe('[7.1] hooks', () => {
   });
 
   it('[7.1.2] a config names its section; a driver without a config emits too', async () => {
-    config.load({ sources: [env({ SQLT_FAKE_FILE: 'a.db' })] });
+    config.load({ sources: [testTool.source({ SQLT_FAKE_FILE: 'a.db' }, 'env')] });
     const opened: SourceOpened[] = [];
     sqls.hook({ opened: (e) => void opened.push(e) });
     const db = FakeDatabase.create().configure(FAKE_CONFIG).attach();
     const bare = BareDatabase.create('bare').configure(FILE).attach();
     await db.connect();
     await bare.connect();
-    await settle();
+    await testTool.settle();
     expect(opened[0]).toMatchObject({
       given: 'config',
       config: { fqn: FAKE_CONFIG, prefix: 'SQLT_FAKE' },
@@ -96,7 +75,7 @@ describe('[7.1] hooks', () => {
     });
     await db.connect();
     await db.close();
-    await settle();
+    await testTool.settle();
     expect(read).toBe(0);
   });
 
@@ -112,7 +91,7 @@ describe('[7.1] hooks', () => {
     const db = FakeDatabase.create().configure(FILE).attach();
     await expect(db.connect()).resolves.toBeUndefined();
     await expect(db.close()).resolves.toBeUndefined();
-    await settle();
+    await testTool.settle();
     expect(opened).toHaveLength(1);
   });
 
@@ -122,7 +101,7 @@ describe('[7.1] hooks', () => {
     const db = FakeDatabase.create().configure(FILE).attach();
     db.failOpen = new Error('refused');
     await expect(db.connect()).rejects.toThrow();
-    await settle();
+    await testTool.settle();
     expect(opened).toHaveLength(0);
   });
 
@@ -134,11 +113,11 @@ describe('[7.1] hooks', () => {
     const db = FakeDatabase.create('reports')
       .configure(FILE)
       .hook({ opened: (e) => void own.push(`opened ${e.name}`) })
-      .hook(fakeTransport(sent))
+      .hook(testTool.transport(sent))
       .attach();
     await db.connect();
     await db.close();
-    await settle();
+    await testTool.settle();
     expect(own).toEqual(['opened reports']);
     expect(sent.map((i) => i.channel)).toEqual(['sql.opened', 'sql.closed']);
     expect(area).toEqual([]);
@@ -155,7 +134,7 @@ describe('[7.1] hooks', () => {
     const other = FakeDatabase.create('other').configure(FILE).attach();
     await db.connect();
     await other.connect();
-    await settle();
+    await testTool.settle();
     expect(own).toEqual(['reports']);
     expect(area).toEqual(['other']);
   });
@@ -173,7 +152,7 @@ describe('[7.1] hooks', () => {
     const other = FakeDatabase.create('other').configure(FILE).attach();
     await db.connect();
     await other.connect();
-    await settle();
+    await testTool.settle();
     expect(area).toEqual(['reports', 'other']);
     expect(plain).toEqual(['other']);
     expect(own).toEqual([]);
@@ -184,11 +163,11 @@ describe('[7.1] hooks', () => {
     const closed: SourceClosed[] = [];
     const sent: { channel: string; data: object }[] = [];
     sourceHooks.hook({ opened: (e) => void opened.push(e), closed: (e) => void closed.push(e) });
-    sourceHooks.hook(fakeTransport(sent));
+    sourceHooks.hook(testTool.transport(sent));
     const db = FakeDatabase.create('reports').configure(FILE).attach();
     await db.connect();
     await db.close();
-    await settle();
+    await testTool.settle();
     expect(opened.map((e) => [e.area, e.name])).toEqual([['sql', 'reports']]);
     expect(closed.map((e) => [e.area, e.name])).toEqual([['sql', 'reports']]);
     expect(sent.map((i) => i.channel)).toEqual(['sql.opened', 'sql.closed']);
@@ -204,7 +183,7 @@ describe('[7.1] hooks', () => {
     const db = setup.attach();
     expect(() => setup.hook({})).toThrow(expect.objectContaining({ code: 'leyyo.sql.attached' }));
     await db.connect();
-    await settle();
+    await testTool.settle();
     expect(first).toEqual(['reports']);
     expect(second).toEqual(['reports']);
   });

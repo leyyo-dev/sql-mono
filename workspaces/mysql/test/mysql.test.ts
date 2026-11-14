@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { config, envSource, registry, Sealed } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   SqlAuthenticationError,
   SqlDuplicateError,
@@ -18,7 +19,7 @@ import { SqlMysql, SqlMysqlConfig } from '@leyyo/sql-mysql';
 
 // Runs against a real server when SQL_MYSQL_HOST is set, with the other SQL_MYSQL_* keys of its
 // config; skipped otherwise.
-const isSet = process.env['SQL_MYSQL_HOST'] !== undefined;
+const isSet = testTool.envOf('SQL_MYSQL')['host'] !== undefined;
 
 const SQL: SqlServerOptions = { host: 'localhost', database: 'x', user: 'x', password: 'x' };
 
@@ -165,7 +166,7 @@ describe.skipIf(!isSet)('[4.1] stream timeout', () => {
       for await (const row of db.stream(sql)) {
         expect(row).toBeDefined();
         if (count++ === 0) {
-          await new Promise((resolve) => setTimeout(resolve, 400));
+          await testTool.settle(400);
         }
       }
       expect(count).toBe(1000);

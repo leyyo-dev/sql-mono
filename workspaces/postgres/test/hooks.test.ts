@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { sourceHookTool } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { sqls, type SourceOpened, type SqlServerOptions, type SqlSettings } from '@leyyo/sql';
 import { SqlPostgres, SqlPostgresConfig, SqlPostgresSetup } from '@leyyo/sql-postgres';
 
@@ -33,9 +34,6 @@ class OfflinePostgres extends SqlPostgres {
   }
 }
 
-/** Waits until the hooks' calls, which are not awaited, ran. */
-const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
-
 const KEY = { id: 'k1', secret: 'sql-hook-key' };
 
 const SQL: SqlServerOptions = {
@@ -56,7 +54,7 @@ describe('[4.1] hooks', () => {
     sqls.hook({ opened: (e) => void got.push(e) }, { digestKey: KEY });
     const db = OfflinePostgres.create().configure(SQL).native({ application_name: 'x' }).attach();
     await db.connect();
-    await settle();
+    await testTool.settle();
     const [event] = got;
     expect(event).toMatchObject({
       area: 'sql',
@@ -76,7 +74,7 @@ describe('[4.1] hooks', () => {
     sqls.hook({ opened: (e) => void got.push(e) });
     const db = OfflinePostgres.create().configure(SQL).attach();
     await db.connect();
-    await settle();
+    await testTool.settle();
     expect(got[0]?.fields['password']).toBeUndefined();
     expect(got[0]?.omitted).toEqual(['password']);
     expect(JSON.stringify(got[0])).not.toContain('Fener77');

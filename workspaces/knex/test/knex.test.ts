@@ -1,12 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  config,
-  DeveloperError,
-  Injectable,
-  logger,
-  packageGuard,
-  type ConfigSource,
-} from '@leyyo/core';
+import { config, Injectable, logger, packageGuard } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   SqlBase,
   SqlDuplicateError,
@@ -45,23 +39,6 @@ declare module '@leyyo/sql-knex' {
     'test-missing': SqlFileOptions;
   }
 }
-
-/** The key of a developer error, or `undefined` for anything else. */
-async function codeOf(call: () => unknown): Promise<string | undefined> {
-  try {
-    await call();
-  } catch (e) {
-    return e instanceof DeveloperError ? e.code : undefined;
-  }
-  return undefined;
-}
-
-/** A config source of fixed values. */
-const env = (values: Record<string, string>): ConfigSource => ({
-  name: 'env',
-  keys: () => Object.keys(values),
-  get: (key) => values[key],
-});
 
 /** A connection that records what it is given; its `tech` is the driver it stands for. */
 class RecordingDatabase extends SqlBase<
@@ -209,7 +186,7 @@ describe('[2.1] setup and the pool', () => {
       .attach();
     const main = SqlSqlite.create().configure(FILE).attach();
     const shared = SqlKnex.create().configure('sqlite', FILE).attach();
-    expect(await codeOf(() => own.database)).toBe('leyyo.sql.knex.not-resolved');
+    expect(await testTool.rejectionCodeOf(() => own.database)).toBe('leyyo.sql.knex.not-resolved');
     await new SqlKnexHost().resolve();
     expect([own.isOwned, shared.isOwned]).toEqual([true, false]);
     expect(shared.database).toBe(main);
@@ -220,31 +197,41 @@ describe('[2.1] setup and the pool', () => {
   });
 
   it('[2.1.2] an unknown type stops the setup; a driver that is not installed stops the start', async () => {
-    expect(await codeOf(() => SqlKnex.create().configure('nothing' as SqlKnexType, FILE))).toBe(
-      'leyyo.sql.knex.unknown-type',
-    );
+    expect(
+      await testTool.rejectionCodeOf(() =>
+        SqlKnex.create().configure('nothing' as SqlKnexType, FILE),
+      ),
+    ).toBe('leyyo.sql.knex.unknown-type');
     // The refused setup was never attached; forget it.
     knexes.$testReset();
     SqlKnex.create().configure('test-missing', FILE).attach();
-    expect(await codeOf(() => new SqlKnexHost().resolve())).toBe('leyyo.sql.knex.missing-driver');
+    expect(await testTool.rejectionCodeOf(() => new SqlKnexHost().resolve())).toBe(
+      'leyyo.sql.knex.missing-driver',
+    );
   });
 
   it('[2.1.3] .configure() is required and called once; a setup is attached once', async () => {
-    expect(await codeOf(() => SqlKnex.create('a').attach())).toBe('leyyo.sql.knex.missing-options');
+    expect(await testTool.rejectionCodeOf(() => SqlKnex.create('a').attach())).toBe(
+      'leyyo.sql.knex.missing-options',
+    );
     expect(
-      await codeOf(() => SqlKnex.create('b').configure('sqlite', FILE).configure('sqlite', FILE)),
+      await testTool.rejectionCodeOf(() =>
+        SqlKnex.create('b').configure('sqlite', FILE).configure('sqlite', FILE),
+      ),
     ).toBe('leyyo.sql.knex.repeated-option');
     const setup = SqlKnex.create('c').configure('sqlite', FILE);
     setup.attach();
-    expect(await codeOf(() => setup.attach())).toBe('leyyo.sql.knex.attached');
-    expect(await codeOf(() => SqlKnex.create('c').configure('sqlite', FILE).attach())).toBe(
-      'leyyo.sql.knex.duplicate-name',
-    );
+    expect(await testTool.rejectionCodeOf(() => setup.attach())).toBe('leyyo.sql.knex.attached');
+    expect(
+      await testTool.rejectionCodeOf(() => SqlKnex.create('c').configure('sqlite', FILE).attach()),
+    ).toBe('leyyo.sql.knex.duplicate-name');
   });
 
   it('[2.1.4] a setup left without attach() and its options stops the start', async () => {
     SqlKnex.create('lost');
-    expect(await codeOf(() => new SqlKnexHost().resolve())).toBe('leyyo.sql.knex.missing-options');
+    expect(await testTool.rejectionCodeOf(() => new SqlKnexHost().resolve())).toBe(
+      'leyyo.sql.knex.missing-options',
+    );
   });
 
   it('[2.1.5] injects a knex by its name, `main` without one', () => {
@@ -263,7 +250,7 @@ describe('[2.1] setup and the pool', () => {
 
   it("[2.1.6] without options it reads the driver's config under its own name", async () => {
     const reports = SqlKnex.create('reports').configure('sqlite').attach();
-    config.load({ sources: [env({ SQL_SQLITE_REPORTS_FILE: ':memory:' })] });
+    config.load({ sources: [testTool.source({ SQL_SQLITE_REPORTS_FILE: ':memory:' }, 'env')] });
     await new SqlKnexHost().resolve();
     expect(reports.isOwned).toBe(true);
     const result = await reports.execute(reports.native.raw('select 1 as one'));
@@ -274,7 +261,9 @@ describe('[2.1] setup and the pool', () => {
     SqlSqlite.create('one').configure(FILE).attach();
     SqlSqlite.create('two').configure(FILE).attach();
     SqlKnex.create().configure('sqlite', FILE).attach();
-    expect(await codeOf(() => new SqlKnexHost().resolve())).toBe('leyyo.sql.ambiguous-share');
+    expect(await testTool.rejectionCodeOf(() => new SqlKnexHost().resolve())).toBe(
+      'leyyo.sql.ambiguous-share',
+    );
   });
 
   it('[2.1.8] a connection of its own has a name of its own, never an attached one', async () => {
@@ -429,18 +418,30 @@ const SERVERS: readonly LiveServer[] = [
     id: '3.1',
     title: 'PostgreSQL',
     type: 'postgres',
-    isSet: process.env['SQL_POSTGRES_HOST'] !== undefined || process.env['PGHOST'] !== undefined,
+    isSet:
+      testTool.envOf('SQL_POSTGRES')['host'] !== undefined ||
+      testTool.envOf('PG')['host'] !== undefined,
   },
-  { id: '3.2', title: 'MySQL', type: 'mysql', isSet: process.env['SQL_MYSQL_HOST'] !== undefined },
+  {
+    id: '3.2',
+    title: 'MySQL',
+    type: 'mysql',
+    isSet: testTool.envOf('SQL_MYSQL')['host'] !== undefined,
+  },
   {
     id: '3.3',
     title: 'Oracle',
     type: 'oracle',
     isSet:
-      process.env['SQL_ORACLE_HOST'] !== undefined ||
-      process.env['SQL_ORACLE_CONNECT_STRING'] !== undefined,
+      testTool.envOf('SQL_ORACLE')['host'] !== undefined ||
+      testTool.envOf('SQL_ORACLE')['connectString'] !== undefined,
   },
-  { id: '3.4', title: 'MSSQL', type: 'mssql', isSet: process.env['SQL_MSSQL_HOST'] !== undefined },
+  {
+    id: '3.4',
+    title: 'MSSQL',
+    type: 'mssql',
+    isSet: testTool.envOf('SQL_MSSQL')['host'] !== undefined,
+  },
   // SQLite runs in memory, so it always runs.
   { id: '3.5', title: 'SQLite', type: 'sqlite', isSet: true, options: FILE },
 ];
@@ -455,7 +456,7 @@ for (const server of SERVERS) {
   describe.skipIf(!server.isSet)(`[${server.id}] knex on the pool of ${server.title}`, () => {
     // afterEach forgets the config, so every test loads it again.
     beforeEach(() => {
-      config.load({ sources: [env(LIVE_ENV)] });
+      config.load({ sources: [testTool.source(LIVE_ENV, 'env')] });
     });
 
     it(`[${server.id}.1] awaits queries and transactions on the connection pool`, async () => {
@@ -496,12 +497,12 @@ for (const server of SERVERS) {
       });
       try {
         await k(table).insert({ id: 1 });
-        const failed = await k
-          .transaction(async (tx) => {
+        const failed = await testTool.rejectionOf(
+          k.transaction(async (tx) => {
             await tx(table).insert({ id: 2 });
             await tx(table).insert({ id: 1 });
-          })
-          .catch((e: unknown) => e);
+          }),
+        );
         expect(kx.database.mapError(failed)).toBeInstanceOf(SqlDuplicateError);
         // Knex streams on PostgreSQL only with pg-query-stream, which the package does not install.
         const query = k(table).select('id').orderBy('id');
@@ -540,14 +541,14 @@ describe('[2.6] await on SQLite', () => {
       t.string('name');
     });
     let outside: Promise<unknown> | undefined;
-    const failed = await k
-      .transaction(async (tx) => {
+    const failed = await testTool.rejectionOf(
+      k.transaction(async (tx) => {
         await tx('t').insert({ id: 1, name: 'one' });
         outside = kx.database.execute('INSERT INTO t (id, name) VALUES (2, ?)', ['two']);
-        await new Promise((resolve) => setTimeout(resolve, 10));
+        await testTool.settle(10);
         throw new SqlRaisedError('stop');
-      })
-      .catch((e: unknown) => e);
+      }),
+    );
     expect(failed).toBeInstanceOf(SqlRaisedError);
     await outside;
     expect(await k('t').select('id', 'name')).toEqual([{ id: 2, name: 'two' }]);

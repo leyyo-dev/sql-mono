@@ -7,8 +7,8 @@ import {
   Injectable,
   logger,
   UnprocessableContentError,
-  type ConfigSource,
 } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   InjectSql,
   SqlDuplicateError,
@@ -31,23 +31,6 @@ import {
   OtherDatabase,
 } from './fake.ts';
 
-/** A config source of fixed values. */
-const env = (values: Record<string, string>): ConfigSource => ({
-  name: 'env',
-  keys: () => Object.keys(values),
-  get: (key) => values[key],
-});
-
-/** The key of a developer error, or `undefined` for anything else. */
-function codeOf(call: () => unknown): string | undefined {
-  try {
-    call();
-  } catch (e) {
-    return e instanceof DeveloperError ? e.code : undefined;
-  }
-  return undefined;
-}
-
 const FILE = { file: ':memory:' };
 
 afterEach(() => {
@@ -68,18 +51,18 @@ describe('[3.1] pool', () => {
   });
 
   it('[3.1.2] get throws for a missing name', () => {
-    expect(codeOf(() => sqls.get('other'))).toBe('leyyo.sql.not-found');
+    expect(testTool.codeOf(() => sqls.get('other'))).toBe('leyyo.sql.not-found');
   });
 
   it('[3.1.3] gets a connection typed by its class, and checks the class', () => {
     const main = FakeDatabase.create('main').configure(FILE).attach();
     expect(sqls.get(FakeDatabase, 'main')).toBe(main);
-    expect(codeOf(() => sqls.get(OtherDatabase, 'main'))).toBe('leyyo.sql.wrong-class');
+    expect(testTool.codeOf(() => sqls.get(OtherDatabase, 'main'))).toBe('leyyo.sql.wrong-class');
   });
 
   it('[3.1.4] refuses a second connection of the same name', () => {
     FakeDatabase.create('main').configure(FILE).attach();
-    expect(codeOf(() => FakeDatabase.create('main').configure(FILE).attach())).toBe(
+    expect(testTool.codeOf(() => FakeDatabase.create('main').configure(FILE).attach())).toBe(
       'leyyo.sql.duplicate-name',
     );
   });
@@ -89,18 +72,20 @@ describe('[3.2] setup', () => {
   it('[3.2.1] a setup is attached once', () => {
     const setup = FakeDatabase.create('a').configure(FILE);
     setup.attach();
-    expect(codeOf(() => setup.attach())).toBe('leyyo.sql.attached');
+    expect(testTool.codeOf(() => setup.attach())).toBe('leyyo.sql.attached');
   });
 
   it('[3.2.2] .configure() is called once and is required', () => {
-    expect(codeOf(() => FakeDatabase.create('a').configure(FILE).configure(FILE))).toBe(
+    expect(testTool.codeOf(() => FakeDatabase.create('a').configure(FILE).configure(FILE))).toBe(
       'leyyo.sql.repeated-option',
     );
-    expect(codeOf(() => FakeDatabase.create('b').attach())).toBe('leyyo.sql.missing-options');
+    expect(testTool.codeOf(() => FakeDatabase.create('b').attach())).toBe(
+      'leyyo.sql.missing-options',
+    );
   });
 
   it('[3.2.3] a name is kebab-case', () => {
-    expect(codeOf(() => FakeDatabase.create('Main').configure(FILE).attach())).toBe(
+    expect(testTool.codeOf(() => FakeDatabase.create('Main').configure(FILE).attach())).toBe(
       'leyyo.sql.invalid-name',
     );
   });
@@ -127,10 +112,7 @@ describe('[3.3] host', () => {
   it('[3.3.3] a connection that cannot open stops the bootstrap with a mapped error', async () => {
     const db = FakeDatabase.create('broken').configure(FILE).attach();
     db.failOpen = fakeLibraryError('other', 'refused');
-    const error = await new SqlHost().connect().then(
-      () => undefined,
-      (e: unknown) => e,
-    );
+    const error = await testTool.rejectionOf(new SqlHost().connect());
     expect(error).toBeInstanceOf(SqlDatabaseError);
     expect((error as SqlDatabaseError).params).toMatchObject({ database: 'broken', op: 'connect' });
   });
@@ -171,7 +153,7 @@ describe('[3.4] execute and errors', () => {
   it('[3.4.2] runs nothing before connect', async () => {
     const db = FakeDatabase.create().configure(FILE).attach();
     await expect(db.execute('SELECT 1')).rejects.toThrow(SqlUnavailableError);
-    expect(codeOf(() => db.native)).toBe('leyyo.sql.not-open');
+    expect(testTool.codeOf(() => db.native)).toBe('leyyo.sql.not-open');
   });
 
   it('[3.4.3] maps the errors of the library, the original as the cause', async () => {
@@ -179,10 +161,7 @@ describe('[3.4] execute and errors', () => {
     await db.connect();
     const original = fakeLibraryError('duplicate', 'duplicate key', 'uq_name');
     db.native.next = original;
-    const error = await db.execute('INSERT').then(
-      () => undefined,
-      (e: unknown) => e,
-    );
+    const error = await testTool.rejectionOf(db.execute('INSERT'));
     expect(error).toBeInstanceOf(SqlDuplicateError);
     expect((error as SqlDuplicateError).params).toMatchObject({
       database: 'main',
@@ -235,7 +214,7 @@ describe('[3.5] injection', () => {
     expect(service.main).toBe(main);
     expect(service.reports).toBe(reports);
     expect(service.typed).toBe(reports);
-    expect(codeOf(() => service.wrong)).toBe('leyyo.sql.wrong-class');
+    expect(testTool.codeOf(() => service.wrong)).toBe('leyyo.sql.wrong-class');
   });
 });
 
@@ -245,7 +224,7 @@ describe('[3.6] configure', () => {
     await db.connect();
     expect(db.opened).toEqual(FILE);
     expect(db.library).toEqual({ label: 'x' });
-    expect(codeOf(() => FakeDatabase.create('a').native({}).native({}))).toBe(
+    expect(testTool.codeOf(() => FakeDatabase.create('a').native({}).native({}))).toBe(
       'leyyo.sql.repeated-option',
     );
   });
@@ -258,11 +237,14 @@ describe('[3.6] configure', () => {
       .attach();
     config.load({
       sources: [
-        env({
-          SQLT_FAKE_FILE: 'main.db',
-          SQLT_FAKE_BY_CLASS_FILE: 'class.db',
-          SQLT_FAKE_BY_ARROW_FILE: 'arrow.db',
-        }),
+        testTool.source(
+          {
+            SQLT_FAKE_FILE: 'main.db',
+            SQLT_FAKE_BY_CLASS_FILE: 'class.db',
+            SQLT_FAKE_BY_ARROW_FILE: 'arrow.db',
+          },
+          'env',
+        ),
       ],
     });
     await new SqlHost().connect();
@@ -275,27 +257,24 @@ describe('[3.6] configure', () => {
 
   it('[3.6.3] another config is refused at bootstrap; a driver without one refuses any', async () => {
     const db = FakeDatabase.create().configure(OtherConfig).attach();
-    config.load({ sources: [env({ SQLT_OTHER_FILE: 'x.db' })] });
-    const error = await db.connect().then(
-      () => undefined,
-      (e: unknown) => e,
-    );
+    config.load({ sources: [testTool.source({ SQLT_OTHER_FILE: 'x.db' }, 'env')] });
+    const error = await testTool.rejectionOf(db.connect());
     expect(error).toBeInstanceOf(DeveloperError);
     expect((error as DeveloperError).code).toBe('leyyo.sql.wrong-config');
-    expect(codeOf(() => BareDatabase.create('bare').configure(FAKE_CONFIG).attach())).toBe(
+    expect(testTool.codeOf(() => BareDatabase.create('bare').configure(FAKE_CONFIG).attach())).toBe(
       'leyyo.sql.no-config',
     );
   });
 
   it('[3.6.4] a missing value of a named connection stops the bootstrap', async () => {
     FakeDatabase.create('reports').configure(FAKE_CONFIG).attach();
-    config.load({ sources: [env({ SQLT_FAKE_FILE: 'main.db' })] });
+    config.load({ sources: [testTool.source({ SQLT_FAKE_FILE: 'main.db' }, 'env')] });
     await expect(new SqlHost().connect()).rejects.toThrow(ConfigLoadError);
   });
 
   it('[3.6.5] create() and create("main") are the same name', () => {
     FakeDatabase.create().configure(FILE).attach();
-    expect(codeOf(() => FakeDatabase.create('main').configure(FILE).attach())).toBe(
+    expect(testTool.codeOf(() => FakeDatabase.create('main').configure(FILE).attach())).toBe(
       'leyyo.sql.duplicate-name',
     );
   });
@@ -318,7 +297,7 @@ describe('[3.7] attach() is optional', () => {
   it('[3.7.3] a step after the connection is built is refused', async () => {
     const setup = FakeDatabase.configure(FILE);
     await new SqlHost().connect();
-    expect(codeOf(() => setup.native(undefined as never))).toBe('leyyo.sql.attached');
+    expect(testTool.codeOf(() => setup.native(undefined as never))).toBe('leyyo.sql.attached');
   });
 });
 
@@ -353,7 +332,7 @@ describe('[3.8] transactions, streams and batches', () => {
       kept = tx;
       return Promise.resolve();
     });
-    const error = await kept?.execute('SELECT 1').catch((e: unknown) => e);
+    const error = await testTool.rejectionOf(() => kept?.execute('SELECT 1'));
     expect((error as DeveloperError).code).toBe('leyyo.sql.transaction-ended');
   });
 
@@ -399,16 +378,16 @@ describe('[3.8] transactions, streams and batches', () => {
     const db = FakeDatabase.create().configure(FILE).attach();
     await db.connect();
     const own = new TypeError('a bug of the work');
-    const thrown = await db.transaction(() => Promise.reject(own)).catch((e: unknown) => e);
+    const thrown = await testTool.rejectionOf(db.transaction(() => Promise.reject(own)));
     expect(thrown).toBe(own);
     // Another library's error inside the work (an HTTP call refused) is not the database's.
     const other = fakeLibraryError('unavailable', 'ECONNREFUSED');
-    const thrownOther = await db
-      .transaction(async (tx) => {
+    const thrownOther = await testTool.rejectionOf(
+      db.transaction(async (tx) => {
         await tx.execute('INSERT 1');
         throw other;
-      })
-      .catch((e: unknown) => e);
+      }),
+    );
     expect(thrownOther).toBe(other);
     expect(db.native.calls.map((c) => c.sql)).toContain('ROLLBACK');
   });

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/sql-kysely",
-  "version": "4.1.33",
+  "version": "4.1.34",
   "description": "Kysely on a SQL connection of the Leyyo SQL base, shared with an attached one when the parameters match",
   "keywords": [
     "leyyo",
@@ -63,7 +63,7 @@
     "@leyyo/sql-sqlite": "^4.1.11"
   },
   "devDependencies": {
-    "@leyyo/core": "^4.1.188",
+    "@leyyo/core": "^4.1.221",
     "@leyyo/sql": "*",
     "@leyyo/sql-sqlite": "*",
     "@leyyo/sql-mysql": "*",

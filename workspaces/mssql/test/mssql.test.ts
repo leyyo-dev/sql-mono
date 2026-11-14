@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { config, envSource, registry, Sealed } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   SqlAuthenticationError,
   SqlDuplicateError,
@@ -18,7 +19,7 @@ import { SQL_MSSQL_CONFIG, SqlMssql, SqlMssqlConfig } from '@leyyo/sql-mssql';
 
 // Runs against a real server when SQL_MSSQL_HOST is set, with the other SQL_MSSQL_* keys of its
 // config; skipped otherwise.
-const isSet = process.env['SQL_MSSQL_HOST'] !== undefined;
+const isSet = testTool.envOf('SQL_MSSQL')['host'] !== undefined;
 
 const SQL: SqlServerOptions = { host: 'localhost', database: 'x', user: 'x', password: 'x' };
 
@@ -186,7 +187,7 @@ describe.skipIf(!isSet)('[4.2] streams', () => {
       for await (const row of db.stream('SELECT 1 AS id UNION ALL SELECT 2 UNION ALL SELECT 3')) {
         rows.push(row);
         // Behind the request: it is done before the reader takes the next row.
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        await testTool.settle(50);
       }
       expect(rows).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
     } finally {

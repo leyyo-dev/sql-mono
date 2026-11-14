@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 import { config } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { MetricsService } from '@leyyo/app-infra';
 import {
   SqlDatabaseError,
@@ -26,7 +27,7 @@ afterEach(() => {
 
 describe('[6.1] metrics', () => {
   it('[6.1.1] statements are counted by how they ended and timed; ping is not measured', async () => {
-    config.load({ sources: [{ name: 'test', keys: () => [], get: () => undefined }] });
+    config.load({ sources: [testTool.source()] });
     const service = new MetricsService();
     sqlMetrics.attach(service);
     sqlMetrics.attach(service);
@@ -46,7 +47,7 @@ describe('[6.1] metrics', () => {
   });
 
   it('[6.1.2] a stream is one statement, also when read in part; a batch is one, sent at once or not', async () => {
-    config.load({ sources: [{ name: 'test', keys: () => [], get: () => undefined }] });
+    config.load({ sources: [testTool.source()] });
     const service = new MetricsService();
     sqlMetrics.attach(service);
     const db = FakeDatabase.create('main').configure({ file: ':memory:' }).attach();

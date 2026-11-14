@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { config, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   SqlAuthenticationError,
   SqlDuplicateError,
@@ -19,7 +20,9 @@ import type { PoolClient } from 'pg';
 
 // Runs against a real server when SQL_POSTGRES_HOST is set, with the other SQL_POSTGRES_* keys of its
 // config; skipped otherwise.
-const isSet = process.env['SQL_POSTGRES_HOST'] !== undefined || process.env['PGHOST'] !== undefined;
+const isSet =
+  testTool.envOf('SQL_POSTGRES')['host'] !== undefined ||
+  testTool.envOf('PG')['host'] !== undefined;
 
 const SQL: SqlServerOptions = { host: 'localhost', database: 'x', user: 'x', password: 'x' };
 

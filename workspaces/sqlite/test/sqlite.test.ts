@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { config, packageGuard, registry, Sealed } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   SqlDuplicateError,
   SqlHost,
@@ -48,10 +49,7 @@ describe('[3.1] SQLite', () => {
     await db.execute(
       "CREATE TRIGGER t_check BEFORE INSERT ON t WHEN NEW.n < 0 BEGIN SELECT RAISE(ABORT, 'n is negative'); END",
     );
-    const error = await db.execute('INSERT INTO t (n) VALUES (?)', [-1]).then(
-      () => undefined,
-      (e: unknown) => e,
-    );
+    const error = await testTool.rejectionOf(db.execute('INSERT INTO t (n) VALUES (?)', [-1]));
     expect(error).toBeInstanceOf(SqlRaisedError);
     expect((error as SqlRaisedError).message).toBe('n is negative');
     await db.close();
@@ -66,7 +64,7 @@ describe('[3.1] SQLite', () => {
       SQL_SQLITE_REPORTS_IS_READ_ONLY: 'true',
     };
     config.load({
-      sources: [{ name: 'env', keys: () => Object.keys(values), get: (key) => values[key] }],
+      sources: [testTool.source(values, 'env')],
     });
     const host = new SqlHost();
     await host.connect();
@@ -79,13 +77,13 @@ describe('[3.1] SQLite', () => {
     const db = SqlSqlite.create().configure({ file: ':memory:' }).attach();
     await db.connect();
     await db.execute('CREATE TABLE t (id INTEGER PRIMARY KEY)');
-    const running = db
-      .transaction(async (tx) => {
+    const running = testTool.rejectionOf(
+      db.transaction(async (tx) => {
         await tx.execute('INSERT INTO t (id) VALUES (1)');
-        await new Promise((resolve) => setTimeout(resolve, 10));
+        await testTool.settle(10);
         throw new SqlRaisedError('stop');
-      })
-      .catch((e: unknown) => e);
+      }),
+    );
     const outside = db.execute('INSERT INTO t (id) VALUES (2)');
     expect(await running).toBeInstanceOf(SqlRaisedError);
     await outside;
@@ -115,13 +113,13 @@ describe('[3.1] SQLite', () => {
     const db = SqlSqlite.create().configure({ file: ':memory:' }).attach();
     await db.connect();
     await db.execute('CREATE TABLE t (id INTEGER PRIMARY KEY)');
-    const failed = await db
-      .transaction(async (tx) => {
+    const failed = await testTool.rejectionOf(
+      db.transaction(async (tx) => {
         await tx.execute('INSERT INTO t (id) VALUES (1)');
         // Waited for the transaction, which waits for it: it would never settle.
         await db.execute('INSERT INTO t (id) VALUES (2)');
-      })
-      .catch((e: unknown) => e);
+      }),
+    );
     expect(failed).toMatchObject({ code: 'leyyo.sql.sqlite.statement-in-transaction' });
     expect((await db.execute<{ id: number }>('SELECT id FROM t')).rows).toEqual([]);
     await db.close();
@@ -146,7 +144,7 @@ describe('[3.1] SQLite', () => {
     );
     await db.execute('INSERT INTO p (id) VALUES (1)');
     await db.execute("INSERT INTO c (id, pid, n, u, v) VALUES (1, 1, 1, 'a', 'x')");
-    const fail = (sql: string): Promise<unknown> => db.execute(sql).catch((e: unknown) => e);
+    const fail = (sql: string): Promise<unknown> => testTool.rejectionOf(db.execute(sql));
     expect(await fail("INSERT INTO c (id, v) VALUES (1, 'x')")).toBeInstanceOf(SqlDuplicateError);
     expect(await fail("INSERT INTO c (id, u, v) VALUES (2, 'a', 'x')")).toBeInstanceOf(
       SqlDuplicateError,

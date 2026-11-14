@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { packageGuard, type DeveloperError } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import '@leyyo/sql-kysely';
 
 describe('[1.1] one copy per process', () => {
@@ -13,10 +14,7 @@ describe('[1.1] one copy per process', () => {
   it('[1.1.2] importing the package again throws a duplicate-package error with its name', async () => {
     vi.resetModules();
     packageGuard.$testReset('@leyyo/core');
-    const error = await import('@leyyo/sql-kysely').then(
-      () => undefined,
-      (e: unknown) => e,
-    );
+    const error = await testTool.rejectionOf(import('@leyyo/sql-kysely'));
     expect((error as DeveloperError).code).toBe('leyyo.core.package.duplicate');
     expect((error as DeveloperError).params['packageName']).toBe('@leyyo/sql-kysely');
   });

@@ -11,6 +11,7 @@ import {
   SqlRaisedError,
   SqlTimeoutError,
   SqlUnavailableError,
+  SQL_TIMEOUT_DEFAULTS,
   sqls,
   type SqlServerOptions,
 } from '@leyyo/sql';
@@ -22,6 +23,10 @@ import { SqlMysql, SqlMysqlConfig } from '@leyyo/sql-mysql';
 const isSet = testTool.envOf('SQL_MYSQL')['host'] !== undefined;
 
 const SQL: SqlServerOptions = { host: 'localhost', database: 'x', user: 'x', password: 'x' };
+
+// The server's keys as the process got them: the config load removes the password from the
+// environment, so a later load of a suite would miss it.
+const SERVER = testTool.envOf('SQL_MYSQL');
 
 describe.skipIf(!isSet)('[2] MySQL server', () => {
   beforeAll(() => {
@@ -187,5 +192,111 @@ describe.skipIf(!isSet)('[4.1] stream timeout', () => {
     } finally {
       await db.close();
     }
+  });
+});
+
+describe('[3.2] timeouts', () => {
+  afterEach(() => {
+    config.$testReset();
+  });
+
+  it('[3.2.1] the config gives generous defaults: connect and acquire 10 s, statements 5 min, an idle stream 60 s', () => {
+    config.load({
+      sources: [
+        testTool.source(
+          { SQL_MYSQL_HOST: 'db', SQL_MYSQL_DATABASE: 'x', SQL_MYSQL_USER: 'x' },
+          'env',
+        ),
+      ],
+    });
+    const given = config.get(SqlMysqlConfig);
+    expect(given).toMatchObject({
+      connectTimeoutMs: SQL_TIMEOUT_DEFAULTS.connectMs,
+      statementTimeoutMs: SQL_TIMEOUT_DEFAULTS.statementMs,
+      streamIdleTimeoutMs: SQL_TIMEOUT_DEFAULTS.streamIdleMs,
+    });
+    expect(given.pool.acquireTimeoutMs).toBe(SQL_TIMEOUT_DEFAULTS.acquireMs);
+  });
+});
+
+describe.skipIf(!isSet)('[5] MySQL timeouts', () => {
+  afterEach(() => {
+    sqls.$testReset();
+  });
+
+  /** A connection to the server with the pool and the timeouts given. */
+  const open = async (more: Partial<SqlServerOptions>): Promise<SqlMysql> => {
+    const db = SqlMysql.create('mysql-timeouts')
+      .configure({
+        host: SERVER['host'] ?? 'localhost',
+        ...(SERVER['port'] === undefined ? {} : { port: Number(SERVER['port']) }),
+        database: SERVER['database'] ?? '',
+        user: SERVER['user'] ?? '',
+        password: SERVER['password'],
+        ...more,
+      })
+      .attach();
+    await db.connect();
+    return db;
+  };
+
+  /** The callback pool under mysql2's promise pool, with its config. */
+  interface CorePool {
+    readonly config: { readonly connectionConfig: Record<string, unknown> };
+  }
+
+  describe('[5.1] a busy pool', () => {
+    it('[5.1.1] with its only connection held, a statement and a transaction fail within the acquire timeout', async () => {
+      const db = await open({ pool: { max: 1, acquireTimeoutMs: 200 } });
+      try {
+        const held = await db.native.getConnection();
+        const startedAt = Date.now();
+        const error = await testTool.rejectionOf(db.execute('SELECT 1'));
+        expect(error).toBeInstanceOf(SqlTimeoutError);
+        expect((error as SqlTimeoutError).params).toMatchObject({ op: 'acquire' });
+        await expect(db.transaction((tx) => tx.execute('SELECT 1'))).rejects.toThrow(
+          SqlTimeoutError,
+        );
+        expect(Date.now() - startedAt).toBeLessThan(2000);
+        held.release();
+        // The connections that came after the waits gave up went back; the pool works again.
+        const { rows } = await db.execute<{ n: number }>('SELECT 1 AS n');
+        expect(rows).toEqual([{ n: 1 }]);
+      } finally {
+        await db.close();
+      }
+    });
+
+    it('[5.1.2] the pool gets the defaults: keepalive on, connect 10 s', async () => {
+      const db = await open({});
+      try {
+        const core = (db.native as unknown as { readonly pool: CorePool }).pool;
+        expect(core.config.connectionConfig).toMatchObject({
+          enableKeepAlive: true,
+          connectTimeout: 10_000,
+        });
+      } finally {
+        await db.close();
+      }
+    });
+  });
+
+  describe('[5.2] streams', () => {
+    it('[5.2.1] a stream nobody reads gives its connection back after the idle timeout', async () => {
+      const db = await open({ pool: { max: 1, acquireTimeoutMs: 5000 }, streamIdleTimeoutMs: 100 });
+      try {
+        const sql =
+          'WITH RECURSIVE n (id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n WHERE id < 1000) ' +
+          'SELECT id FROM n';
+        const rows = db.stream<{ id: number }>(sql)[Symbol.asyncIterator]();
+        expect((await rows.next()).value).toEqual({ id: 1 });
+        // The reader stops; its connection is the only one, so this waits until the stream ends.
+        const { rows: after } = await db.execute<{ n: number }>('SELECT 1 AS n');
+        expect(after).toEqual([{ n: 1 }]);
+        await expect(rows.next()).rejects.toThrow(SqlTimeoutError);
+      } finally {
+        await db.close();
+      }
+    });
   });
 });

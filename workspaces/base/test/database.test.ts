@@ -17,7 +17,9 @@ import {
   SqlDeadlockError,
   SqlHost,
   SqlRaisedError,
+  SqlTimeoutError,
   SqlUnavailableError,
+  SQL_TIMEOUT_DEFAULTS,
   sqls,
   type SqlBase,
 } from '@leyyo/sql';
@@ -390,5 +392,77 @@ describe('[3.8] transactions, streams and batches', () => {
     );
     expect(thrownOther).toBe(other);
     expect(db.native.calls.map((c) => c.sql)).toContain('ROLLBACK');
+  });
+});
+
+describe('[3.9] streams whose reader stops', () => {
+  /** A connection whose streams give three rows, with the idle timeout of `streamIdleTimeoutMs`. */
+  const open = async (streamIdleTimeoutMs?: number): Promise<FakeDatabase> => {
+    const db = FakeDatabase.create()
+      .configure(streamIdleTimeoutMs === undefined ? FILE : { ...FILE, streamIdleTimeoutMs })
+      .attach();
+    await db.connect();
+    db.streamed = [{ id: 1 }, { id: 2 }, { id: 3 }];
+    return db;
+  };
+
+  it('[3.9.1] a stream nobody reads gives its client back after the idle timeout; the next read throws', async () => {
+    const db = await open(20);
+    const rows = db.stream('SELECT id')[Symbol.asyncIterator]();
+    expect((await rows.next()).value).toEqual({ id: 1 });
+    expect(db.held).toBe(1);
+    // The reader stops without ending the loop (an aborted response).
+    await testTool.settle(80);
+    expect(db.held).toBe(0);
+    const error = await testTool.rejectionOf(rows.next());
+    expect(error).toBeInstanceOf(SqlTimeoutError);
+    expect((error as SqlTimeoutError).params).toMatchObject({
+      op: 'stream',
+      streamIdleTimeoutMs: 20,
+    });
+  });
+
+  it('[3.9.2] a reader that takes every row within the idle timeout is never cut short', async () => {
+    const db = await open(60);
+    const rows: unknown[] = [];
+    for await (const row of db.stream('SELECT id')) {
+      rows.push(row);
+      // Longer than the timeout in all, shorter between two rows.
+      await testTool.settle(30);
+    }
+    expect(rows).toHaveLength(3);
+    expect(db.held).toBe(0);
+  });
+
+  it('[3.9.3] 0 turns it off; breaking off still ends the stream at once', async () => {
+    const db = await open(0);
+    const rows = db.stream('SELECT id')[Symbol.asyncIterator]();
+    await rows.next();
+    await testTool.settle(40);
+    expect(db.held).toBe(1);
+    await rows.return?.(undefined);
+    expect(db.held).toBe(0);
+    for await (const row of db.stream('SELECT id')) {
+      expect(row).toEqual({ id: 1 });
+      break;
+    }
+    expect(db.held).toBe(0);
+  });
+
+  it('[3.9.4] the default idle timeout is 60 s', async () => {
+    vi.useFakeTimers();
+    try {
+      const db = await open();
+      const rows = db.stream('SELECT id')[Symbol.asyncIterator]();
+      await rows.next();
+      await vi.advanceTimersByTimeAsync(SQL_TIMEOUT_DEFAULTS.streamIdleMs - 1);
+      expect(db.held).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(db.held).toBe(0);
+      expect(SQL_TIMEOUT_DEFAULTS.streamIdleMs).toBe(60_000);
+      await expect(rows.next()).rejects.toThrow(SqlTimeoutError);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

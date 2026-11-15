@@ -188,4 +188,47 @@ describe('[3.1] SQLite', () => {
       packageGuard.$testReset('@test/sql-attacher');
     }
   });
+
+  it('[3.1.11] a statement behind a lease that never ends fails within acquireTimeoutMs; the queue goes on', async () => {
+    const db = SqlSqlite.create().configure({ file: ':memory:', acquireTimeoutMs: 50 }).attach();
+    await db.connect();
+    const lease = await db.lease();
+    const startedAt = Date.now();
+    const error = await testTool.rejectionOf(db.execute('SELECT 1'));
+    expect(error).toBeInstanceOf(SqlTimeoutError);
+    expect((error as SqlTimeoutError).params).toMatchObject({
+      op: 'acquire',
+      acquireTimeoutMs: 50,
+    });
+    expect(Date.now() - startedAt).toBeLessThan(1000);
+    // A caller that gave up passes its turn on: the one behind it runs once the lease ends.
+    const behind = db.execute<{ one: number }>('SELECT 1 AS one');
+    lease.release();
+    expect((await behind).rows).toEqual([{ one: 1 }]);
+    await db.close();
+  });
+
+  it('[3.1.12] a stream nobody reads frees the connection after streamIdleTimeoutMs', async () => {
+    const db = SqlSqlite.create().configure({ file: ':memory:', streamIdleTimeoutMs: 30 }).attach();
+    await db.connect();
+    const rows = db.stream('SELECT 1 AS id UNION ALL SELECT 2')[Symbol.asyncIterator]();
+    await rows.next();
+    // Before the fix this waited for the stream forever.
+    expect((await db.execute<{ one: number }>('SELECT 1 AS one')).rows).toEqual([{ one: 1 }]);
+    await expect(rows.next()).rejects.toThrow(SqlTimeoutError);
+    await db.close();
+  });
+
+  it('[3.1.13] the config gives the default timeouts: 60 s for the connection and for a stream', async () => {
+    const db = SqlSqlite.create().configure(SQL_SQLITE_CONFIG).attach();
+    config.load({ sources: [testTool.source({ SQL_SQLITE_FILE: ':memory:' }, 'env')] });
+    expect(config.get(SqlSqliteConfig)).toMatchObject({
+      acquireTimeoutMs: 60_000,
+      streamIdleTimeoutMs: 60_000,
+    });
+    const host = new SqlHost();
+    await host.connect();
+    expect(db.isConnected).toBe(true);
+    await host.close();
+  });
 });

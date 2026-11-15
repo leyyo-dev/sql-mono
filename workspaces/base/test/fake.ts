@@ -82,6 +82,10 @@ export class FakeDatabase extends SqlBase<FakeClient, SqlFileOptions> {
   opened: SqlFileOptions | undefined;
   /** What `.native(...)` gave. */
   readonly library: FakeNative | undefined;
+  /** When set, a stream gives these rows one at a time, holding the client meanwhile. */
+  streamed: unknown[] | undefined;
+  /** The streams that hold the client now. */
+  held = 0;
 
   static create(name?: string): FakeSetup {
     return new SqlSetup<FakeDatabase, SqlFileOptions, SqlFileOptions, FakeNative>(
@@ -121,6 +125,27 @@ export class FakeDatabase extends SqlBase<FakeClient, SqlFileOptions> {
       return Promise.reject(next);
     }
     return Promise.resolve((next ?? { rows: [], affected: 0 }) as SqlResult<R>);
+  }
+
+  /** The rows of `streamed`, counted in `held` until the stream ends; read whole without them. */
+  protected override async *streamRows<R>(
+    native: FakeClient,
+    sql: string,
+    params?: SqlParams,
+  ): AsyncGenerator<R> {
+    const rows = this.streamed;
+    if (rows === undefined) {
+      yield* super.streamRows<R>(native, sql, params);
+      return;
+    }
+    this.held++;
+    try {
+      for (const row of rows) {
+        yield await Promise.resolve(row as R);
+      }
+    } finally {
+      this.held--;
+    }
   }
 
   /** Writes BEGIN (with its options), COMMIT and ROLLBACK into the calls. */

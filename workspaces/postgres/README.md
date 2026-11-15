@@ -51,17 +51,18 @@ const reports = SqlPostgres.create('reports')
 await main.execute('UPDATE users SET name = $2 WHERE id = $1', [7, 'Ada']);
 ```
 
-| Key                                                 | Field                |
-| --------------------------------------------------- | -------------------- |
-| `SQL_POSTGRES_HOST`, `PGHOST`                       | `host`               |
-| `SQL_POSTGRES_PORT`, `PGPORT`                       | `port`               |
-| `SQL_POSTGRES_DATABASE`, `PGDATABASE`               | `database`           |
-| `SQL_POSTGRES_USER`, `PGUSER`                       | `user`               |
-| `SQL_POSTGRES_PASSWORD`                             | `password` (secret)  |
-| `SQL_POSTGRES_POOL_MIN`, `_MAX`, `_IDLE_TIMEOUT_MS` | `pool`               |
-| `SQL_POSTGRES_CONNECT_TIMEOUT_MS`                   | `connectTimeoutMs`   |
-| `SQL_POSTGRES_STATEMENT_TIMEOUT_MS`                 | `statementTimeoutMs` |
-| `SQL_POSTGRES_SSL`                                  | `ssl`                |
+| Key                                                                        | Field                 |
+| -------------------------------------------------------------------------- | --------------------- |
+| `SQL_POSTGRES_HOST`, `PGHOST`                                              | `host`                |
+| `SQL_POSTGRES_PORT`, `PGPORT`                                              | `port`                |
+| `SQL_POSTGRES_DATABASE`, `PGDATABASE`                                      | `database`            |
+| `SQL_POSTGRES_USER`, `PGUSER`                                              | `user`                |
+| `SQL_POSTGRES_PASSWORD`                                                    | `password` (secret)   |
+| `SQL_POSTGRES_POOL_MIN`, `_MAX`, `_IDLE_TIMEOUT_MS`, `_ACQUIRE_TIMEOUT_MS` | `pool`                |
+| `SQL_POSTGRES_CONNECT_TIMEOUT_MS`                                          | `connectTimeoutMs`    |
+| `SQL_POSTGRES_STATEMENT_TIMEOUT_MS`                                        | `statementTimeoutMs`  |
+| `SQL_POSTGRES_STREAM_IDLE_TIMEOUT_MS`                                      | `streamIdleTimeoutMs` |
+| `SQL_POSTGRES_SSL`                                                         | `ssl`                 |
 
 pg's own variables are aliases of the keys (`SQL_POSTGRES_HOST` wins); the password has none,
 since secrets never move through aliases. A connection named `reports` reads
@@ -72,23 +73,35 @@ through it (`main.native.connect()`), and `main.mapError(e)` turns its errors in
 classes of `@leyyo/sql`. Where `.native(...)` and the options set the same thing, the options win
 and a warning is logged.
 
+Timeouts (2026-11-15) are generous ceilings that only stop waiting forever; they never cut normal
+work short, and `0` turns each off. A client opens within `connectTimeoutMs` (10 s, pg's
+`connectionTimeoutMillis`); a caller waits for a free client at most `pool.acquireTimeoutMs` (10 s;
+pg's pool also ends that wait at `connectTimeoutMs`, it has one timer for both), then
+`SqlTimeoutError` (504; a busy pool never marks the connection down); a statement runs at most
+`statementTimeoutMs` (5 min, `statement_timeout`; `0` leaves the server's setting); a stream whose
+reader takes no row for `streamIdleTimeoutMs` (60 s) ends and gives its client back, and the
+reader's next read throws `SqlTimeoutError`. TCP keepalive is on (`keepAlive`), so a peer that died
+while a client was idle is found. `.native(...)` may set pg's own values; the options win.
+
 <!-- lists:start -->
 
 ## Environment variables
 
-| Key                                 | Type                 | Default    | Secret | Aliases      |
-| ----------------------------------- | -------------------- | ---------- | ------ | ------------ |
-| `SQL_POSTGRES_HOST`                 | text                 | (required) |        | `PGHOST`     |
-| `SQL_POSTGRES_PORT`                 | integer \| undefined | (optional) |        | `PGPORT`     |
-| `SQL_POSTGRES_DATABASE`             | text                 | (required) |        | `PGDATABASE` |
-| `SQL_POSTGRES_USER`                 | text                 | (required) |        | `PGUSER`     |
-| `SQL_POSTGRES_PASSWORD`             | text \| undefined    | (optional) | secret |              |
-| `SQL_POSTGRES_POOL_MIN`             | integer \| undefined | (optional) |        |              |
-| `SQL_POSTGRES_POOL_MAX`             | integer \| undefined | (optional) |        |              |
-| `SQL_POSTGRES_POOL_IDLE_TIMEOUT_MS` | integer \| undefined | (optional) |        |              |
-| `SQL_POSTGRES_CONNECT_TIMEOUT_MS`   | integer \| undefined | (optional) |        |              |
-| `SQL_POSTGRES_STATEMENT_TIMEOUT_MS` | integer \| undefined | (optional) |        |              |
-| `SQL_POSTGRES_SSL`                  | boolean \| undefined | (optional) |        |              |
+| Key                                    | Type                 | Default    | Secret | Aliases      |
+| -------------------------------------- | -------------------- | ---------- | ------ | ------------ |
+| `SQL_POSTGRES_HOST`                    | text                 | (required) |        | `PGHOST`     |
+| `SQL_POSTGRES_PORT`                    | integer \| undefined | (optional) |        | `PGPORT`     |
+| `SQL_POSTGRES_DATABASE`                | text                 | (required) |        | `PGDATABASE` |
+| `SQL_POSTGRES_USER`                    | text                 | (required) |        | `PGUSER`     |
+| `SQL_POSTGRES_PASSWORD`                | text \| undefined    | (optional) | secret |              |
+| `SQL_POSTGRES_POOL_MIN`                | integer \| undefined | (optional) |        |              |
+| `SQL_POSTGRES_POOL_MAX`                | integer \| undefined | (optional) |        |              |
+| `SQL_POSTGRES_POOL_IDLE_TIMEOUT_MS`    | integer \| undefined | (optional) |        |              |
+| `SQL_POSTGRES_POOL_ACQUIRE_TIMEOUT_MS` | integer              | 10000      |        |              |
+| `SQL_POSTGRES_CONNECT_TIMEOUT_MS`      | integer              | 10000      |        |              |
+| `SQL_POSTGRES_STATEMENT_TIMEOUT_MS`    | integer              | 300000     |        |              |
+| `SQL_POSTGRES_STREAM_IDLE_TIMEOUT_MS`  | integer              | 60000      |        |              |
+| `SQL_POSTGRES_SSL`                     | boolean \| undefined | (optional) |        |              |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

@@ -24,12 +24,14 @@ export class SqlPostgresConfig implements SqlPostgresOptions {
   @Field('text') @Alias('PGUSER') @Sealed() user!: string;
   /** `SQL_POSTGRES_PASSWORD`. */
   @Field('text | undefined') @Secret() @Sealed() password: string | undefined;
-  /** `SQL_POSTGRES_POOL_MIN`, `_POOL_MAX`, `_POOL_IDLE_TIMEOUT_MS`. */
+  /** `SQL_POSTGRES_POOL_MIN`, `_POOL_MAX`, `_POOL_IDLE_TIMEOUT_MS`, `_POOL_ACQUIRE_TIMEOUT_MS` (10 s). */
   @Field(SqlPoolConfig) pool!: SqlPoolConfig;
-  /** `SQL_POSTGRES_CONNECT_TIMEOUT_MS`. */
-  @Field('integer | undefined') connectTimeoutMs: number | undefined;
-  /** `SQL_POSTGRES_STATEMENT_TIMEOUT_MS`. */
-  @Field('integer | undefined') statementTimeoutMs: number | undefined;
+  /** `SQL_POSTGRES_CONNECT_TIMEOUT_MS`: 10 s, `0` turns it off. */
+  @Field('integer') connectTimeoutMs = 10000;
+  /** `SQL_POSTGRES_STATEMENT_TIMEOUT_MS`: 5 min, a ceiling; `0` turns it off. */
+  @Field('integer') statementTimeoutMs = 300000;
+  /** `SQL_POSTGRES_STREAM_IDLE_TIMEOUT_MS`: 60 s without a read ends a stream; `0` turns it off. */
+  @Field('integer') streamIdleTimeoutMs = 60000;
   /** `SQL_POSTGRES_SSL`. */
   @Field('boolean | undefined') @Sealed() ssl: boolean | undefined;
 }

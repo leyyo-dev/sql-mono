@@ -11,17 +11,22 @@ import {
   SqlRaisedError,
   SqlTimeoutError,
   SqlUnavailableError,
+  SQL_TIMEOUT_DEFAULTS,
   sqls,
   type SqlServerOptions,
 } from '@leyyo/sql';
 import { sqlSuite } from '@leyyo/sql/testing';
-import { SQL_MSSQL_CONFIG, SqlMssql, SqlMssqlConfig } from '@leyyo/sql-mssql';
+import { mssql, SQL_MSSQL_CONFIG, SqlMssql, SqlMssqlConfig } from '@leyyo/sql-mssql';
 
 // Runs against a real server when SQL_MSSQL_HOST is set, with the other SQL_MSSQL_* keys of its
 // config; skipped otherwise.
 const isSet = testTool.envOf('SQL_MSSQL')['host'] !== undefined;
 
 const SQL: SqlServerOptions = { host: 'localhost', database: 'x', user: 'x', password: 'x' };
+
+// The server's keys as the process got them: the config load removes the password from the
+// environment, so a later load of a suite would miss it.
+const SERVER = testTool.envOf('SQL_MSSQL');
 
 describe.skipIf(!isSet)('[2] MSSQL server', () => {
   beforeAll(() => {
@@ -193,5 +198,139 @@ describe.skipIf(!isSet)('[4.2] streams', () => {
     } finally {
       await db.close();
     }
+  });
+});
+
+describe('[3.2] timeouts', () => {
+  afterEach(() => {
+    sqls.$testReset();
+    config.$testReset();
+  });
+
+  it('[3.2.1] the config gives generous defaults: connect and acquire 10 s, statements 5 min, an idle stream 60 s', () => {
+    config.load({
+      sources: [
+        testTool.source(
+          { SQL_MSSQL_HOST: 'db', SQL_MSSQL_DATABASE: 'x', SQL_MSSQL_USER: 'x' },
+          'env',
+        ),
+      ],
+    });
+    const given = config.get(SqlMssqlConfig);
+    expect(given).toMatchObject({
+      connectTimeoutMs: SQL_TIMEOUT_DEFAULTS.connectMs,
+      statementTimeoutMs: SQL_TIMEOUT_DEFAULTS.statementMs,
+      streamIdleTimeoutMs: SQL_TIMEOUT_DEFAULTS.streamIdleMs,
+    });
+    expect(given.pool.acquireTimeoutMs).toBe(SQL_TIMEOUT_DEFAULTS.acquireMs);
+  });
+
+  it('[3.2.2] a pool with no free connection in time is SqlTimeoutError (504), not a database that is down', () => {
+    const db = SqlMssql.create().configure(SQL).attach();
+    // What mssql makes of tarn's TimeoutError, whose name is Error.
+    const busy = new Error(
+      'Failed to acquire a connection from the pool: operation timed out for an unknown reason',
+    );
+    expect(db.mapError(busy)).toBeInstanceOf(SqlTimeoutError);
+  });
+});
+
+describe.skipIf(!isSet)('[5] MSSQL timeouts and transactions', () => {
+  afterEach(() => {
+    sqls.$testReset();
+  });
+
+  /** A connection to the server with a pool of one connection and the options given. */
+  const open = async (more: Partial<SqlServerOptions> = {}): Promise<SqlMssql> => {
+    const db = SqlMssql.create('mssql-timeouts')
+      .configure({
+        host: SERVER['host'] ?? 'localhost',
+        ...(SERVER['port'] === undefined ? {} : { port: Number(SERVER['port']) }),
+        database: SERVER['database'] ?? '',
+        user: SERVER['user'] ?? '',
+        password: SERVER['password'],
+        pool: { max: 1, acquireTimeoutMs: 3000 },
+        ...more,
+      })
+      .native({ options: { trustServerCertificate: true } })
+      .attach();
+    await db.connect();
+    return db;
+  };
+
+  /** Whether the pool lends its one connection again, outside any transaction. */
+  const expectFree = async (db: SqlMssql): Promise<void> => {
+    expect(db.native.borrowed).toBe(0);
+    const { rows } = await db.execute<{ open: number }>('SELECT @@TRANCOUNT AS [open]');
+    expect(rows).toEqual([{ open: 0 }]);
+  };
+
+  describe('[5.1] a transaction whose statement still runs', () => {
+    it('[5.1.1] the work fails while another statement runs: the rollback waits for it, the connection goes back', async () => {
+      const db = await open();
+      try {
+        const failing = db.transaction(async (tx) => {
+          // The second fails at once (EREQINPROG): one connection runs one request at a time.
+          await Promise.all([tx.execute("WAITFOR DELAY '00:00:02'"), tx.execute('SELECT 1')]);
+        });
+        await expect(failing).rejects.toThrow();
+        await expectFree(db);
+      } finally {
+        await db.close();
+      }
+    });
+
+    it('[5.1.2] the work ends while a statement runs: the commit fails, the connection goes back', async () => {
+      const db = await open();
+      try {
+        const left = db.transaction(async (tx) => {
+          void tx.execute("WAITFOR DELAY '00:00:02'").catch(() => undefined);
+          // The statement is on its way to the server when the work ends.
+          await testTool.settle(100);
+          return 'done';
+        });
+        await expect(left).rejects.toThrow();
+        await expectFree(db);
+      } finally {
+        await db.close();
+      }
+    });
+  });
+
+  describe('[5.2] a busy pool', () => {
+    it('[5.2.1] with its only connection held, a statement fails within the acquire timeout', async () => {
+      const db = await open({ pool: { max: 1, acquireTimeoutMs: 200 } });
+      try {
+        const held = new mssql.Transaction(db.native);
+        await held.begin();
+        const startedAt = Date.now();
+        await expect(db.execute('SELECT 1')).rejects.toThrow(SqlTimeoutError);
+        expect(Date.now() - startedAt).toBeLessThan(2000);
+        await held.rollback();
+        await expectFree(db);
+      } finally {
+        await db.close();
+      }
+    });
+  });
+
+  describe('[5.3] streams', () => {
+    it('[5.3.1] a stream nobody reads gives its connection back after the idle timeout', async () => {
+      const db = await open({ streamIdleTimeoutMs: 100 });
+      try {
+        const rows = db
+          .stream<{ id: number }>(
+            'SELECT TOP 5000 CAST(ROW_NUMBER() OVER (ORDER BY a.object_id) AS INT) AS id FROM sys.all_objects a CROSS JOIN sys.all_objects b',
+          )
+          [Symbol.asyncIterator]();
+        expect((await rows.next()).value).toEqual({ id: 1 });
+        // The reader stops; its connection is the only one, so this waits until the stream ends.
+        const { rows: after } = await db.execute<{ n: number }>('SELECT 1 AS n');
+        expect(after).toEqual([{ n: 1 }]);
+        await expect(rows.next()).rejects.toThrow(SqlTimeoutError);
+      } finally {
+        await db.close();
+      }
+    });
   });
 });

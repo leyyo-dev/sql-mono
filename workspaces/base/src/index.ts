@@ -16,18 +16,16 @@ export {
 } from './base.ts';
 export { SqlIsolationItems, type SqlIsolation } from './sql-isolation.ts';
 export type { SecretDigest, SourceClosed, SourceOpened } from '@leyyo/core';
-export {
-  SqlAuthenticationError,
-  SqlDatabaseError,
-  SqlDeadlockError,
-  SqlDuplicateError,
-  SqlIntegrityError,
-  SqlQueryError,
-  SqlRaisedError,
-  SqlTimeoutError,
-  SqlUnavailableError,
-  type SqlErrorClass,
-} from './errors.ts';
+export { type SqlErrorClass } from './errors.ts';
+export { SqlAuthenticationError } from './errors/sql-authentication.error.ts';
+export { SqlDatabaseError } from './errors/sql-database.error.ts';
+export { SqlDeadlockError } from './errors/sql-deadlock.error.ts';
+export { SqlDuplicateError } from './errors/sql-duplicate.error.ts';
+export { SqlIntegrityError } from './errors/sql-integrity.error.ts';
+export { SqlQueryError } from './errors/sql-query.error.ts';
+export { SqlRaisedError } from './errors/sql-raised.error.ts';
+export { SqlTimeoutError } from './errors/sql-timeout.error.ts';
+export { SqlUnavailableError } from './errors/sql-unavailable.error.ts';
 export type { SqlHook } from './hooks.ts';
 export { SqlHost } from './host.ts';
 export { InjectSql } from './inject.ts';
@@ -50,6 +48,7 @@ export {
   type SqlLayerTypeEntry,
 } from './layer.ts';
 export { sqlMetrics, type MetricFactory, type SqlMetrics, type SqlQueryResult } from './metrics.ts';
+export { SQL_TIMEOUT_DEFAULTS } from './timeouts.ts';
 export { sqls, type SqlBaseClass, type SqlPool } from './pool.ts';
 export {
   SqlPoolConfig,

@@ -10,6 +10,7 @@ import {
   SqlSetup,
   SqlTimeoutError,
   SqlUnavailableError,
+  SQL_TIMEOUT_DEFAULTS,
   type SqlErrorClass,
   type SqlIsolation,
   type SqlNativeTransaction,
@@ -96,6 +97,30 @@ const UNAVAILABLE_CODES = new Set([
   'ENOCONN',
 ]);
 
+/** The longest wait tarn's timers take; `0` (wait as long as it takes) becomes it. */
+const LONGEST_WAIT_MS = 2_147_483_647;
+
+/**
+ * How long a rollback waits for the cancelled statements of its transaction before it gives up on
+ * the connection and closes it.
+ */
+const CANCEL_WAIT_MS = 5_000;
+
+/** The parts of a tedious connection the driver closes when a transaction cannot end. */
+interface TediousConnection {
+  close(): void;
+}
+
+/** The part of mssql's transaction that holds its connection (private to mssql). */
+interface HeldTransaction {
+  readonly _acquiredConnection: TediousConnection | null;
+}
+
+/** The part of mssql's pool that takes a connection back (used by its own transactions). */
+interface ReleasingPool {
+  release(connection: TediousConnection): unknown;
+}
+
 /** Where SQL Server names the constraint in its message. */
 const CONSTRAINT_MESSAGES = [/constraint ['"]([^'"]+)['"]/i, /unique index '([^']+)'/i];
 
@@ -171,11 +196,81 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
     }
     const tx = new mssql.Transaction(native);
     await (options.isolation === undefined ? tx.begin() : tx.begin(ISOLATION[options.isolation]));
+    // The statements of the transaction that run; a rollback cancels them.
+    const running = new Map<Request, Promise<unknown>>();
     return {
-      run: (sql, params) => this._query(new mssql.Request(tx), sql, params),
+      run: async <R>(sql: string, params?: SqlParams): Promise<SqlResult<R>> => {
+        const request = new mssql.Request(tx);
+        const answer = this._query<R>(request, sql, params);
+        running.set(request, answer);
+        try {
+          return await answer;
+        } finally {
+          running.delete(request);
+        }
+      },
       commit: () => tx.commit(),
-      rollback: () => tx.rollback(),
+      rollback: () => this._rollback(native, tx, running),
     };
+  }
+
+  /**
+   * Rolls a transaction back and gives its connection back to the pool, never leaving it checked
+   * out. mssql refuses a rollback (and a commit) while a statement of the transaction runs
+   * (`EREQINPROG`: the work failed while another statement ran, `Promise.all` of two), and only a
+   * rollback or a commit that runs gives the connection back, so it would stay checked out with
+   * its locks held. The running statements are cancelled and waited for (at most 5 s), then the
+   * rollback runs again; when it still fails, the connection is closed and given back, and the
+   * pool replaces it. A transaction the server ended itself has given its connection back already.
+   */
+  private async _rollback(
+    native: ConnectionPool,
+    tx: InstanceType<typeof mssql.Transaction>,
+    running: ReadonlyMap<Request, Promise<unknown>>,
+  ): Promise<void> {
+    try {
+      await tx.rollback();
+      return;
+    } catch (e) {
+      if (this.fieldOf(e, 'code') !== 'EREQINPROG') {
+        this._discard(native, tx);
+        throw e;
+      }
+    }
+    for (const request of running.keys()) {
+      request.cancel();
+    }
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      Promise.allSettled(running.values()),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, CANCEL_WAIT_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+    try {
+      await tx.rollback();
+    } catch (e) {
+      this._discard(native, tx);
+      throw e;
+    }
+  }
+
+  /**
+   * Closes the connection a transaction still holds and gives it back to the pool, which drops a
+   * closed connection (`validate` of mssql) and opens another; the server rolls the transaction
+   * back when its session ends.
+   */
+  private _discard(native: ConnectionPool, tx: InstanceType<typeof mssql.Transaction>): void {
+    const connection = (tx as unknown as HeldTransaction)._acquiredConnection;
+    if (connection === null) {
+      return;
+    }
+    try {
+      connection.close();
+    } finally {
+      (native as unknown as ReleasingPool).release(connection);
+    }
   }
 
   /**
@@ -283,6 +378,14 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
     if (typeof num === 'number') {
       return num >= FIRST_USER_NUMBER ? SqlRaisedError : NUMBERS[num];
     }
+    if (
+      e instanceof Error &&
+      e.message.startsWith('Failed to acquire a connection from the pool')
+    ) {
+      // tarn's acquireTimeoutMillis (its TimeoutError has no name of its own): the pool is busy,
+      // not the server down
+      return SqlTimeoutError;
+    }
     const code = this.fieldOf(e, 'code');
     if (code === 'ELOGIN') {
       return SqlAuthenticationError;
@@ -310,16 +413,25 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
     return undefined;
   }
 
-  /** The config: `.native(...)` with the options over it. */
+  /**
+   * The config: `.native(...)` with the options over it. Without them a connection opens within
+   * 10 s, a statement runs at most 5 min (mssql's own default is 15 s, which cuts normal work
+   * short) and a caller waits at most 10 s for a free connection (`SQL_TIMEOUT_DEFAULTS`); tarn and
+   * tedious cannot wait forever, so `0` of those two waits as long as a timer can (about 24 days). tedious keeps TCP
+   * keepalive on by itself.
+   */
   private _configOf(sql: SqlMssqlOptions): MssqlConfig {
     const own = this._library;
+    const acquireMs = sql.pool?.acquireTimeoutMs;
     const leyyo: Partial<MssqlConfig> = {
       server: sql.host,
       database: sql.database,
       user: sql.user,
       ...(sql.password === undefined ? {} : { password: sql.password }),
       ...(sql.port === undefined ? {} : { port: sql.port }),
-      ...(sql.connectTimeoutMs === undefined ? {} : { connectionTimeout: sql.connectTimeoutMs }),
+      ...(sql.connectTimeoutMs === undefined
+        ? {}
+        : { connectionTimeout: sql.connectTimeoutMs > 0 ? sql.connectTimeoutMs : LONGEST_WAIT_MS }),
       ...(sql.statementTimeoutMs === undefined ? {} : { requestTimeout: sql.statementTimeoutMs }),
     };
     const pool = {
@@ -328,6 +440,9 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
       ...(sql.pool?.idleTimeoutMs === undefined
         ? {}
         : { idleTimeoutMillis: sql.pool.idleTimeoutMs }),
+      ...(acquireMs === undefined
+        ? {}
+        : { acquireTimeoutMillis: acquireMs > 0 ? acquireMs : LONGEST_WAIT_MS }),
     };
     const overridden = [
       ...Object.keys(leyyo).filter((k) => own[k as keyof MssqlConfig] !== undefined),
@@ -343,10 +458,12 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
       });
     }
     return {
+      connectionTimeout: SQL_TIMEOUT_DEFAULTS.connectMs,
+      requestTimeout: SQL_TIMEOUT_DEFAULTS.statementMs,
       ...own,
       ...leyyo,
       server: sql.host,
-      pool: { ...own.pool, ...pool },
+      pool: { acquireTimeoutMillis: SQL_TIMEOUT_DEFAULTS.acquireMs, ...own.pool, ...pool },
       options: { ...own.options, ...(sql.ssl === undefined ? {} : { encrypt: sql.ssl }) },
     };
   }

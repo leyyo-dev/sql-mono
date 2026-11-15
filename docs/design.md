@@ -100,9 +100,10 @@ interface SqlServerOptions {
   database: string;
   user: string;
   password?: string; // missing for a server without authentication
-  pool?: { min?: number; max?: number; idleTimeoutMs?: number };
-  connectTimeoutMs?: number;
-  statementTimeoutMs?: number;
+  pool?: { min?: number; max?: number; idleTimeoutMs?: number; acquireTimeoutMs?: number }; // acquire: 10 s
+  connectTimeoutMs?: number; // 10 s
+  statementTimeoutMs?: number; // 5 min
+  streamIdleTimeoutMs?: number; // 60 s
   ssl?: boolean; // the details go to `.native(...)`
 }
 
@@ -202,25 +203,34 @@ Each driver has a mapper from its library's errors to these classes; the origina
 `cause`. No class carries a code (`err.1.1`): SQLSTATE, `errno` and the like stay inside the
 `cause`.
 
-| Class                    | Extends                     | When                                                                                                                                     |
-| ------------------------ | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `SqlUnavailableError`    | `ServiceUnavailableError`   | the server cannot be reached, the connection broke, the pool had no free connection in time; the only class that marks a connection down |
-| `SqlTimeoutError`        | `GatewayTimeoutError`       | one statement did not finish in time: the statement timeout, a lock or a busy file waited for too long                                   |
-| `SqlAuthenticationError` | `BaseError`                 | the server refused the user or the password, or a right; a problem of the setup (500)                                                    |
-| `SqlDuplicateError`      | `ConflictError`             | a unique constraint or a primary key failed: the row is there already (409)                                                              |
-| `SqlIntegrityError`      | `UnprocessableContentError` | a foreign key, check or not-null constraint failed: the data breaks a rule of the schema (422)                                           |
-| `SqlDeadlockError`       | `ConflictError`             | a deadlock or a serialization failure; retrying may help                                                                                 |
-| `SqlRaisedError`         | `BaseError`                 | the database code raised an error on purpose (`RAISE`, `SIGNAL`, `THROW`, `RAISE_APPLICATION_ERROR`); the message is the database's      |
-| `SqlQueryError`          | `BaseError`                 | the statement is wrong: syntax, unknown table or column, wrong types                                                                     |
-| `SqlDatabaseError`       | `BaseError`                 | any other failure of the database or its library                                                                                         |
+| Class                    | Extends                     | When                                                                                                                                                                          |
+| ------------------------ | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SqlUnavailableError`    | `ServiceUnavailableError`   | the server cannot be reached or the connection broke; the only class that marks a connection down                                                                             |
+| `SqlTimeoutError`        | `GatewayTimeoutError`       | one statement did not finish in time: the statement timeout, a lock or a busy file waited for too long; no free connection of the pool in time; a stream whose reader stopped |
+| `SqlAuthenticationError` | `BaseError`                 | the server refused the user or the password, or a right; a problem of the setup (500)                                                                                         |
+| `SqlDuplicateError`      | `ConflictError`             | a unique constraint or a primary key failed: the row is there already (409)                                                                                                   |
+| `SqlIntegrityError`      | `UnprocessableContentError` | a foreign key, check or not-null constraint failed: the data breaks a rule of the schema (422)                                                                                |
+| `SqlDeadlockError`       | `ConflictError`             | a deadlock or a serialization failure; retrying may help                                                                                                                      |
+| `SqlRaisedError`         | `BaseError`                 | the database code raised an error on purpose (`RAISE`, `SIGNAL`, `THROW`, `RAISE_APPLICATION_ERROR`); the message is the database's                                           |
+| `SqlQueryError`          | `BaseError`                 | the statement is wrong: syntax, unknown table or column, wrong types                                                                                                          |
+| `SqlDatabaseError`       | `BaseError`                 | any other failure of the database or its library                                                                                                                              |
 
 - Params: `database` (the connection name), `op` (`execute`, `connect`, `close` or what the caller
   gives `mapError`), and for constraints `constraint` when the library tells it. Never the SQL
   parameters' values.
 - Mistakes in the setup (a missing option, a name used twice, `native` before bootstrap) are
   `DeveloperError`s with `leyyo.sql.*` keys, not these classes.
-- A lost connection, a timeout and a pool that is not ready are one class
-  (`SqlUnavailableError`); errors of transactions wait for transactions.
+- A lost connection and a pool that is not ready are one class (`SqlUnavailableError`); a pool
+  with no free connection in time is `SqlTimeoutError` (2026-11-15): the pool is busy, not the
+  database down, so it never marks the connection down.
+- Default timeouts (2026-11-15, the user): generous ceilings that only stop waiting forever and
+  never cut normal work short, each configurable (a field with its unit) and `0` turns it off:
+  connect 10 s, a free connection of the pool 10 s, a statement 5 min, a stream whose reader takes
+  no row 60 s, a SQLite statement waiting for its one connection 60 s (`SQL_TIMEOUT_DEFAULTS`).
+  TCP keepalive is on for pg and mysql2 (tedious keeps it on itself). An MSSQL transaction whose
+  rollback or commit mssql refuses while a statement of it runs (`EREQINPROG`) cancels the
+  statement, waits for it and rolls back again, else closes the connection; it never stays
+  checked out.
 - The mappers know the codes of PostgreSQL, MySQL, MSSQL and Oracle.
 
 ## 9. Tests

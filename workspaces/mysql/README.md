@@ -41,17 +41,18 @@ await main.execute('UPDATE users SET name = ? WHERE id = ?', ['Ada', 7]);
 await main.execute('UPDATE users SET name = :name WHERE id = :id', { id: 7, name: 'Ada' });
 ```
 
-| Key                                              | Field                |
-| ------------------------------------------------ | -------------------- |
-| `SQL_MYSQL_HOST`                                 | `host`               |
-| `SQL_MYSQL_PORT`                                 | `port`               |
-| `SQL_MYSQL_DATABASE`                             | `database`           |
-| `SQL_MYSQL_USER`                                 | `user`               |
-| `SQL_MYSQL_PASSWORD`                             | `password` (secret)  |
-| `SQL_MYSQL_POOL_MIN`, `_MAX`, `_IDLE_TIMEOUT_MS` | `pool`               |
-| `SQL_MYSQL_CONNECT_TIMEOUT_MS`                   | `connectTimeoutMs`   |
-| `SQL_MYSQL_STATEMENT_TIMEOUT_MS`                 | `statementTimeoutMs` |
-| `SQL_MYSQL_SSL`                                  | `ssl`                |
+| Key                                                                     | Field                 |
+| ----------------------------------------------------------------------- | --------------------- |
+| `SQL_MYSQL_HOST`                                                        | `host`                |
+| `SQL_MYSQL_PORT`                                                        | `port`                |
+| `SQL_MYSQL_DATABASE`                                                    | `database`            |
+| `SQL_MYSQL_USER`                                                        | `user`                |
+| `SQL_MYSQL_PASSWORD`                                                    | `password` (secret)   |
+| `SQL_MYSQL_POOL_MIN`, `_MAX`, `_IDLE_TIMEOUT_MS`, `_ACQUIRE_TIMEOUT_MS` | `pool`                |
+| `SQL_MYSQL_CONNECT_TIMEOUT_MS`                                          | `connectTimeoutMs`    |
+| `SQL_MYSQL_STATEMENT_TIMEOUT_MS`                                        | `statementTimeoutMs`  |
+| `SQL_MYSQL_STREAM_IDLE_TIMEOUT_MS`                                      | `streamIdleTimeoutMs` |
+| `SQL_MYSQL_SSL`                                                         | `ssl`                 |
 
 mysql2 reads no environment variable of its own, so the keys have no aliases. The options are
 the same without a config: `.configure({ host, port: 3306, database, user, password })`.
@@ -64,23 +65,35 @@ Parameters are `?` (an array) or `:name` (an object; `namedPlaceholders` is on u
 rows. Where `.native(...)` and the options set the same thing, the options win and a warning
 is logged.
 
+Timeouts (2026-11-15) are generous ceilings that only stop waiting forever; they never cut normal
+work short, and `0` turns each off. A connection opens within `connectTimeoutMs` (10 s, mysql2's
+`connectTimeout`); a caller waits for a free connection at most `pool.acquireTimeoutMs` (10 s;
+mysql2's pool has no such timeout and would queue forever, so the driver bounds the wait, and a
+connection that comes after it gave up goes back at once), then `SqlTimeoutError` (504; a busy
+pool never marks the connection down); a statement runs at most `statementTimeoutMs` (5 min, the
+`timeout` of the query, counted on the client); a stream whose reader takes no row for
+`streamIdleTimeoutMs` (60 s) ends, its connection is closed, and the reader's next read throws
+`SqlTimeoutError`. TCP keepalive is on (`enableKeepAlive`).
+
 <!-- lists:start -->
 
 ## Environment variables
 
-| Key                              | Type                 | Default    | Secret | Aliases |
-| -------------------------------- | -------------------- | ---------- | ------ | ------- |
-| `SQL_MYSQL_HOST`                 | text                 | (required) |        |         |
-| `SQL_MYSQL_PORT`                 | integer \| undefined | (optional) |        |         |
-| `SQL_MYSQL_DATABASE`             | text                 | (required) |        |         |
-| `SQL_MYSQL_USER`                 | text                 | (required) |        |         |
-| `SQL_MYSQL_PASSWORD`             | text \| undefined    | (optional) | secret |         |
-| `SQL_MYSQL_POOL_MIN`             | integer \| undefined | (optional) |        |         |
-| `SQL_MYSQL_POOL_MAX`             | integer \| undefined | (optional) |        |         |
-| `SQL_MYSQL_POOL_IDLE_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
-| `SQL_MYSQL_CONNECT_TIMEOUT_MS`   | integer \| undefined | (optional) |        |         |
-| `SQL_MYSQL_STATEMENT_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
-| `SQL_MYSQL_SSL`                  | boolean \| undefined | (optional) |        |         |
+| Key                                 | Type                 | Default    | Secret | Aliases |
+| ----------------------------------- | -------------------- | ---------- | ------ | ------- |
+| `SQL_MYSQL_HOST`                    | text                 | (required) |        |         |
+| `SQL_MYSQL_PORT`                    | integer \| undefined | (optional) |        |         |
+| `SQL_MYSQL_DATABASE`                | text                 | (required) |        |         |
+| `SQL_MYSQL_USER`                    | text                 | (required) |        |         |
+| `SQL_MYSQL_PASSWORD`                | text \| undefined    | (optional) | secret |         |
+| `SQL_MYSQL_POOL_MIN`                | integer \| undefined | (optional) |        |         |
+| `SQL_MYSQL_POOL_MAX`                | integer \| undefined | (optional) |        |         |
+| `SQL_MYSQL_POOL_IDLE_TIMEOUT_MS`    | integer \| undefined | (optional) |        |         |
+| `SQL_MYSQL_POOL_ACQUIRE_TIMEOUT_MS` | integer              | 10000      |        |         |
+| `SQL_MYSQL_CONNECT_TIMEOUT_MS`      | integer              | 10000      |        |         |
+| `SQL_MYSQL_STATEMENT_TIMEOUT_MS`    | integer              | 300000     |        |         |
+| `SQL_MYSQL_STREAM_IDLE_TIMEOUT_MS`  | integer              | 60000      |        |         |
+| `SQL_MYSQL_SSL`                     | boolean \| undefined | (optional) |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

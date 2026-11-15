@@ -1,4 +1,3 @@
-import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import {
   SqlLayerTypeRegistry,
   type SqlBase,
@@ -7,16 +6,15 @@ import {
 } from '@leyyo/sql';
 import type { SqlMysqlOptions } from '@leyyo/sql-mysql';
 import type { SqlPostgresOptions } from '@leyyo/sql-postgres';
-import type { SqlSqliteOptions } from '@leyyo/sql-sqlite';
+import type { SqlSqlite, SqlSqliteOptions } from '@leyyo/sql-sqlite';
 import {
   MysqlDialect,
   PostgresDialect,
-  SqliteDialect,
   type Dialect,
   type MysqlPool,
   type PostgresPool,
-  type SqliteDatabase,
 } from 'kysely';
+import { SqliteLeaseDialect } from './sqlite-lease.ts';
 import { KYSELY_SPEC } from './spec.ts';
 
 /**
@@ -77,24 +75,6 @@ function keptMysqlPool(promisePool: { readonly pool: MysqlPool }): MysqlPool {
   };
 }
 
-/** A `node:sqlite` database in the shape Kysely's SQLite dialect takes; closing it does nothing. */
-function sqliteOf(database: DatabaseSync): SqliteDatabase {
-  return {
-    close: () => undefined,
-    prepare: (sql) => {
-      const statement = database.prepare(sql);
-      const args = (parameters: readonly unknown[]): SQLInputValue[] =>
-        parameters as SQLInputValue[];
-      return {
-        reader: statement.columns().length > 0,
-        all: (parameters) => statement.all(...args(parameters)),
-        run: (parameters) => statement.run(...args(parameters)),
-        iterate: (parameters) => statement.iterate(...args(parameters)),
-      };
-    },
-  };
-}
-
 sqlKyselyTypes.register('postgres', {
   config: 'leyyo.sql.postgres.SqlPostgresConfig',
   packageName: '@leyyo/sql-postgres',
@@ -113,6 +93,6 @@ sqlKyselyTypes.register('sqlite', {
   config: 'leyyo.sql.sqlite.SqlSqliteConfig',
   packageName: '@leyyo/sql-sqlite',
   load: async () => (await import('@leyyo/sql-sqlite')).SqlSqlite,
-  dialectOf: (database) =>
-    new SqliteDialect({ database: sqliteOf(database.native as DatabaseSync) }),
+  // Through the connection's queue, never on its database directly (sqlite-lease.ts).
+  dialectOf: (database) => new SqliteLeaseDialect(database as SqlSqlite),
 });

@@ -10,6 +10,7 @@ import {
   SqlSetup,
   SqlTimeoutError,
   SqlUnavailableError,
+  SQL_TIMEOUT_DEFAULTS,
   type SqlErrorClass,
   type SqlIsolation,
   type SqlNativeTransaction,
@@ -189,7 +190,6 @@ const USER_NUMS = { first: 20000, last: 20999 };
 const UNAVAILABLE_CODES = new Set([
   'DPI-1010', // not connected
   'DPI-1080', // connection closed
-  'NJS-040', // the pool queue timed out
   'NJS-500', // connection broken
   'NJS-503', // connection refused
   'NJS-510', // connect timeout
@@ -230,7 +230,9 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
 
   /** @throws {DeveloperError} `leyyo.sql.oracle.missing-connect`. */
   protected async open(options: SqlOracleOptions): Promise<Pool> {
-    this._timeoutMs = options.statementTimeoutMs;
+    // 5 min by default, a ceiling; `0` turns it off.
+    const timeoutMs = options.statementTimeoutMs ?? SQL_TIMEOUT_DEFAULTS.statementMs;
+    this._timeoutMs = timeoutMs > 0 ? timeoutMs : undefined;
     const attributes = this._attributesOf(options);
     if (options.libDir === undefined) {
       // SqlHost opens every connection at once: the ones that load the client go first.
@@ -309,9 +311,12 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
       rollback: async () => {
         try {
           await connection.rollback();
-        } finally {
-          await connection.close();
+        } catch (e) {
+          // A connection whose rollback failed is not given to another caller: the pool drops it.
+          await connection.close({ drop: true }).catch(() => undefined);
+          throw e;
         }
+        await connection.close();
       },
     };
   }
@@ -395,6 +400,10 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
       // the call timeout of a statement
       return SqlTimeoutError;
     }
+    if (code === 'NJS-040') {
+      // the pool's queueTimeout: the pool is busy, not the server down
+      return SqlTimeoutError;
+    }
     if (this.isNetworkCode(code) || (typeof code === 'string' && UNAVAILABLE_CODES.has(code))) {
       return SqlUnavailableError;
     }
@@ -416,7 +425,11 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
     return (e.message.split('\n')[0] ?? '').replace(ORA_PREFIX, '');
   }
 
-  /** The pool attributes: those of `.native(...)` with the options over them. */
+  /**
+   * The pool attributes: those of `.native(...)` with the options over them. Without them a caller
+   * waits at most 10 s for a free connection (`queueTimeout`, `SQL_TIMEOUT_DEFAULTS.acquireMs`;
+   * oracledb's own default is 60 s, `0` waits as long as it takes).
+   */
   private _attributesOf(sql: SqlOracleOptions): PoolAttributes {
     const own = this._library.pool ?? {};
     const connectString = sql.connectString ?? own.connectString ?? this._connectStringOf(sql);
@@ -429,6 +442,9 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
       ...(sql.pool?.idleTimeoutMs === undefined
         ? {}
         : { poolTimeout: Math.ceil(sql.pool.idleTimeoutMs / 1000) }),
+      ...(sql.pool?.acquireTimeoutMs === undefined
+        ? {}
+        : { queueTimeout: sql.pool.acquireTimeoutMs }),
     };
     const overridden = Object.keys(leyyo).filter(
       (k) => k !== 'connectString' && own[k as keyof PoolAttributes] !== undefined,
@@ -439,11 +455,11 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
         options: overridden,
       });
     }
-    return { ...own, ...leyyo };
+    return { queueTimeout: SQL_TIMEOUT_DEFAULTS.acquireMs, ...own, ...leyyo };
   }
 
   /**
-   * An Easy Connect string from the options: `[tcps://]host[:port]/service[?connect_timeout=s]`.
+   * An Easy Connect string from the options: `[tcps://]host[:port]/service?connect_timeout=s`.
    * @throws {DeveloperError} `leyyo.sql.oracle.missing-connect` without a host or a service.
    */
   private _connectStringOf(sql: SqlOracleOptions): string {
@@ -460,10 +476,9 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
     }
     const scheme = sql.ssl === true ? 'tcps://' : '';
     const port = sql.port === undefined ? '' : `:${String(sql.port)}`;
-    const timeout =
-      sql.connectTimeoutMs === undefined
-        ? ''
-        : `?connect_timeout=${String(Math.ceil(sql.connectTimeoutMs / 1000))}`;
+    // 10 s by default (`SQL_TIMEOUT_DEFAULTS.connectMs`); `0` leaves oracledb's own.
+    const connectMs = sql.connectTimeoutMs ?? SQL_TIMEOUT_DEFAULTS.connectMs;
+    const timeout = connectMs > 0 ? `?connect_timeout=${String(Math.ceil(connectMs / 1000))}` : '';
     return `${scheme}${sql.host}${port}/${sql.database}${timeout}`;
   }
 

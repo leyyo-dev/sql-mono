@@ -7,7 +7,7 @@ import {
   OnShutdown,
   packageGuard,
 } from '@leyyo/core';
-import { SqlUnavailableError } from './errors.ts';
+import { SqlUnavailableError } from './errors/sql-unavailable.error.ts';
 import { sqlMetrics } from './metrics.ts';
 import { sqls, type SqlPoolImpl } from './pool.ts';
 

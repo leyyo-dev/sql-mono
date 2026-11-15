@@ -41,10 +41,12 @@ await cache.execute('SELECT * FROM items WHERE id = ?', [1]);
 await cache.execute('SELECT * FROM items WHERE id = :id', { id: 1 });
 ```
 
-| Key                       | Field        |
-| ------------------------- | ------------ |
-| `SQL_SQLITE_FILE`         | `file`       |
-| `SQL_SQLITE_IS_READ_ONLY` | `isReadOnly` |
+| Key                                 | Field                 |
+| ----------------------------------- | --------------------- |
+| `SQL_SQLITE_FILE`                   | `file`                |
+| `SQL_SQLITE_IS_READ_ONLY`           | `isReadOnly`          |
+| `SQL_SQLITE_ACQUIRE_TIMEOUT_MS`     | `acquireTimeoutMs`    |
+| `SQL_SQLITE_STREAM_IDLE_TIMEOUT_MS` | `streamIdleTimeoutMs` |
 
 Statements run synchronously in the process; `native` is the `DatabaseSync` of `node:sqlite`.
 `RAISE(...)` in a trigger comes out as `SqlRaisedError` with its message.
@@ -65,14 +67,23 @@ try {
 }
 ```
 
+Timeouts (2026-11-15) are generous ceilings that only stop waiting forever: a statement, a
+transaction or a lease waits for the one connection at most `acquireTimeoutMs` (60 s, longer than a
+pool's, since every statement of the file waits behind the transaction that runs), then
+`SqlTimeoutError` (504); the callers behind it still get the connection. A stream whose reader
+takes no row for `streamIdleTimeoutMs` (60 s) ends and frees the connection, and the reader's next
+read throws `SqlTimeoutError`. `0` turns each off.
+
 <!-- lists:start -->
 
 ## Environment variables
 
-| Key                       | Type    | Default    | Secret | Aliases |
-| ------------------------- | ------- | ---------- | ------ | ------- |
-| `SQL_SQLITE_FILE`         | text    | (required) |        |         |
-| `SQL_SQLITE_IS_READ_ONLY` | boolean | false      |        |         |
+| Key                                 | Type    | Default    | Secret | Aliases |
+| ----------------------------------- | ------- | ---------- | ------ | ------- |
+| `SQL_SQLITE_FILE`                   | text    | (required) |        |         |
+| `SQL_SQLITE_IS_READ_ONLY`           | boolean | false      |        |         |
+| `SQL_SQLITE_ACQUIRE_TIMEOUT_MS`     | integer | 60000      |        |         |
+| `SQL_SQLITE_STREAM_IDLE_TIMEOUT_MS` | integer | 60000      |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

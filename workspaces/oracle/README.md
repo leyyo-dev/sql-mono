@@ -41,15 +41,15 @@ const legacy = SqlOracle.create('legacy')
 await main.execute('UPDATE users SET name = :name WHERE id = :id', { id: 7, name: 'Ada' });
 ```
 
-| Key                                                      | Field                       |
-| -------------------------------------------------------- | --------------------------- |
-| `SQL_ORACLE_HOST`, `_PORT`, `_DATABASE`                  | `host`, `port`, `database`  |
-| `SQL_ORACLE_CONNECT_STRING`                              | `connectString`             |
-| `SQL_ORACLE_USER`, `SQL_ORACLE_PASSWORD`                 | `user`, `password` (secret) |
-| `SQL_ORACLE_POOL_MIN`, `_MAX`, `_IDLE_TIMEOUT_MS`        | `pool`                      |
-| `SQL_ORACLE_CONNECT_TIMEOUT_MS`, `_STATEMENT_TIMEOUT_MS` | the timeouts                |
-| `SQL_ORACLE_SSL`                                         | `ssl`                       |
-| `SQL_ORACLE_LIB_DIR`                                     | `libDir`                    |
+| Key                                                                                 | Field                       |
+| ----------------------------------------------------------------------------------- | --------------------------- |
+| `SQL_ORACLE_HOST`, `_PORT`, `_DATABASE`                                             | `host`, `port`, `database`  |
+| `SQL_ORACLE_CONNECT_STRING`                                                         | `connectString`             |
+| `SQL_ORACLE_USER`, `SQL_ORACLE_PASSWORD`                                            | `user`, `password` (secret) |
+| `SQL_ORACLE_POOL_MIN`, `_MAX`, `_IDLE_TIMEOUT_MS`, `_ACQUIRE_TIMEOUT_MS`            | `pool`                      |
+| `SQL_ORACLE_CONNECT_TIMEOUT_MS`, `_STATEMENT_TIMEOUT_MS`, `_STREAM_IDLE_TIMEOUT_MS` | the timeouts                |
+| `SQL_ORACLE_SSL`                                                                    | `ssl`                       |
+| `SQL_ORACLE_LIB_DIR`                                                                | `libDir`                    |
 
 - **Mode.** Without `libDir` oracledb runs in thin mode and needs nothing installed. With it,
   oracledb loads Oracle Instant Client from that folder (thick mode), which servers before 12.1
@@ -65,25 +65,36 @@ await main.execute('UPDATE users SET name = :name WHERE id = :id', { id: 7, name
   Transactions go through `native` (oracledb's `Pool`), and `main.mapError(e)` turns its errors
   into the error classes of `@leyyo/sql`; `RAISE_APPLICATION_ERROR` keeps its own message.
 
+Timeouts (2026-11-15) are generous ceilings that only stop waiting forever; they never cut normal
+work short, and `0` turns each off. A connection opens within `connectTimeoutMs` (10 s, the
+`connect_timeout` of the Easy Connect string built from `host`; a `connectString` keeps its own); a
+caller waits for a free connection at most `pool.acquireTimeoutMs` (10 s, oracledb's
+`queueTimeout`, whose own default is 60 s), then `SqlTimeoutError` (504, `NJS-040`; a busy pool
+never marks the connection down); a statement runs at most `statementTimeoutMs` (5 min, the
+`callTimeout` of each round trip); a stream whose reader takes no row for `streamIdleTimeoutMs`
+(60 s) ends and gives its connection back, and the reader's next read throws `SqlTimeoutError`.
+
 <!-- lists:start -->
 
 ## Environment variables
 
-| Key                               | Type                 | Default    | Secret | Aliases |
-| --------------------------------- | -------------------- | ---------- | ------ | ------- |
-| `SQL_ORACLE_HOST`                 | text \| undefined    | (optional) |        |         |
-| `SQL_ORACLE_PORT`                 | integer \| undefined | (optional) |        |         |
-| `SQL_ORACLE_DATABASE`             | text \| undefined    | (optional) |        |         |
-| `SQL_ORACLE_CONNECT_STRING`       | text \| undefined    | (optional) |        |         |
-| `SQL_ORACLE_USER`                 | text                 | (required) |        |         |
-| `SQL_ORACLE_PASSWORD`             | text \| undefined    | (optional) | secret |         |
-| `SQL_ORACLE_POOL_MIN`             | integer \| undefined | (optional) |        |         |
-| `SQL_ORACLE_POOL_MAX`             | integer \| undefined | (optional) |        |         |
-| `SQL_ORACLE_POOL_IDLE_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
-| `SQL_ORACLE_CONNECT_TIMEOUT_MS`   | integer \| undefined | (optional) |        |         |
-| `SQL_ORACLE_STATEMENT_TIMEOUT_MS` | integer \| undefined | (optional) |        |         |
-| `SQL_ORACLE_SSL`                  | boolean \| undefined | (optional) |        |         |
-| `SQL_ORACLE_LIB_DIR`              | text \| undefined    | (optional) |        |         |
+| Key                                  | Type                 | Default    | Secret | Aliases |
+| ------------------------------------ | -------------------- | ---------- | ------ | ------- |
+| `SQL_ORACLE_HOST`                    | text \| undefined    | (optional) |        |         |
+| `SQL_ORACLE_PORT`                    | integer \| undefined | (optional) |        |         |
+| `SQL_ORACLE_DATABASE`                | text \| undefined    | (optional) |        |         |
+| `SQL_ORACLE_CONNECT_STRING`          | text \| undefined    | (optional) |        |         |
+| `SQL_ORACLE_USER`                    | text                 | (required) |        |         |
+| `SQL_ORACLE_PASSWORD`                | text \| undefined    | (optional) | secret |         |
+| `SQL_ORACLE_POOL_MIN`                | integer \| undefined | (optional) |        |         |
+| `SQL_ORACLE_POOL_MAX`                | integer \| undefined | (optional) |        |         |
+| `SQL_ORACLE_POOL_IDLE_TIMEOUT_MS`    | integer \| undefined | (optional) |        |         |
+| `SQL_ORACLE_POOL_ACQUIRE_TIMEOUT_MS` | integer              | 10000      |        |         |
+| `SQL_ORACLE_CONNECT_TIMEOUT_MS`      | integer              | 10000      |        |         |
+| `SQL_ORACLE_STATEMENT_TIMEOUT_MS`    | integer              | 300000     |        |         |
+| `SQL_ORACLE_STREAM_IDLE_TIMEOUT_MS`  | integer              | 60000      |        |         |
+| `SQL_ORACLE_SSL`                     | boolean \| undefined | (optional) |        |         |
+| `SQL_ORACLE_LIB_DIR`                 | text \| undefined    | (optional) |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

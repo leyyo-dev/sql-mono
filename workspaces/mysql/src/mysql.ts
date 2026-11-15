@@ -11,6 +11,7 @@ import {
   SqlTimeoutError,
   SqlUnavailableError,
   SQL_ISOLATION_LEVELS,
+  SQL_TIMEOUT_DEFAULTS,
   type SqlErrorClass,
   type SqlNativeTransaction,
   type SqlParams,
@@ -110,6 +111,7 @@ interface CoreConnection {
 export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
   private readonly _library: PoolOptions;
   private _timeoutMs: number | undefined;
+  private _acquireTimeoutMs: number = SQL_TIMEOUT_DEFAULTS.acquireMs;
 
   /** The setup of a MySQL database. */
   static create(name?: string): SqlMysqlSetup {
@@ -130,7 +132,10 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
   }
 
   protected async open(options: SqlMysqlOptions): Promise<Pool> {
-    this._timeoutMs = options.statementTimeoutMs;
+    // 5 min by default, a ceiling; `0` turns it off.
+    const timeoutMs = options.statementTimeoutMs ?? SQL_TIMEOUT_DEFAULTS.statementMs;
+    this._timeoutMs = timeoutMs > 0 ? timeoutMs : undefined;
+    this._acquireTimeoutMs = options.pool?.acquireTimeoutMs ?? SQL_TIMEOUT_DEFAULTS.acquireMs;
     const pool = mysql.createPool(this._configOf(options));
     try {
       await pool.query('SELECT 1');
@@ -145,8 +150,26 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
     await native.end();
   }
 
+  /** One statement on a connection of the pool, taken within the acquire timeout. */
   protected async run<R>(native: Pool, sql: string, params?: SqlParams): Promise<SqlResult<R>> {
-    return this._query<R>(native, sql, params);
+    const connection = await this._connectionOf(native);
+    try {
+      return await this._query<R>(connection, sql, params);
+    } finally {
+      // As mysql2's pool.query does; a connection that broke leaves the pool by itself.
+      connection.release();
+    }
+  }
+
+  /**
+   * A connection of the pool, waited for at most `pool.acquireTimeoutMs`: mysql2's pool has no
+   * timeout of its own and would queue the caller forever.
+   * @throws {SqlTimeoutError} when no connection got free in time.
+   */
+  private _connectionOf(native: Pool): Promise<PoolConnection> {
+    return this.acquireWithin(native.getConnection(), this._acquireTimeoutMs, (connection) => {
+      connection.release();
+    });
   }
 
   /**
@@ -157,7 +180,7 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
     native: Pool,
     options: SqlTransactionOptions,
   ): Promise<SqlNativeTransaction> {
-    const connection = await native.getConnection();
+    const connection = await this._connectionOf(native);
     try {
       if (options.isolation !== undefined) {
         await connection.query(
@@ -204,7 +227,7 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
     sql: string,
     params?: SqlParams,
   ): AsyncGenerator<R> {
-    const connection = await native.getConnection();
+    const connection = await this._connectionOf(native);
     let isRead = false;
     let timer: NodeJS.Timeout | undefined;
     try {
@@ -233,9 +256,9 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
     }
   }
 
-  /** One statement on the pool or on a connection of it. */
+  /** One statement on a connection of the pool. */
   private async _query<R>(
-    native: Pool | PoolConnection,
+    native: PoolConnection,
     sql: string,
     params?: SqlParams,
   ): Promise<SqlResult<R>> {
@@ -281,7 +304,11 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
     return undefined;
   }
 
-  /** The pool config: `.native(...)` with the options over it. */
+  /**
+   * The pool config: `.native(...)` with the options over it. Without them a connection opens
+   * within 10 s (`SQL_TIMEOUT_DEFAULTS.connectMs`) and TCP keepalive finds a peer that died while
+   * a connection was idle.
+   */
   private _configOf(sql: SqlMysqlOptions): PoolOptions {
     const own = this._library;
     const leyyo: PoolOptions = {
@@ -302,7 +329,13 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
         options: overridden,
       });
     }
-    const config: PoolOptions = { namedPlaceholders: true, ...own, ...leyyo };
+    const config: PoolOptions = {
+      namedPlaceholders: true,
+      enableKeepAlive: true,
+      connectTimeout: SQL_TIMEOUT_DEFAULTS.connectMs,
+      ...own,
+      ...leyyo,
+    };
     if (sql.ssl === true) {
       return { ...config, ssl: own.ssl ?? {} };
     }

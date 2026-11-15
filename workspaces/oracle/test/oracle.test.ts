@@ -11,7 +11,9 @@ import {
   SqlRaisedError,
   SqlTimeoutError,
   SqlUnavailableError,
+  SQL_TIMEOUT_DEFAULTS,
   sqls,
+  type SqlNativeTransaction,
 } from '@leyyo/sql';
 import { sqlSuite } from '@leyyo/sql/testing';
 import { SqlOracle, SqlOracleConfig, type SqlOracleOptions } from '@leyyo/sql-oracle';
@@ -24,6 +26,10 @@ const isSet =
   testTool.envOf('SQL_ORACLE')['connectString'] !== undefined;
 
 const SQL: SqlOracleOptions = { host: 'localhost', database: 'xe', user: 'x', password: 'x' };
+
+// The server's keys as the process got them: the config load removes the password from the
+// environment, so a later load of a suite would miss it.
+const SERVER = testTool.envOf('SQL_ORACLE');
 
 describe.skipIf(!isSet)('[2] Oracle server', () => {
   beforeAll(() => {
@@ -183,5 +189,115 @@ describe('[3.1] error mapping', () => {
       expect(isSealed(field), field).toBe(true);
     }
     expect(isSealed('statementTimeoutMs')).toBe(false);
+  });
+
+  it('[3.1.10] a connection whose rollback failed is dropped, not given back to the pool', async () => {
+    const db = SqlOracle.create().configure(SQL).attach();
+    const closes: unknown[] = [];
+    const broken = Object.assign(new Error('rollback failed'), { code: 'NJS-500' });
+    const connection = {
+      rollback: () => Promise.reject(broken),
+      close: (options?: unknown) => {
+        closes.push(options);
+        return Promise.resolve();
+      },
+    };
+    const pool = { getConnection: () => Promise.resolve(connection) };
+    const begin = (
+      db as unknown as {
+        begin(native: unknown, options: object): Promise<SqlNativeTransaction>;
+      }
+    ).begin.bind(db);
+    const tx = await begin(pool, {});
+    await expect(tx.rollback()).rejects.toBe(broken);
+    expect(closes).toEqual([{ drop: true }]);
+  });
+});
+
+describe('[3.2] timeouts', () => {
+  afterEach(() => {
+    sqls.$testReset();
+    config.$testReset();
+  });
+
+  it('[3.2.1] the config gives generous defaults: connect and acquire 10 s, statements 5 min, an idle stream 60 s', () => {
+    config.load({
+      sources: [testTool.source({ SQL_ORACLE_HOST: 'db', SQL_ORACLE_USER: 'x' }, 'env')],
+    });
+    const given = config.get(SqlOracleConfig);
+    expect(given).toMatchObject({
+      connectTimeoutMs: SQL_TIMEOUT_DEFAULTS.connectMs,
+      statementTimeoutMs: SQL_TIMEOUT_DEFAULTS.statementMs,
+      streamIdleTimeoutMs: SQL_TIMEOUT_DEFAULTS.streamIdleMs,
+    });
+    expect(given.pool.acquireTimeoutMs).toBe(SQL_TIMEOUT_DEFAULTS.acquireMs);
+  });
+
+  it('[3.2.2] the pool queue timing out (NJS-040) is SqlTimeoutError (504), not a database that is down', () => {
+    const db = SqlOracle.create().configure(SQL).attach();
+    const busy = Object.assign(new Error('NJS-040: connection request timeout'), {
+      code: 'NJS-040',
+    });
+    expect(db.mapError(busy)).toBeInstanceOf(SqlTimeoutError);
+  });
+});
+
+describe.skipIf(!isSet)('[5.1] Oracle timeouts', () => {
+  afterEach(() => {
+    sqls.$testReset();
+  });
+
+  /** A connection to the server with a pool of one connection and the options given. */
+  const open = async (more: Partial<SqlOracleOptions> = {}): Promise<SqlOracle> => {
+    const db = SqlOracle.create('oracle-timeouts')
+      .configure({
+        ...(SERVER['connectString'] === undefined
+          ? {
+              host: SERVER['host'] ?? 'localhost',
+              ...(SERVER['port'] === undefined ? {} : { port: Number(SERVER['port']) }),
+              database: SERVER['database'] ?? '',
+            }
+          : { connectString: SERVER['connectString'] }),
+        ...(SERVER['libDir'] === undefined ? {} : { libDir: SERVER['libDir'] }),
+        user: SERVER['user'] ?? '',
+        password: SERVER['password'],
+        pool: { max: 1, acquireTimeoutMs: 5000 },
+        ...more,
+      })
+      .attach();
+    await db.connect();
+    return db;
+  };
+
+  it('[5.1.1] with its only connection held, a statement fails within the acquire timeout', async () => {
+    const db = await open({ pool: { max: 1, acquireTimeoutMs: 200 } });
+    try {
+      const held = await db.native.getConnection();
+      const startedAt = Date.now();
+      const error = await testTool.rejectionOf(db.execute('SELECT 1 FROM DUAL'));
+      expect(error).toBeInstanceOf(SqlTimeoutError);
+      expect(Date.now() - startedAt).toBeLessThan(2000);
+      await held.close();
+      const { rows } = await db.execute('SELECT 1 AS n FROM DUAL');
+      expect(rows).toEqual([{ N: 1 }]);
+    } finally {
+      await db.close();
+    }
+  });
+
+  it('[5.1.2] a stream nobody reads gives its connection back after the idle timeout', async () => {
+    const db = await open({ streamIdleTimeoutMs: 100 });
+    try {
+      const rows = db
+        .stream<{ ID: number }>('SELECT LEVEL AS id FROM DUAL CONNECT BY LEVEL <= 2000')
+        [Symbol.asyncIterator]();
+      expect((await rows.next()).value).toEqual({ ID: 1 });
+      // The reader stops; its connection is the only one, so this waits until the stream ends.
+      const { rows: after } = await db.execute('SELECT 1 AS n FROM DUAL');
+      expect(after).toEqual([{ N: 1 }]);
+      await expect(rows.next()).rejects.toThrow(SqlTimeoutError);
+    } finally {
+      await db.close();
+    }
   });
 });

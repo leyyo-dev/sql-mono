@@ -12,6 +12,7 @@ import {
   SqlTimeoutError,
   SqlUnavailableError,
   SQL_ISOLATION_LEVELS,
+  SQL_TIMEOUT_DEFAULTS,
   type SqlErrorClass,
   type SqlNativeTransaction,
   type SqlParams,
@@ -59,6 +60,9 @@ const CODE_CLASSES: Readonly<Record<string, SqlErrorClass>> = {
   '42': SqlQueryError,
 };
 
+/** The message of pg-pool when no client of the pool got free in time. */
+const POOL_TIMEOUT_MESSAGE = /timeout exceeded when trying to connect/i;
+
 /** Messages of pg for a connection that broke or could not be made. */
 const CONNECTION_MESSAGES = [
   /connection terminated/i,
@@ -81,6 +85,7 @@ const CURSOR_ROWS = 500;
 export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
   private _cursors = 0;
   private readonly _library: PoolConfig;
+  private _acquireTimeoutMs: number = SQL_TIMEOUT_DEFAULTS.acquireMs;
 
   /** The setup of a PostgreSQL database. */
   static create(name?: string): SqlPostgresSetup {
@@ -101,11 +106,25 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
   }
 
   protected async open(options: SqlPostgresOptions): Promise<Pool> {
+    this._acquireTimeoutMs = options.pool?.acquireTimeoutMs ?? SQL_TIMEOUT_DEFAULTS.acquireMs;
     const pool = new pg.Pool(this._configOf(options));
-    // An idle client that breaks emits on the pool; without a listener the process would exit.
-    pool.on('error', (e) => {
-      logger.named(this).warn('An idle PostgreSQL connection failed', this.mapError(e, 'idle'));
+    // pg-pool listens to the errors of a client only while it is idle; a client that breaks while
+    // it is checked out (a transaction, a stream, a statement of Kysely or knex) emits with nobody
+    // listening, and the process would exit. So every client keeps a listener of its own for its
+    // whole life. It logs the first error only (a broken connection may emit again); the query
+    // that runs fails by itself, and pg-pool drops a client that is no longer queryable.
+    pool.on('connect', (client) => {
+      let hasFailed = false;
+      client.on('error', (e) => {
+        if (!hasFailed) {
+          hasFailed = true;
+          logger.named(this).warn('A PostgreSQL connection failed', this.mapError(e, 'connection'));
+        }
+      });
     });
+    // An idle client that breaks emits on the pool too; without a listener the process would exit.
+    // Its own listener has logged it already.
+    pool.on('error', () => undefined);
     try {
       await pool.query('SELECT 1');
     } catch (e) {
@@ -119,15 +138,36 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
     await native.end();
   }
 
+  /** One statement on a client of the pool, taken within the acquire timeout. */
   protected async run<R>(native: Pool, sql: string, params?: SqlParams): Promise<SqlResult<R>> {
-    return this._query<R>(native, sql, params);
+    const client = await this._clientOf(native);
+    try {
+      const result = await this._query<R>(client, sql, params);
+      client.release();
+      return result;
+    } catch (e) {
+      // As pg's pool.query does: a client whose statement failed is not given out again.
+      client.release(e instanceof Error ? e : true);
+      throw e;
+    }
+  }
+
+  /**
+   * A client of the pool, waited for at most `pool.acquireTimeoutMs`. pg's pool also ends the wait
+   * at `connectTimeoutMs` (it has one timer for opening a client and for waiting for a free one).
+   * @throws {SqlTimeoutError} when no client got free in time.
+   */
+  private _clientOf(native: Pool): Promise<PoolClient> {
+    return this.acquireWithin(native.connect(), this._acquireTimeoutMs, (client) => {
+      client.release();
+    });
   }
 
   protected override async begin(
     native: Pool,
     options: SqlTransactionOptions,
   ): Promise<SqlNativeTransaction> {
-    const client = await native.connect();
+    const client = await this._clientOf(native);
     try {
       await client.query(`BEGIN${this._modeOf(options)}`);
     } catch (e) {
@@ -175,7 +215,7 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
     sql: string,
     params?: SqlParams,
   ): AsyncGenerator<R> {
-    const client = await native.connect();
+    const client = await this._clientOf(native);
     let isEnded = false;
     try {
       await client.query('BEGIN');
@@ -278,13 +318,21 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
     if (this.isNetworkCode(code)) {
       return SqlUnavailableError;
     }
+    if (e instanceof Error && POOL_TIMEOUT_MESSAGE.test(e.message)) {
+      // the pool is busy, not the server down
+      return SqlTimeoutError;
+    }
     if (e instanceof Error && CONNECTION_MESSAGES.some((i) => i.test(e.message))) {
       return SqlUnavailableError;
     }
     return undefined;
   }
 
-  /** The pool config: `.native(...)` with the options over it. */
+  /**
+   * The pool config: `.native(...)` with the options over it. Without them, a client opens within
+   * 10 s, a statement runs at most 5 min (`statement_timeout`, `SQL_TIMEOUT_DEFAULTS`; `0` leaves
+   * the server's setting) and TCP keepalive finds a peer that died while a client was idle.
+   */
   private _configOf(sql: SqlPostgresOptions): PoolConfig {
     const own = this._library;
     const leyyo: PoolConfig = {
@@ -315,6 +363,12 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
         options: overridden,
       });
     }
-    return { ...own, ...leyyo };
+    // The defaults go under `.native(...)`, which may set them itself.
+    const defaults: PoolConfig = {
+      keepAlive: true,
+      connectionTimeoutMillis: SQL_TIMEOUT_DEFAULTS.connectMs,
+      statement_timeout: SQL_TIMEOUT_DEFAULTS.statementMs,
+    };
+    return { ...defaults, ...own, ...leyyo };
   }
 }

@@ -18,4 +18,8 @@ export class SqlSqliteConfig implements SqlSqliteOptions {
   @Field('text') @Sealed() file!: string;
   /** `SQL_SQLITE_IS_READ_ONLY`. */
   @Field('boolean') @Sealed() isReadOnly = false;
+  /** `SQL_SQLITE_ACQUIRE_TIMEOUT_MS`: 60 s waiting for the connection; `0` waits as long as it takes. */
+  @Field('integer') acquireTimeoutMs = 60000;
+  /** `SQL_SQLITE_STREAM_IDLE_TIMEOUT_MS`: 60 s without a read ends a stream; `0` turns it off. */
+  @Field('integer') streamIdleTimeoutMs = 60000;
 }

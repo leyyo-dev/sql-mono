@@ -7,6 +7,7 @@ import {
   kyselies,
   SqlKysely,
   SqlKyselyHost,
+  kysely,
   sqlKyselyTypes,
   type SqlKyselyType,
 } from '@leyyo/sql-kysely';
@@ -160,7 +161,71 @@ describe('[2.2] SQLite', () => {
     });
     await one.close();
   });
+
+  it('[2.2.5] a rolled-back transaction never takes a write of the shared connection with it', async () => {
+    const database = SqlSqlite.create().configure({ file: ':memory:' }).attach();
+    await database.connect();
+    try {
+      await database.execute('CREATE TABLE kysely_note (id INTEGER PRIMARY KEY, title TEXT)');
+      const item = SqlKysely.create()
+        .configure('sqlite', { file: ':memory:' })
+        .attach() as SqlKysely<Database>;
+      await new SqlKyselyHost().resolve();
+      let open: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      const done = item.native.transaction().execute(async (trx) => {
+        await trx.insertInto('kysely_note').values({ id: 1, title: 'tx' }).execute();
+        await gate;
+        throw new Error('roll back');
+      });
+      await tick();
+      // Another request writes while the transaction is open: it waits for the transaction.
+      const other = database.execute('INSERT INTO kysely_note (id, title) VALUES (2, ?)', [
+        'other',
+      ]);
+      await tick();
+      open();
+      await expect(done).rejects.toThrow('roll back');
+      await other;
+      const { rows } = await database.execute<{ id: number }>('SELECT id FROM kysely_note');
+      expect(rows.map((r) => r.id)).toEqual([2]);
+    } finally {
+      await database.close();
+    }
+  });
+
+  it('[2.2.6] a transaction of the driver and one of Kysely on the shared connection both commit', async () => {
+    const database = SqlSqlite.create().configure({ file: ':memory:' }).attach();
+    await database.connect();
+    try {
+      await database.execute('CREATE TABLE kysely_note (id INTEGER PRIMARY KEY, title TEXT)');
+      const item = SqlKysely.create()
+        .configure('sqlite', { file: ':memory:' })
+        .attach() as SqlKysely<Database>;
+      await new SqlKyselyHost().resolve();
+      const driver = database.transaction(async (tx) => {
+        await tx.execute('INSERT INTO kysely_note (id, title) VALUES (1, ?)', ['driver']);
+        await tick();
+      });
+      const layer = item.native.transaction().execute(async (trx) => {
+        await trx.insertInto('kysely_note').values({ id: 2, title: 'kysely' }).execute();
+        await tick();
+      });
+      await Promise.all([driver, layer]);
+      const { rows } = await database.execute<{ id: number }>('SELECT id FROM kysely_note');
+      expect(rows.map((r) => r.id)).toEqual([1, 2]);
+    } finally {
+      await database.close();
+    }
+  });
 });
+
+/** Lets the other waiting work run. */
+function tick(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 5));
+}
 
 const env = process.env;
 
@@ -201,6 +266,31 @@ describe.skipIf(env['SQL_POSTGRES_HOST'] === undefined)('[2.3] PostgreSQL server
     expect.assertions(3);
     const options = server('SQL_POSTGRES');
     await shared(() => SqlPostgres.create().configure(options).attach(), 'postgres', options);
+  });
+
+  it('[2.3.2] a Kysely transaction whose session is ended fails; the process lives on', async () => {
+    const options = server('SQL_POSTGRES');
+    const database = SqlPostgres.create().configure(options).attach();
+    await database.connect();
+    try {
+      const item = SqlKysely.create()
+        .configure('postgres', options)
+        .attach() as SqlKysely<Database>;
+      const host = new SqlKyselyHost();
+      await host.resolve();
+      const { sql } = kysely;
+      const done = item.native.transaction().execute(async (trx) => {
+        const { rows } = await sql<{ pid: number }>`SELECT pg_backend_pid() AS pid`.execute(trx);
+        await database.execute('SELECT pg_terminate_backend($1)', [rows[0]?.pid ?? 0]);
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        await sql`SELECT 1`.execute(trx);
+      });
+      await expect(done).rejects.toBeDefined();
+      await host.close();
+      await expect(database.ping()).resolves.toBeUndefined();
+    } finally {
+      await database.close();
+    }
   });
 });
 

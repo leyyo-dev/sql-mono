@@ -11,6 +11,7 @@ import {
   SqlSetup,
   SqlTimeoutError,
   SqlUnavailableError,
+  SQL_TIMEOUT_DEFAULTS,
   type SqlErrorClass,
   type SqlNativeTransaction,
   type SqlParams,
@@ -67,6 +68,8 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
   private _queue: Promise<void> = Promise.resolve();
   /** Set in the work of a transaction while it holds the connection. */
   private readonly _transactions = new AsyncLocalStorage<{ isHeld: boolean }>();
+  /** How long a caller waits for the connection; `0` as long as it takes. */
+  private _acquireTimeoutMs: number = SQL_TIMEOUT_DEFAULTS.fileAcquireMs;
 
   /** The setup of a SQLite database. */
   static create(name?: string): SqlSqliteSetup {
@@ -92,6 +95,7 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
   }
 
   protected open(options: SqlSqliteOptions): Promise<DatabaseSync> {
+    this._acquireTimeoutMs = options.acquireTimeoutMs ?? SQL_TIMEOUT_DEFAULTS.fileAcquireMs;
     const db = new DatabaseSync(options.file, {
       ...this._library,
       readOnly: options.isReadOnly ?? false,
@@ -246,7 +250,11 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
   }
 
   /**
-   * Waits for the connection; the function frees it again.
+   * Waits for the connection, at most `acquireTimeoutMs` (60 s by default); the function frees it
+   * again. A caller that gave up keeps its place in the queue and passes its turn on at once, so
+   * the callers behind it still get the connection.
+   * @throws {SqlTimeoutError} when the connection was held longer than the timeout (a transaction,
+   * a stream or a lease that does not end).
    * @throws {DeveloperError} `leyyo.sql.sqlite.statement-in-transaction` inside the work of a
    * transaction of this connection, which would wait for itself.
    */
@@ -268,7 +276,37 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
     });
     const previous = this._queue;
     this._queue = previous.then(() => next);
-    await previous;
+    const timeoutMs = this._acquireTimeoutMs;
+    if (timeoutMs <= 0) {
+      await previous;
+      return release;
+    }
+    let isLate = false;
+    // Registered before the wait below, so it runs first when the turn comes.
+    void previous.then(() => {
+      if (isLate) {
+        release();
+      }
+    });
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        previous,
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => {
+            isLate = true;
+            reject(
+              new SqlTimeoutError(
+                `SQL database ${this.name} was held by another statement, transaction, stream or lease for ${String(timeoutMs)} ms`,
+                { database: this.name, op: 'acquire', acquireTimeoutMs: timeoutMs },
+              ),
+            );
+          }, timeoutMs);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
     return release;
   }
 

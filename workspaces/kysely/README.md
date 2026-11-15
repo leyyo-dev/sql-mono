@@ -79,7 +79,11 @@ class UserService {
   A type whose driver is not installed stops the start (`leyyo.sql.kysely.missing-driver`).
 - `native` is a `Kysely<DB>` on the connection's own client, through Kysely's dialect of the type:
   the `pg` pool (PostgreSQL), the callback pool under the `mysql2` pool (MySQL), the `node:sqlite`
-  database (SQLite). Destroying the Kysely instance never ends that pool or closes that database.
+  database (SQLite). On SQLite every statement and every transaction of Kysely holds the
+  connection in the driver's queue (`SqlSqlite.lease()`), so the statements of other code on the
+  same connection wait for a Kysely transaction instead of running inside it, and the other way
+  round; a statement of the connection itself (`database.execute`) inside the work of a Kysely
+  transaction waits forever, so run it on the transaction. Destroying the Kysely instance never ends that pool or closes that database.
   Errors are Kysely's and the library's; `kx.database.mapError(e)` maps them to the error classes
   of `@leyyo/sql`.
 - MSSQL and Oracle are not types yet: Kysely's MSSQL dialect runs on tedious, not on the `mssql`

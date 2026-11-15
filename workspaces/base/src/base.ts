@@ -7,15 +7,15 @@ import {
   type HookSet,
   type SourceSettings,
 } from '@leyyo/core';
-import {
-  SqlDatabaseError,
-  SqlDeadlockError,
-  SqlDuplicateError,
-  SqlIntegrityError,
-  SqlRaisedError,
-  SqlUnavailableError,
-  type SqlErrorClass,
-} from './errors.ts';
+import type { SqlErrorClass } from './errors.ts';
+import { SqlDatabaseError } from './errors/sql-database.error.ts';
+import { SqlDeadlockError } from './errors/sql-deadlock.error.ts';
+import { SqlDuplicateError } from './errors/sql-duplicate.error.ts';
+import { SqlIntegrityError } from './errors/sql-integrity.error.ts';
+import { SqlRaisedError } from './errors/sql-raised.error.ts';
+import { SqlTimeoutError } from './errors/sql-timeout.error.ts';
+import { SqlUnavailableError } from './errors/sql-unavailable.error.ts';
+import { SQL_TIMEOUT_DEFAULTS } from './timeouts.ts';
 import type { SqlIsolation } from './sql-isolation.ts';
 import { sqlHooks, type SqlHook } from './hooks.ts';
 import { sqlMetrics, type SqlQueryResult } from './metrics.ts';
@@ -326,7 +326,107 @@ export abstract class SqlBase<
     if (native === undefined) {
       throw new SqlUnavailableError({ database: this.name, op: 'stream' });
     }
-    yield* this._mapped(this.streamRows<R>(native, sql, params), 'stream');
+    const idleMs = this.streamIdleTimeoutOf(this._options());
+    yield* this._mapped(
+      this._idleBounded(this.streamRows<R>(native, sql, params), idleMs),
+      'stream',
+    );
+  }
+
+  /**
+   * How long a stream of the connection waits for its reader to take the next row:
+   * `streamIdleTimeoutMs` of the options, `SQL_TIMEOUT_DEFAULTS.streamIdleMs` without it; `0` turns
+   * it off.
+   */
+  protected streamIdleTimeoutOf(options: O): number {
+    const given = (options as { readonly streamIdleTimeoutMs?: unknown }).streamIdleTimeoutMs;
+    return typeof given === 'number' ? given : SQL_TIMEOUT_DEFAULTS.streamIdleMs;
+  }
+
+  /**
+   * The rows of a driver's stream, ended when the reader takes no row for `idleMs`: a reader that
+   * just stops (an aborted response whose writer never ends the loop) would hold the connection of
+   * the stream forever. The stream ends then, its connection goes back at once, and the reader's
+   * next read throws `SqlTimeoutError`.
+   * @yields {R} Each row as it comes.
+   */
+  private async *_idleBounded<R>(rows: AsyncGenerator<R>, idleMs: number): AsyncGenerator<R> {
+    if (idleMs <= 0) {
+      yield* rows;
+      return;
+    }
+    let timer: NodeJS.Timeout | undefined;
+    let ended: Promise<unknown> | undefined;
+    let isDone = false;
+    try {
+      for (;;) {
+        const next = await rows.next();
+        if (next.done === true) {
+          isDone = true;
+          return;
+        }
+        timer = setTimeout(() => {
+          // The driver's stream is paused at a row: ending it now runs its cleanup.
+          ended = rows.return(undefined).catch(() => undefined);
+        }, idleMs);
+        timer.unref();
+        yield next.value;
+        clearTimeout(timer);
+        if (ended !== undefined) {
+          await ended;
+          throw new SqlTimeoutError(
+            `The reader of a stream of SQL database ${this.name} took no row for ${String(idleMs)} ms; the stream ended and gave its connection back`,
+            { database: this.name, op: 'stream', streamIdleTimeoutMs: idleMs },
+          );
+        }
+      }
+    } finally {
+      clearTimeout(timer);
+      if (ended !== undefined) {
+        await ended;
+      } else if (!isDone) {
+        // Broken off by the reader, or failed: the driver's stream ends and cleans up.
+        await rows.return(undefined);
+      }
+    }
+  }
+
+  /**
+   * Waits at most `timeoutMs` for a connection of the pool (`0`: as long as it takes); a
+   * connection that comes after the wait gave up goes back at once with `giveBack`.
+   * @throws {SqlTimeoutError} when no connection was free in time: the pool is busy, not the
+   * database down, so an optional connection is not marked down.
+   */
+  protected async acquireWithin<T>(
+    acquiring: Promise<T>,
+    timeoutMs: number,
+    giveBack: (connection: T) => void,
+  ): Promise<T> {
+    if (timeoutMs <= 0) {
+      return acquiring;
+    }
+    let timer: NodeJS.Timeout | undefined;
+    // Written by the timer.
+    const wait = { isLate: false };
+    const late = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        wait.isLate = true;
+        reject(
+          new SqlTimeoutError(
+            `SQL database ${this.name} had no free connection for ${String(timeoutMs)} ms`,
+            { database: this.name, op: 'acquire', acquireTimeoutMs: timeoutMs },
+          ),
+        );
+      }, timeoutMs);
+    });
+    try {
+      return await Promise.race([acquiring, late]);
+    } finally {
+      clearTimeout(timer);
+      if (wait.isLate) {
+        acquiring.then(giveBack, () => undefined);
+      }
+    }
   }
 
   async batch(

@@ -25,6 +25,11 @@ export interface SqlPoolOptions {
   readonly max?: number | undefined;
   /** How long an unused connection stays open. */
   readonly idleTimeoutMs?: number | undefined;
+  /**
+   * How long a caller waits for a free connection when all are held; then `SqlTimeoutError`.
+   * 10 s by default (`SQL_TIMEOUT_DEFAULTS.acquireMs`); `0` waits as long as it takes.
+   */
+  readonly acquireTimeoutMs?: number | undefined;
 }
 
 /** The options of a database on a server, the same for every such driver. */
@@ -41,10 +46,22 @@ export interface SqlServerOptions {
   readonly password?: string | undefined;
   /** The pool of connections. */
   readonly pool?: SqlPoolOptions | undefined;
-  /** How long opening a connection may take. */
+  /**
+   * How long opening a connection may take; 10 s by default (`SQL_TIMEOUT_DEFAULTS.connectMs`),
+   * `0` turns it off.
+   */
   readonly connectTimeoutMs?: number | undefined;
-  /** How long a statement may run. */
+  /**
+   * How long a statement may run; 5 min by default (`SQL_TIMEOUT_DEFAULTS.statementMs`), a ceiling
+   * far above normal work. `0` turns it off (the server's own setting applies).
+   */
   readonly statementTimeoutMs?: number | undefined;
+  /**
+   * How long a stream waits for its reader to take the next row; then it ends, gives its
+   * connection back, and the next read throws `SqlTimeoutError`. 60 s by default
+   * (`SQL_TIMEOUT_DEFAULTS.streamIdleMs`), `0` turns it off.
+   */
+  readonly streamIdleTimeoutMs?: number | undefined;
   /** Whether the connection is encrypted; the details go to the driver's `.native(...)`. */
   readonly ssl?: boolean | undefined;
 }
@@ -55,11 +72,23 @@ export interface SqlFileOptions {
   readonly file: string;
   /** Opens the file for reading only. */
   readonly isReadOnly?: boolean | undefined;
+  /**
+   * How long a statement, a transaction or a lease waits for the one connection while another
+   * holds it; then `SqlTimeoutError`. 60 s by default (`SQL_TIMEOUT_DEFAULTS.fileAcquireMs`), `0`
+   * waits as long as it takes.
+   */
+  readonly acquireTimeoutMs?: number | undefined;
+  /**
+   * How long a stream waits for its reader to take the next row; then it ends and frees the
+   * connection, and the next read throws `SqlTimeoutError`. 60 s by default
+   * (`SQL_TIMEOUT_DEFAULTS.streamIdleMs`), `0` turns it off.
+   */
+  readonly streamIdleTimeoutMs?: number | undefined;
 }
 
 /**
  * The pool part of a driver's config class (`<PREFIX>_POOL_MIN`, `_POOL_MAX`,
- * `_POOL_IDLE_TIMEOUT_MS`): `@Field(SqlPoolConfig) pool!: SqlPoolConfig`.
+ * `_POOL_IDLE_TIMEOUT_MS`, `_POOL_ACQUIRE_TIMEOUT_MS`): `@Field(SqlPoolConfig) pool!: SqlPoolConfig`.
  */
 export class SqlPoolConfig implements SqlPoolOptions {
   /** The fewest connections kept open. */
@@ -68,6 +97,8 @@ export class SqlPoolConfig implements SqlPoolOptions {
   @Field('integer | undefined') max: number | undefined;
   /** How long an unused connection stays open. */
   @Field('integer | undefined') idleTimeoutMs: number | undefined;
+  /** How long a caller waits for a free connection; `0` waits as long as it takes. */
+  @Field('integer') acquireTimeoutMs = 10000;
 }
 
 /** Creates a connection from where its settings come from, its name and `.native(...)`. */

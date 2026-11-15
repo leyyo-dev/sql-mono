@@ -11,6 +11,7 @@ import {
   SqlRaisedError,
   SqlTimeoutError,
   SqlUnavailableError,
+  SQL_TIMEOUT_DEFAULTS,
   sqls,
   type SqlServerOptions,
 } from '@leyyo/sql';
@@ -25,6 +26,10 @@ const isSet =
   testTool.envOf('PG')['host'] !== undefined;
 
 const SQL: SqlServerOptions = { host: 'localhost', database: 'x', user: 'x', password: 'x' };
+
+// The server's keys as the process got them: the config load removes the password from the
+// environment, so a later load of a suite would miss it.
+const SERVER = testTool.envOf('SQL_POSTGRES');
 
 describe.skipIf(!isSet)('[2] PostgreSQL server', () => {
   beforeAll(() => {
@@ -216,6 +221,160 @@ describe.skipIf(!isSet)('[5] PostgreSQL commits and streams', () => {
       };
       await expect(read()).rejects.toThrow(DeveloperError);
       expect(pool.totalCount).toBe(before);
+    });
+  });
+
+  describe('[5.3] broken connections', () => {
+    /** Ends the server session of `pid` from another connection and waits for its message. */
+    const terminate = async (pid: number): Promise<void> => {
+      await db.execute('SELECT pg_terminate_backend($1)', [pid]);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    };
+
+    it('[5.3.1] a transaction whose session is ended fails; the process lives on', async () => {
+      const done = db.transaction(async (tx) => {
+        const { rows } = await tx.execute<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+        await terminate(rows[0]?.pid ?? 0);
+        await tx.execute('SELECT 1');
+      });
+      await expect(done).rejects.toThrow(SqlUnavailableError);
+      const { rows } = await db.execute<{ n: number }>('SELECT 1 AS n');
+      expect(rows).toEqual([{ n: 1 }]);
+    });
+
+    it('[5.3.2] a stream whose session is ended fails; the process lives on', async () => {
+      const read = async (): Promise<void> => {
+        let isFirst = true;
+        for await (const row of db.stream<{ pid: number }>(
+          'SELECT pg_backend_pid() AS pid FROM generate_series(1, 2000)',
+        )) {
+          if (isFirst) {
+            isFirst = false;
+            await terminate(row.pid);
+          }
+        }
+      };
+      await expect(read()).rejects.toThrow(SqlUnavailableError);
+      const { rows } = await db.execute<{ n: number }>('SELECT 1 AS n');
+      expect(rows).toEqual([{ n: 1 }]);
+    });
+  });
+});
+
+describe('[3.2] timeouts', () => {
+  afterEach(() => {
+    config.$testReset();
+  });
+
+  it('[3.2.1] the config gives generous defaults: connect and acquire 10 s, statements 5 min, an idle stream 60 s', () => {
+    config.load({
+      sources: [
+        testTool.source(
+          { SQL_POSTGRES_HOST: 'db', SQL_POSTGRES_DATABASE: 'x', SQL_POSTGRES_USER: 'x' },
+          'env',
+        ),
+      ],
+    });
+    const given = config.get(SqlPostgresConfig);
+    expect(given).toMatchObject({
+      connectTimeoutMs: SQL_TIMEOUT_DEFAULTS.connectMs,
+      statementTimeoutMs: SQL_TIMEOUT_DEFAULTS.statementMs,
+      streamIdleTimeoutMs: SQL_TIMEOUT_DEFAULTS.streamIdleMs,
+    });
+    expect(given.pool.acquireTimeoutMs).toBe(SQL_TIMEOUT_DEFAULTS.acquireMs);
+    expect(SQL_TIMEOUT_DEFAULTS).toMatchObject({
+      connectMs: 10_000,
+      acquireMs: 10_000,
+      statementMs: 300_000,
+      streamIdleMs: 60_000,
+    });
+  });
+
+  it('[3.2.2] a pool with no free client in time is SqlTimeoutError (504), not a database that is down', () => {
+    const db = SqlPostgres.create().configure(SQL).attach();
+    const busy = new Error('timeout exceeded when trying to connect');
+    expect(db.mapError(busy)).toBeInstanceOf(SqlTimeoutError);
+    expect(db.mapError(busy)).not.toBeInstanceOf(SqlUnavailableError);
+    sqls.$testReset();
+  });
+});
+
+describe.skipIf(!isSet)('[6] PostgreSQL timeouts', () => {
+  afterEach(() => {
+    sqls.$testReset();
+  });
+
+  /** A connection to the server with the pool and the timeouts given. */
+  const open = async (more: Partial<SqlServerOptions>): Promise<SqlPostgres> => {
+    const db = SqlPostgres.create('pg-timeouts')
+      .configure({
+        host: SERVER['host'] ?? 'localhost',
+        ...(SERVER['port'] === undefined ? {} : { port: Number(SERVER['port']) }),
+        database: SERVER['database'] ?? '',
+        user: SERVER['user'] ?? '',
+        password: SERVER['password'],
+        ...more,
+      })
+      .attach();
+    await db.connect();
+    return db;
+  };
+
+  describe('[6.1] a busy pool', () => {
+    it('[6.1.1] with its only client held, a statement and a transaction fail within the acquire timeout', async () => {
+      const db = await open({ pool: { max: 1, acquireTimeoutMs: 200 } });
+      try {
+        const held = await db.native.connect();
+        const startedAt = Date.now();
+        const error = await testTool.rejectionOf(db.execute('SELECT 1'));
+        expect(error).toBeInstanceOf(SqlTimeoutError);
+        expect((error as SqlTimeoutError).params).toMatchObject({ op: 'acquire' });
+        await expect(db.transaction((tx) => tx.execute('SELECT 1'))).rejects.toThrow(
+          SqlTimeoutError,
+        );
+        expect(Date.now() - startedAt).toBeLessThan(2000);
+        held.release();
+        // The client that came after the wait gave up went back; the pool works again.
+        const { rows } = await db.execute<{ n: number }>('SELECT 1 AS n');
+        expect(rows).toEqual([{ n: 1 }]);
+        expect(db.native.totalCount).toBe(1);
+      } finally {
+        await db.close();
+      }
+    });
+
+    it('[6.1.2] the pool gets the defaults: keepalive on, connect 10 s, statements 5 min', async () => {
+      const db = await open({});
+      try {
+        expect(db.native.options).toMatchObject({
+          keepAlive: true,
+          connectionTimeoutMillis: 10_000,
+          statement_timeout: 300_000,
+        });
+        const { rows } = await db.execute<{ statement_timeout: string }>('SHOW statement_timeout');
+        expect(rows).toEqual([{ statement_timeout: '5min' }]);
+      } finally {
+        await db.close();
+      }
+    });
+  });
+
+  describe('[6.2] streams', () => {
+    it('[6.2.1] a stream nobody reads gives its client back after the idle timeout', async () => {
+      const db = await open({ pool: { max: 1, acquireTimeoutMs: 5000 }, streamIdleTimeoutMs: 100 });
+      try {
+        const rows = db
+          .stream<{ id: number }>('SELECT generate_series(1, 2000) AS id')
+          [Symbol.asyncIterator]();
+        expect((await rows.next()).value).toEqual({ id: 1 });
+        // The reader stops; its client is the only one, so this waits until the stream ends.
+        const { rows: after } = await db.execute<{ n: number }>('SELECT 1 AS n');
+        expect(after).toEqual([{ n: 1 }]);
+        await expect(rows.next()).rejects.toThrow(SqlTimeoutError);
+        expect(db.native.idleCount).toBe(1);
+      } finally {
+        await db.close();
+      }
     });
   });
 });

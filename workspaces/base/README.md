@@ -82,7 +82,8 @@ after `.attach()`.
 | `sqls.get(name?)`, `sqls.get(Class, name?)` | the connection of a name (`main` without one), typed by its class           |
 
 Errors: `SqlUnavailableError` (503), `SqlTimeoutError` (504: a statement timeout, a lock or a
-busy file waited for too long), `SqlDuplicateError` (409: a unique constraint or a primary key, the
+busy file waited for too long, no free connection of the pool in time, a stream whose reader stopped
+reading), `SqlDuplicateError` (409: a unique constraint or a primary key, the
 row is there already), `SqlIntegrityError` (422: a foreign key, check or not-null constraint),
 `SqlDeadlockError` (409), `SqlAuthenticationError` (500: refused credentials or rights, a problem of the setup),
 `SqlRaisedError` (the database's own message), `SqlQueryError` and `SqlDatabaseError` for anything
@@ -213,6 +214,26 @@ its own:
   are written on.
 - The connection fields of a driver's config (host, port, database, user, password, SSL, a file)
   are `@Sealed()` (`dsr.9.1`); the pool and the timeouts are not.
+
+## Timeouts
+
+Every default timeout is a generous ceiling that only stops a caller from waiting forever; it never
+cuts normal work short, each is a field of the driver's options and config, and `0` turns it off
+(`SQL_TIMEOUT_DEFAULTS` holds them, 2026-11-15):
+
+| Field                      | Default | What it bounds                                                                                      |
+| -------------------------- | ------- | --------------------------------------------------------------------------------------------------- |
+| `connectTimeoutMs`         | 10 s    | opening a connection                                                                                |
+| `pool.acquireTimeoutMs`    | 10 s    | waiting for a free connection of the pool (all held: a leak, a long transaction); `SqlTimeoutError` |
+| `statementTimeoutMs`       | 5 min   | one statement                                                                                       |
+| `streamIdleTimeoutMs`      | 60 s    | a stream whose reader takes no row: it ends, gives its connection back, the next read throws        |
+| `acquireTimeoutMs` (files) | 60 s    | a SQLite statement waiting for the one connection (`SqlFileOptions`)                                |
+
+A busy pool is `SqlTimeoutError` (504), never `SqlUnavailableError`: it never marks an optional
+connection down. A driver bounds a wait its library leaves open with `acquireWithin(...)` of
+`SqlBase` (a connection that comes after the wait gave up goes back at once); `stream()` of
+`SqlBase` ends a stream nobody reads (`streamIdleTimeoutOf(options)`, `streamIdleTimeoutMs` of the
+options by default), for every driver.
 
 <!-- lists:start -->
 

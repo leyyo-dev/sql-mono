@@ -51,6 +51,28 @@ export interface SqlLayerConnectionRequest {
  */
 export class SqlLayerConnections {
   /**
+   * Builds a connection of the driver outside the pool and without opening it, for a layer that
+   * talks to the database through its own library (an ORM): it reads the settings and maps the
+   * errors. It is no attach, so outside `attachGuard`.
+   * @throws {DeveloperError} the errors of the driver's options and config
+   * (`leyyo.sql.missing-options`, `leyyo.sql.no-config`).
+   */
+  build<B>(
+    driver: {
+      create(name: string): {
+        configure(value: object | string): { readonly $leyyo: { build(): B } };
+      };
+    },
+    name: string,
+    source: object | string,
+  ): B {
+    return sqlBuildScope
+      .run(() => driver.create(name))
+      .configure(source)
+      .$leyyo.build();
+  }
+
+  /**
    * Shares or opens the connection of a layer item.
    * @throws {DeveloperError} `leyyo.sql.ambiguous-share` when several attached connections match,
    * the errors of the driver's config and of its connect.

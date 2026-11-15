@@ -2,9 +2,9 @@ import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
 import { Container, Injectable, packageGuard } from '@leyyo/core';
-import { sqls } from '@leyyo/sql';
+import { sqlLayerConnections, sqls } from '@leyyo/sql';
 import { FakeDatabase } from './fake.ts';
-import { attachHere } from './fixtures/attacher.ts';
+import { attachHere, createHere } from './fixtures/attacher.ts';
 
 afterEach(() => {
   sqls.$testReset();
@@ -32,5 +32,17 @@ describe('[4.1] only the application attaches (prv.6.5, prv.6.6)', () => {
       () => attachHere(FakeDatabase.create('from-lib').configure({ file: ':memory:' })),
       testMatch.error({ code: 'leyyo.core.pool.attach-from-package' }),
     );
+  });
+
+  test('[4.1.3] another package builds a connection it owns through sqlLayerConnections.build: no attach, not in the pool', () => {
+    packageGuard.register(
+      '@test/attacher',
+      new URL('./fixtures/attacher.ts', import.meta.url).href,
+    );
+    const built = createHere(() =>
+      sqlLayerConnections.build(FakeDatabase, 'orm-own', { file: ':memory:' }),
+    );
+    assert.ok(built instanceof FakeDatabase);
+    assert.equal(sqls.find('orm-own'), undefined);
   });
 });

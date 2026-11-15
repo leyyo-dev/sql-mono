@@ -471,9 +471,10 @@ const setupOf = (server: LiveServer, name?: string): SqlKnexSetup =>
 
 for (const server of SERVERS) {
   describe.skipIf(!server.isSet)(`[${server.id}] knex on the pool of ${server.title}`, () => {
-    // afterEach forgets the config, so every test loads it again.
+    // afterEach forgets the config, so every test loads it again; from a copy, since the load
+    // takes the secrets out of the values it is given too.
     beforeEach(() => {
-      config.load({ sources: [testTool.source(LIVE_ENV, 'env')] });
+      config.load({ sources: [testTool.source({ ...LIVE_ENV }, 'env')] });
     });
 
     test(`[${server.id}.1] awaits queries and transactions on the connection pool`, async () => {

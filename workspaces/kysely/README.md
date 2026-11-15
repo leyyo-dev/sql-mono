@@ -72,7 +72,7 @@ class UserService {
 - **The connection.** At bootstrap the instance loads the driver of the type and opens a
   connection of its own with it, named `kysely-{name}` so it never shares the state, metrics or
   hooks of an attached connection of the instance's name; it is not in `sqls`, and the instance
-  closes it at shutdown (a failure to close is logged). When
+  closes it at shutdown (a failure to close is logged as a warning). When
   the application has attached a connection of that driver with the same parameters (the options
   and no `.native(...)` of the driver), the instance shares it instead, and that connection's
   lifecycle opens and closes it; two such connections stop the start (`leyyo.sql.ambiguous-share`).

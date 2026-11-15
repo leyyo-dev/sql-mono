@@ -48,7 +48,7 @@ export class SqlHost {
 
   /**
    * Closes every connection; one that fails to close does not keep the others open, and its error
-   * is logged.
+   * is logged as a warning.
    */
   @OnShutdown()
   async close(): Promise<void> {
@@ -59,7 +59,7 @@ export class SqlHost {
       if (r.status === 'rejected') {
         logger
           .named(this)
-          .error('A SQL connection failed to close', r.reason, { database: list[index]?.name });
+          .warn('A SQL connection failed to close', r.reason, { database: list[index]?.name });
       }
     });
   }

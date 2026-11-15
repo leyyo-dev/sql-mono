@@ -155,7 +155,7 @@ sqls.list();
   `DeveloperError` on that first access.
 - `SqlHost` is `@Injectable` and joins the application when `@leyyo/sql` is imported: it reads the
   config of the connections that take one and opens every connection at bootstrap (all at once; one that fails stops the start) and closes them at
-  shutdown (one that fails to close does not keep the others open, and its error is logged). No signal handlers of its own.
+  shutdown (one that fails to close does not keep the others open, and its error is logged as a warning). No signal handlers of its own.
 - `sqls.hook(hookOrTransport, { digestKey? })` attaches a `SqlHook` (`SourceHook` of
   `@leyyo/core`) or a transport: `connect()` sends `opened` once a connection is open, `close()`
   sends `closed` with how long it was open, after the work and unawaited (`docs/hooks.md` of

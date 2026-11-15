@@ -260,7 +260,7 @@ export class SqlLayerPool<T extends SqlLayerItem> {
 
   /**
    * Closes the connections the items own; one that fails does not keep the others open, and its
-   * error is logged.
+   * error is logged as a warning.
    */
   async close(): Promise<void> {
     const label = this._spec.label;
@@ -268,7 +268,8 @@ export class SqlLayerPool<T extends SqlLayerItem> {
     const results = await Promise.allSettled(list.map((i) => i.close()));
     results.forEach((r, index) => {
       if (r.status === 'rejected') {
-        logger.named(this).error(`A connection of a ${label} failed to close`, r.reason, {
+        logger.named(this).warn('A connection of a layer failed to close', r.reason, {
+          layer: label,
           [label]: list[index]?.name,
         });
       }

@@ -140,8 +140,8 @@ describe('[3.3] host', () => {
     await host.connect();
     const broken = new SqlDatabaseError({ database: 'one', op: 'close' });
     vi.spyOn(one, 'close').mockRejectedValue(broken);
-    const error = vi.fn();
-    vi.spyOn(logger, 'named').mockReturnValue({ error } as unknown as ReturnType<
+    const warn = vi.fn();
+    vi.spyOn(logger, 'named').mockReturnValue({ warn } as unknown as ReturnType<
       typeof logger.named
     >);
     try {
@@ -151,7 +151,7 @@ describe('[3.3] host', () => {
     }
     assert.equal(two.isConnected, false);
     testMatch.same(
-      error.mock.calls,
+      warn.mock.calls,
       testMatch.someOf([
         [
           'A SQL connection failed to close',

@@ -152,8 +152,8 @@ describe('[2.2] SQLite', () => {
     await host.resolve();
     const broken = new SqlRaisedError({ database: 'kysely-one', op: 'close' });
     vi.spyOn(one, 'close').mockRejectedValue(broken);
-    const error = vi.fn();
-    vi.spyOn(logger, 'named').mockReturnValue({ error } as unknown as ReturnType<
+    const warn = vi.fn();
+    vi.spyOn(logger, 'named').mockReturnValue({ warn } as unknown as ReturnType<
       typeof logger.named
     >);
     try {
@@ -164,12 +164,13 @@ describe('[2.2] SQLite', () => {
     assert.equal(two.isOwned, true);
     await assert.rejects(two.database.ping());
     testMatch.same(
-      error.mock.calls,
+      warn.mock.calls,
       testMatch.someOf([
         [
-          'A connection of a kysely failed to close',
+          'A connection of a layer failed to close',
           broken,
           {
+            layer: 'kysely',
             kysely: 'one',
           },
         ],

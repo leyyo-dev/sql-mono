@@ -300,8 +300,8 @@ describe('[2.1] setup and the pool', () => {
     await new SqlKnexHost().resolve();
     const broken = new SqlRaisedError({ database: 'knex-one', op: 'close' });
     vi.spyOn(one, 'close').mockRejectedValue(broken);
-    const error = vi.fn();
-    vi.spyOn(logger, 'named').mockReturnValue({ error } as unknown as ReturnType<
+    const warn = vi.fn();
+    vi.spyOn(logger, 'named').mockReturnValue({ warn } as unknown as ReturnType<
       typeof logger.named
     >);
     try {
@@ -311,12 +311,13 @@ describe('[2.1] setup and the pool', () => {
     }
     assert.equal(two.database.isConnected, false);
     testMatch.same(
-      error.mock.calls,
+      warn.mock.calls,
       testMatch.someOf([
         [
-          'A connection of a knex failed to close',
+          'A connection of a layer failed to close',
           broken,
           {
+            layer: 'knex',
             knex: 'one',
           },
         ],

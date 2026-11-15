@@ -60,7 +60,7 @@ class UserService {
 - **The connection.** At bootstrap the knex loads the driver of the type and opens a connection
   of its own with it, named `knex-{name}` so it never shares the state, metrics or hooks of an
   attached connection of the knex's name; it is not in `sqls`, and the knex closes it at shutdown
-  (a failure to close is logged). When the
+  (a failure to close is logged as a warning). When the
   application has attached a connection of that driver with the same parameters (the options and
   no `.native(...)` of the driver), the knex shares it instead, and that connection's lifecycle
   opens and closes it; two such connections stop the start (`leyyo.sql.ambiguous-share`). A type

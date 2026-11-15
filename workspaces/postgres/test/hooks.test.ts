@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { sourceHookTool } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { sqls, type SourceOpened, type SqlServerOptions, type SqlSettings } from '@leyyo/sql';
 import { SqlPostgres, SqlPostgresConfig, SqlPostgresSetup } from '@leyyo/sql-postgres';
 
@@ -49,14 +50,14 @@ afterEach(() => {
 });
 
 describe('[4.1] hooks', () => {
-  it('[4.1.1] the password of the config arrives as a digest, never in clear', async () => {
+  test('[4.1.1] the password of the config arrives as a digest, never in clear', async () => {
     const got: SourceOpened[] = [];
     sqls.hook({ opened: (e) => void got.push(e) }, { digestKey: KEY });
     const db = OfflinePostgres.create().configure(SQL).native({ application_name: 'x' }).attach();
     await db.connect();
     await testTool.settle();
     const [event] = got;
-    expect(event).toMatchObject({
+    testMatch.like(event, {
       area: 'sql',
       tech: 'postgres',
       name: 'main',
@@ -64,20 +65,20 @@ describe('[4.1] hooks', () => {
       hasNative: true,
       fields: { host: 'db.local', database: 'app', user: 'app', pool: { max: 5 } },
     });
-    expect(event?.fields['password']).toEqual(sourceHookTool.digest('Fener77!!', KEY));
-    expect(JSON.stringify(event)).not.toContain('Fener77');
+    testMatch.same(event?.fields['password'], sourceHookTool.digest('Fener77!!', KEY));
+    assert.ok(!JSON.stringify(event).includes('Fener77'));
     await db.close();
   });
 
-  it('[4.1.2] without a digest key the password is left out', async () => {
+  test('[4.1.2] without a digest key the password is left out', async () => {
     const got: SourceOpened[] = [];
     sqls.hook({ opened: (e) => void got.push(e) });
     const db = OfflinePostgres.create().configure(SQL).attach();
     await db.connect();
     await testTool.settle();
-    expect(got[0]?.fields['password']).toBeUndefined();
-    expect(got[0]?.omitted).toEqual(['password']);
-    expect(JSON.stringify(got[0])).not.toContain('Fener77');
+    assert.equal(got[0]?.fields['password'], undefined);
+    testMatch.same(got[0]?.omitted, ['password']);
+    assert.ok(!JSON.stringify(got[0]).includes('Fener77'));
     await db.close();
   });
 });

@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { Injectable, logger } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { SqlRaisedError, sqls } from '@leyyo/sql';
 import {
   InjectKysely,
@@ -26,47 +27,53 @@ afterEach(() => {
 });
 
 describe('[2.1] setup and the pool', () => {
-  it('[2.1.1] attaches an instance by name, main by default', () => {
+  test('[2.1.1] attaches an instance by name, main by default', () => {
     const main = SqlKysely.create().configure('sqlite', { file: ':memory:' }).attach();
     const other = SqlKysely.create('other').configure('sqlite', { file: ':memory:' }).attach();
-    expect(kyselies.get()).toBe(main);
-    expect(kyselies.get('other')).toBe(other);
-    expect(main.type).toBe('sqlite');
-    expect(sqlKyselyTypes.list()).toEqual(['postgres', 'mysql', 'sqlite']);
+    assert.equal(kyselies.get(), main);
+    assert.equal(kyselies.get('other'), other);
+    assert.equal(main.type, 'sqlite');
+    testMatch.same(sqlKyselyTypes.list(), ['postgres', 'mysql', 'sqlite']);
   });
 
-  it('[2.1.2] refuses an unknown type, a missing configure and a repeated option', async () => {
-    expect(
+  test('[2.1.2] refuses an unknown type, a missing configure and a repeated option', async () => {
+    assert.equal(
       await testTool.rejectionCodeOf(() => SqlKysely.create().configure('nope' as SqlKyselyType)),
-    ).toBe('leyyo.sql.kysely.unknown-type');
+      'leyyo.sql.kysely.unknown-type',
+    );
     kyselies.$testReset();
-    expect(await testTool.rejectionCodeOf(() => SqlKysely.create().attach())).toBe(
+    assert.equal(
+      await testTool.rejectionCodeOf(() => SqlKysely.create().attach()),
       'leyyo.sql.kysely.missing-options',
     );
     kyselies.$testReset();
     const setup = SqlKysely.create().native({});
-    expect(await testTool.rejectionCodeOf(() => setup.native({}))).toBe(
+    assert.equal(
+      await testTool.rejectionCodeOf(() => setup.native({})),
       'leyyo.sql.kysely.repeated-option',
     );
   });
 
-  it('[2.1.3] the connection is known only after bootstrap; a setup left without attach() is attached then', async () => {
+  test('[2.1.3] the connection is known only after bootstrap; a setup left without attach() is attached then', async () => {
     const item = SqlKysely.create().configure('sqlite', { file: ':memory:' }).attach();
-    expect(await testTool.rejectionCodeOf(() => item.native)).toBe('leyyo.sql.kysely.not-resolved');
+    assert.equal(
+      await testTool.rejectionCodeOf(() => item.native),
+      'leyyo.sql.kysely.not-resolved',
+    );
     kyselies.$testReset();
     SqlKysely.create().configure('sqlite', { file: ':memory:' });
     await new SqlKyselyHost().resolve();
-    expect(kyselies.get().name).toBe('main');
+    assert.equal(kyselies.get().name, 'main');
   });
 
-  it('[2.1.4] @InjectKysely reads the pool on every access', () => {
+  test('[2.1.4] @InjectKysely reads the pool on every access', () => {
     @Injectable()
     class Notes {
       @InjectKysely('notes') accessor kx!: SqlKysely<Database>;
     }
     const notes = new Notes();
     const item = SqlKysely.create('notes').configure('sqlite', { file: ':memory:' }).attach();
-    expect(notes.kx).toBe(item);
+    assert.equal(notes.kx, item);
   });
 });
 
@@ -93,20 +100,20 @@ async function roundTrip(item: SqlKysely<Database>): Promise<string[]> {
 }
 
 describe('[2.2] SQLite', () => {
-  it('[2.2.1] runs on a database of its own and closes it', async () => {
+  test('[2.2.1] runs on a database of its own and closes it', async () => {
     const item = SqlKysely.create()
       .configure('sqlite', { file: ':memory:' })
       .attach() as SqlKysely<Database>;
     const host = new SqlKyselyHost();
     await host.resolve();
-    expect(item.isOwned).toBe(true);
-    expect(await roundTrip(item)).toEqual(['one', 'TWO']);
+    assert.equal(item.isOwned, true);
+    testMatch.same(await roundTrip(item), ['one', 'TWO']);
     const database = item.database;
     await host.close();
-    await expect(database.ping()).rejects.toBeDefined();
+    await assert.rejects(database.ping());
   });
 
-  it('[2.2.2] shares an attached database with the same parameters and leaves it open', async () => {
+  test('[2.2.2] shares an attached database with the same parameters and leaves it open', async () => {
     const database = SqlSqlite.create().configure({ file: ':memory:' }).attach();
     await database.connect();
     try {
@@ -115,30 +122,30 @@ describe('[2.2] SQLite', () => {
         .attach() as SqlKysely<Database>;
       const host = new SqlKyselyHost();
       await host.resolve();
-      expect(item.isOwned).toBe(false);
-      expect(item.database).toBe(database);
-      expect(await roundTrip(item)).toEqual(['one', 'TWO']);
+      assert.equal(item.isOwned, false);
+      assert.equal(item.database, database);
+      testMatch.same(await roundTrip(item), ['one', 'TWO']);
       await host.close();
-      await expect(database.ping()).resolves.toBeUndefined();
+      await assert.doesNotReject(database.ping());
     } finally {
       await database.close();
     }
   });
 
-  it('[2.2.3] a database of its own has a name of its own, never an attached one', async () => {
+  test('[2.2.3] a database of its own has a name of its own, never an attached one', async () => {
     const database = SqlSqlite.create().configure({ file: ':memory:' }).attach();
     const item = SqlKysely.create()
       .configure('sqlite', { file: ':memory:', isReadOnly: false })
       .attach() as SqlKysely<Database>;
     const host = new SqlKyselyHost();
     await host.resolve();
-    expect(item.isOwned).toBe(true);
-    expect(item.database.name).toBe('kysely-main');
-    expect(database.name).toBe('main');
+    assert.equal(item.isOwned, true);
+    assert.equal(item.database.name, 'kysely-main');
+    assert.equal(database.name, 'main');
     await host.close();
   });
 
-  it('[2.2.4] a database that fails to close is logged; the others still close', async () => {
+  test('[2.2.4] a database that fails to close is logged; the others still close', async () => {
     const one = SqlKysely.create('one').configure('sqlite', { file: ':memory:' }).attach();
     const two = SqlKysely.create('two').configure('sqlite', { file: ':memory:' }).attach();
     const host = new SqlKyselyHost();
@@ -154,15 +161,24 @@ describe('[2.2] SQLite', () => {
     } finally {
       vi.restoreAllMocks();
     }
-    expect(two.isOwned).toBe(true);
-    await expect(two.database.ping()).rejects.toBeDefined();
-    expect(error).toHaveBeenCalledWith('A connection of a kysely failed to close', broken, {
-      kysely: 'one',
-    });
+    assert.equal(two.isOwned, true);
+    await assert.rejects(two.database.ping());
+    testMatch.same(
+      error.mock.calls,
+      testMatch.someOf([
+        [
+          'A connection of a kysely failed to close',
+          broken,
+          {
+            kysely: 'one',
+          },
+        ],
+      ]),
+    );
     await one.close();
   });
 
-  it('[2.2.5] a rolled-back transaction never takes a write of the shared connection with it', async () => {
+  test('[2.2.5] a rolled-back transaction never takes a write of the shared connection with it', async () => {
     const database = SqlSqlite.create().configure({ file: ':memory:' }).attach();
     await database.connect();
     try {
@@ -187,16 +203,19 @@ describe('[2.2] SQLite', () => {
       ]);
       await tick();
       open();
-      await expect(done).rejects.toThrow('roll back');
+      await assert.rejects(done, { message: /roll back/ });
       await other;
       const { rows } = await database.execute<{ id: number }>('SELECT id FROM kysely_note');
-      expect(rows.map((r) => r.id)).toEqual([2]);
+      testMatch.same(
+        rows.map((r) => r.id),
+        [2],
+      );
     } finally {
       await database.close();
     }
   });
 
-  it('[2.2.6] a transaction of the driver and one of Kysely on the shared connection both commit', async () => {
+  test('[2.2.6] a transaction of the driver and one of Kysely on the shared connection both commit', async () => {
     const database = SqlSqlite.create().configure({ file: ':memory:' }).attach();
     await database.connect();
     try {
@@ -215,7 +234,10 @@ describe('[2.2] SQLite', () => {
       });
       await Promise.all([driver, layer]);
       const { rows } = await database.execute<{ id: number }>('SELECT id FROM kysely_note');
-      expect(rows.map((r) => r.id)).toEqual([1, 2]);
+      testMatch.same(
+        rows.map((r) => r.id),
+        [1, 2],
+      );
     } finally {
       await database.close();
     }
@@ -243,10 +265,10 @@ async function shared(
       .attach() as SqlKysely<Database>;
     const host = new SqlKyselyHost();
     await host.resolve();
-    expect(item.isOwned).toBe(false);
-    expect(await roundTrip(item)).toEqual(['one', 'TWO']);
+    assert.equal(item.isOwned, false);
+    testMatch.same(await roundTrip(item), ['one', 'TWO']);
     await host.close();
-    await expect(database.ping()).resolves.toBeUndefined();
+    await assert.doesNotReject(database.ping());
   } finally {
     await database.close();
   }
@@ -262,13 +284,12 @@ const server = (prefix: string) => ({
 });
 
 describe.skipIf(env['SQL_POSTGRES_HOST'] === undefined)('[2.3] PostgreSQL server', () => {
-  it('[2.3.1] shares an attached pool and never ends it', async () => {
-    expect.assertions(3);
+  test('[2.3.1] shares an attached pool and never ends it', async () => {
     const options = server('SQL_POSTGRES');
     await shared(() => SqlPostgres.create().configure(options).attach(), 'postgres', options);
   });
 
-  it('[2.3.2] a Kysely transaction whose session is ended fails; the process lives on', async () => {
+  test('[2.3.2] a Kysely transaction whose session is ended fails; the process lives on', async () => {
     const options = server('SQL_POSTGRES');
     const database = SqlPostgres.create().configure(options).attach();
     await database.connect();
@@ -285,9 +306,9 @@ describe.skipIf(env['SQL_POSTGRES_HOST'] === undefined)('[2.3] PostgreSQL server
         await new Promise((resolve) => setTimeout(resolve, 200));
         await sql`SELECT 1`.execute(trx);
       });
-      await expect(done).rejects.toBeDefined();
+      await assert.rejects(done);
       await host.close();
-      await expect(database.ping()).resolves.toBeUndefined();
+      await assert.doesNotReject(database.ping());
     } finally {
       await database.close();
     }
@@ -295,19 +316,21 @@ describe.skipIf(env['SQL_POSTGRES_HOST'] === undefined)('[2.3] PostgreSQL server
 });
 
 describe.skipIf(env['SQL_MYSQL_HOST'] === undefined)('[2.4] MySQL server', () => {
-  it('[2.4.1] shares an attached pool and never ends it', async () => {
-    expect.assertions(3);
+  test('[2.4.1] shares an attached pool and never ends it', async () => {
     const options = server('SQL_MYSQL');
     await shared(() => SqlMysql.create().configure(options).attach(), 'mysql', options);
   });
 });
 
 describe('[2.5] configure and named', () => {
-  it('[2.5.1] the static configure and named start a setup that is attached at the start', async () => {
+  test('[2.5.1] the static configure and named start a setup that is attached at the start', async () => {
     SqlKysely.configure('sqlite', { file: ':memory:' });
     SqlKysely.named('cache').configure('sqlite', { file: ':memory:' });
     await new SqlKyselyHost().resolve();
-    expect(kyselies.list().map((i) => i.name)).toEqual(['main', 'cache']);
+    testMatch.same(
+      kyselies.list().map((i) => i.name),
+      ['main', 'cache'],
+    );
     await new SqlKyselyHost().close();
   });
 });

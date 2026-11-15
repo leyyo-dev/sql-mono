@@ -1,6 +1,7 @@
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config, envSource, registry, Sealed } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SqlAuthenticationError,
   SqlDuplicateError,
@@ -61,9 +62,9 @@ describe('[3.1] error mapping', () => {
   const mssqlError = (fields: Record<string, unknown>, message = 'mssql failed'): Error =>
     Object.assign(new Error(message), fields);
 
-  it('[3.1.1] maps the error numbers of the server', () => {
+  test('[3.1.1] maps the error numbers of the server', () => {
     const db = SqlMssql.create().configure(SQL).attach();
-    const cases: [number, unknown][] = [
+    const cases: [number, abstract new (...args: never[]) => object][] = [
       [2627, SqlDuplicateError],
       [2601, SqlDuplicateError],
       [547, SqlIntegrityError],
@@ -78,73 +79,74 @@ describe('[3.1] error mapping', () => {
       [9002, SqlDatabaseError],
     ];
     for (const [num, cls] of cases) {
-      expect(
-        db.mapError(mssqlError({ number: num, code: 'EREQUEST' })),
+      assert.ok(
+        db.mapError(mssqlError({ number: num, code: 'EREQUEST' })) instanceof cls,
         String(num),
-      ).toBeInstanceOf(cls);
+      );
     }
   });
 
-  it('[3.1.2] THROW keeps its message; a constraint keeps its name', () => {
+  test('[3.1.2] THROW keeps its message; a constraint keeps its name', () => {
     const db = SqlMssql.create().configure(SQL).attach();
     const raised = db.mapError(mssqlError({ number: 50001 }, 'stock is too low'), 'order');
-    expect(raised).toBeInstanceOf(SqlRaisedError);
-    expect(raised.message).toBe('stock is too low');
+    assert.ok(raised instanceof SqlRaisedError);
+    assert.equal(raised.message, 'stock is too low');
     const unique = db.mapError(
       mssqlError(
         { number: 2627 },
         "Violation of UNIQUE KEY constraint 'uq_name'. Cannot insert duplicate key in object 'dbo.users'.",
       ),
     );
-    expect(unique.params).toMatchObject({ constraint: 'uq_name' });
+    testMatch.like(unique.params, { constraint: 'uq_name' });
     const index = db.mapError(
       mssqlError(
         { number: 2601 },
         "Cannot insert duplicate key row in object 'dbo.users' with unique index 'ix_name'.",
       ),
     );
-    expect(index.params).toMatchObject({ constraint: 'ix_name' });
+    testMatch.like(index.params, { constraint: 'ix_name' });
   });
 
-  it('[3.1.3] login and connection errors of mssql', () => {
+  test('[3.1.3] login and connection errors of mssql', () => {
     const db = SqlMssql.create().configure(SQL).attach();
-    expect(db.mapError(mssqlError({ code: 'ELOGIN' }))).toBeInstanceOf(SqlAuthenticationError);
-    expect(db.mapError(mssqlError({ code: 'ESOCKET' }))).toBeInstanceOf(SqlUnavailableError);
-    expect(db.mapError(mssqlError({ code: 'ETIMEOUT' }))).toBeInstanceOf(SqlUnavailableError);
-    expect(db.mapError(mssqlError({ code: 'ETIMEOUT', name: 'RequestError' }))).toBeInstanceOf(
-      SqlTimeoutError,
+    assert.ok(db.mapError(mssqlError({ code: 'ELOGIN' })) instanceof SqlAuthenticationError);
+    assert.ok(db.mapError(mssqlError({ code: 'ESOCKET' })) instanceof SqlUnavailableError);
+    assert.ok(db.mapError(mssqlError({ code: 'ETIMEOUT' })) instanceof SqlUnavailableError);
+    assert.ok(
+      db.mapError(mssqlError({ code: 'ETIMEOUT', name: 'RequestError' })) instanceof
+        SqlTimeoutError,
     );
   });
 
-  it('[3.1.4] a server that cannot be reached stops connect', async () => {
+  test('[3.1.4] a server that cannot be reached stops connect', async () => {
     const db = SqlMssql.create()
       .configure({ ...SQL, host: '127.0.0.1', port: 1, connectTimeoutMs: 1000 })
       .attach();
-    await expect(db.connect()).rejects.toThrow(SqlUnavailableError);
-    expect(db.isConnected).toBe(false);
+    await assert.rejects(db.connect(), SqlUnavailableError);
+    assert.equal(db.isConnected, false);
   });
 
-  it('[3.1.5] a taken key is SqlDuplicateError (409); the other constraints are SqlIntegrityError (422)', () => {
+  test('[3.1.5] a taken key is SqlDuplicateError (409); the other constraints are SqlIntegrityError (422)', () => {
     const db = SqlMssql.create().configure(SQL).attach();
     const map = (num: number): unknown =>
       db.mapError(mssqlError({ number: num, code: 'EREQUEST' }));
     for (const num of [2627, 2601]) {
-      expect(map(num), String(num)).toBeInstanceOf(SqlDuplicateError);
+      assert.ok(map(num) instanceof SqlDuplicateError, String(num));
     }
     for (const num of [547, 515]) {
-      expect(map(num), String(num)).toBeInstanceOf(SqlIntegrityError);
+      assert.ok(map(num) instanceof SqlIntegrityError, String(num));
     }
   });
 
-  it('[3.1.6] the connection fields are sealed (dsr.9.1); the tuning ones are not', () => {
+  test('[3.1.6] the connection fields are sealed (dsr.9.1); the tuning ones are not', () => {
     const isSealed = (field: string): boolean =>
       registry
         .decoratorsOf(SqlMssqlConfig, { member: field })
         .some((e) => e.def.isA(registry.get(Sealed)));
     for (const field of ['host', 'port', 'database', 'user', 'password', 'ssl']) {
-      expect(isSealed(field), field).toBe(true);
+      assert.equal(isSealed(field), true, field);
     }
-    expect(isSealed('connectTimeoutMs')).toBe(false);
+    assert.equal(isSealed('connectTimeoutMs'), false);
   });
 });
 
@@ -157,7 +159,7 @@ describe.skipIf(!isSet)('[4.1] positional parameters', () => {
     sqls.$testReset();
   });
 
-  it('[4.1.1] an array binds @p0, @p1, ...', async () => {
+  test('[4.1.1] an array binds @p0, @p1, ...', async () => {
     const db = SqlMssql.create()
       .configure(SQL_MSSQL_CONFIG)
       .native({ options: { trustServerCertificate: true } })
@@ -165,7 +167,7 @@ describe.skipIf(!isSet)('[4.1] positional parameters', () => {
     await db.connect();
     try {
       const result = await db.execute<{ total: number }>('SELECT @p0 + @p1 AS total', [2, 3]);
-      expect(result.rows).toEqual([{ total: 5 }]);
+      testMatch.same(result.rows, [{ total: 5 }]);
     } finally {
       await db.close();
     }
@@ -181,7 +183,7 @@ describe.skipIf(!isSet)('[4.2] streams', () => {
     sqls.$testReset();
   });
 
-  it('[4.2.1] a slow reader gets every row and no error after the last', async () => {
+  test('[4.2.1] a slow reader gets every row and no error after the last', async () => {
     const db = SqlMssql.create()
       .configure(SQL_MSSQL_CONFIG)
       .native({ options: { trustServerCertificate: true } })
@@ -194,7 +196,7 @@ describe.skipIf(!isSet)('[4.2] streams', () => {
         // Behind the request: it is done before the reader takes the next row.
         await testTool.settle(50);
       }
-      expect(rows).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
+      testMatch.same(rows, [{ id: 1 }, { id: 2 }, { id: 3 }]);
     } finally {
       await db.close();
     }
@@ -207,7 +209,7 @@ describe('[3.2] timeouts', () => {
     config.$testReset();
   });
 
-  it('[3.2.1] the config gives generous defaults: connect and acquire 10 s, statements 5 min, an idle stream 60 s', () => {
+  test('[3.2.1] the config gives generous defaults: connect and acquire 10 s, statements 5 min, an idle stream 60 s', () => {
     config.load({
       sources: [
         testTool.source(
@@ -217,21 +219,21 @@ describe('[3.2] timeouts', () => {
       ],
     });
     const given = config.get(SqlMssqlConfig);
-    expect(given).toMatchObject({
+    testMatch.like(given, {
       connectTimeoutMs: SQL_TIMEOUT_DEFAULTS.connectMs,
       statementTimeoutMs: SQL_TIMEOUT_DEFAULTS.statementMs,
       streamIdleTimeoutMs: SQL_TIMEOUT_DEFAULTS.streamIdleMs,
     });
-    expect(given.pool.acquireTimeoutMs).toBe(SQL_TIMEOUT_DEFAULTS.acquireMs);
+    assert.equal(given.pool.acquireTimeoutMs, SQL_TIMEOUT_DEFAULTS.acquireMs);
   });
 
-  it('[3.2.2] a pool with no free connection in time is SqlTimeoutError (504), not a database that is down', () => {
+  test('[3.2.2] a pool with no free connection in time is SqlTimeoutError (504), not a database that is down', () => {
     const db = SqlMssql.create().configure(SQL).attach();
     // What mssql makes of tarn's TimeoutError, whose name is Error.
     const busy = new Error(
       'Failed to acquire a connection from the pool: operation timed out for an unknown reason',
     );
-    expect(db.mapError(busy)).toBeInstanceOf(SqlTimeoutError);
+    assert.ok(db.mapError(busy) instanceof SqlTimeoutError);
   });
 });
 
@@ -260,27 +262,27 @@ describe.skipIf(!isSet)('[5] MSSQL timeouts and transactions', () => {
 
   /** Whether the pool lends its one connection again, outside any transaction. */
   const expectFree = async (db: SqlMssql): Promise<void> => {
-    expect(db.native.borrowed).toBe(0);
+    assert.equal(db.native.borrowed, 0);
     const { rows } = await db.execute<{ open: number }>('SELECT @@TRANCOUNT AS [open]');
-    expect(rows).toEqual([{ open: 0 }]);
+    testMatch.same(rows, [{ open: 0 }]);
   };
 
   describe('[5.1] a transaction whose statement still runs', () => {
-    it('[5.1.1] the work fails while another statement runs: the rollback waits for it, the connection goes back', async () => {
+    test('[5.1.1] the work fails while another statement runs: the rollback waits for it, the connection goes back', async () => {
       const db = await open();
       try {
         const failing = db.transaction(async (tx) => {
           // The second fails at once (EREQINPROG): one connection runs one request at a time.
           await Promise.all([tx.execute("WAITFOR DELAY '00:00:02'"), tx.execute('SELECT 1')]);
         });
-        await expect(failing).rejects.toThrow();
+        await assert.rejects(failing);
         await expectFree(db);
       } finally {
         await db.close();
       }
     });
 
-    it('[5.1.2] the work ends while a statement runs: the commit fails, the connection goes back', async () => {
+    test('[5.1.2] the work ends while a statement runs: the commit fails, the connection goes back', async () => {
       const db = await open();
       try {
         const left = db.transaction(async (tx) => {
@@ -289,7 +291,7 @@ describe.skipIf(!isSet)('[5] MSSQL timeouts and transactions', () => {
           await testTool.settle(100);
           return 'done';
         });
-        await expect(left).rejects.toThrow();
+        await assert.rejects(left);
         await expectFree(db);
       } finally {
         await db.close();
@@ -298,14 +300,14 @@ describe.skipIf(!isSet)('[5] MSSQL timeouts and transactions', () => {
   });
 
   describe('[5.2] a busy pool', () => {
-    it('[5.2.1] with its only connection held, a statement fails within the acquire timeout', async () => {
+    test('[5.2.1] with its only connection held, a statement fails within the acquire timeout', async () => {
       const db = await open({ pool: { max: 1, acquireTimeoutMs: 200 } });
       try {
         const held = new mssql.Transaction(db.native);
         await held.begin();
         const startedAt = Date.now();
-        await expect(db.execute('SELECT 1')).rejects.toThrow(SqlTimeoutError);
-        expect(Date.now() - startedAt).toBeLessThan(2000);
+        await assert.rejects(db.execute('SELECT 1'), SqlTimeoutError);
+        assert.ok(Date.now() - startedAt < 2000);
         await held.rollback();
         await expectFree(db);
       } finally {
@@ -315,7 +317,7 @@ describe.skipIf(!isSet)('[5] MSSQL timeouts and transactions', () => {
   });
 
   describe('[5.3] streams', () => {
-    it('[5.3.1] a stream nobody reads gives its connection back after the idle timeout', async () => {
+    test('[5.3.1] a stream nobody reads gives its connection back after the idle timeout', async () => {
       const db = await open({ streamIdleTimeoutMs: 100 });
       try {
         const rows = db
@@ -323,11 +325,11 @@ describe.skipIf(!isSet)('[5] MSSQL timeouts and transactions', () => {
             'SELECT TOP 5000 CAST(ROW_NUMBER() OVER (ORDER BY a.object_id) AS INT) AS id FROM sys.all_objects a CROSS JOIN sys.all_objects b',
           )
           [Symbol.asyncIterator]();
-        expect((await rows.next()).value).toEqual({ id: 1 });
+        testMatch.same((await rows.next()).value, { id: 1 });
         // The reader stops; its connection is the only one, so this waits until the stream ends.
         const { rows: after } = await db.execute<{ n: number }>('SELECT 1 AS n');
-        expect(after).toEqual([{ n: 1 }]);
-        await expect(rows.next()).rejects.toThrow(SqlTimeoutError);
+        testMatch.same(after, [{ n: 1 }]);
+        await assert.rejects(rows.next(), SqlTimeoutError);
       } finally {
         await db.close();
       }

@@ -1,4 +1,6 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import { ConflictError, DeveloperError, UnprocessableContentError } from '@leyyo/core';
 import {
   SqlDuplicateError,
@@ -66,74 +68,78 @@ export function sqlSuite(file: number, target: SqlSuiteTarget): void {
   });
 
   describe(`[${n}.1] execute`, () => {
-    it(`[${n}.1.1] inserts rows and tells how many`, async () => {
-      expect((await db.execute(dialect.insert(table), dialect.params(1, 'one'))).affected).toBe(1);
-      expect((await db.execute(dialect.insert(table), dialect.params(2, 'two'))).affected).toBe(1);
+    test(`[${n}.1.1] inserts rows and tells how many`, async () => {
+      assert.equal((await db.execute(dialect.insert(table), dialect.params(1, 'one'))).affected, 1);
+      assert.equal((await db.execute(dialect.insert(table), dialect.params(2, 'two'))).affected, 1);
     });
 
-    it(`[${n}.1.2] selects rows`, async () => {
+    test(`[${n}.1.2] selects rows`, async () => {
       const result = await db.execute<{ id: number | bigint; name: string }>(
         dialect.selectAll(table),
       );
-      expect(result.rows.map((r) => [Number(r.id), r.name])).toEqual([
-        [1, 'one'],
-        [2, 'two'],
-      ]);
-      expect(result.affected).toBe(0);
+      testMatch.same(
+        result.rows.map((r) => [Number(r.id), r.name]),
+        [
+          [1, 'one'],
+          [2, 'two'],
+        ],
+      );
+      assert.equal(result.affected, 0);
     });
 
-    it(`[${n}.1.3] updates a row`, async () => {
+    test(`[${n}.1.3] updates a row`, async () => {
       const result = await db.execute(dialect.rename(table), dialect.params(2, 'second'));
-      expect(result.affected).toBe(1);
-      expect(result.rows).toEqual([]);
+      assert.equal(result.affected, 1);
+      testMatch.same(result.rows, []);
     });
   });
 
   describe(`[${n}.2] errors`, () => {
-    it(`[${n}.2.1] a duplicate key is SqlDuplicateError (409)`, async () => {
-      await expect(db.execute(dialect.insert(table), dialect.params(1, 'again'))).rejects.toThrow(
+    test(`[${n}.2.1] a duplicate key is SqlDuplicateError (409)`, async () => {
+      await assert.rejects(
+        db.execute(dialect.insert(table), dialect.params(1, 'again')),
         SqlDuplicateError,
       );
     });
 
-    it(`[${n}.2.2] a wrong statement is SqlQueryError`, async () => {
-      await expect(db.execute(`SELEC id FROM ${table}`)).rejects.toThrow(SqlQueryError);
-      await expect(db.execute(`SELECT nope FROM ${table}`)).rejects.toThrow(SqlQueryError);
+    test(`[${n}.2.2] a wrong statement is SqlQueryError`, async () => {
+      await assert.rejects(db.execute(`SELEC id FROM ${table}`), SqlQueryError);
+      await assert.rejects(db.execute(`SELECT nope FROM ${table}`), SqlQueryError);
     });
 
-    it(`[${n}.2.3] the error names the connection and the operation`, async () => {
+    test(`[${n}.2.3] the error names the connection and the operation`, async () => {
       const error = await db.execute(`SELEC 1`).then(
         () => undefined,
         (e: unknown) => e,
       );
-      expect(error).toBeInstanceOf(SqlQueryError);
-      expect((error as SqlQueryError).params).toMatchObject({ database: db.name, op: 'execute' });
+      assert.ok(error instanceof SqlQueryError);
+      testMatch.like(error.params, { database: db.name, op: 'execute' });
     });
 
-    it(`[${n}.2.4] a NULL into a NOT NULL column is SqlIntegrityError (422), not a duplicate`, async () => {
+    test(`[${n}.2.4] a NULL into a NOT NULL column is SqlIntegrityError (422), not a duplicate`, async () => {
       // `name` is NOT NULL; the dialect's params pass the value through as it is.
       const error = await db
         .execute(dialect.insert(table), dialect.params(90, null as unknown as string))
         .catch((e: unknown) => e);
-      expect(error).toBeInstanceOf(SqlIntegrityError);
-      expect(error).toBeInstanceOf(UnprocessableContentError);
-      expect(error).not.toBeInstanceOf(ConflictError);
+      assert.ok(error instanceof SqlIntegrityError);
+      assert.ok(error instanceof UnprocessableContentError);
+      assert.ok(!(error instanceof ConflictError));
     });
   });
 
   describe(`[${n}.3] connection`, () => {
-    it(`[${n}.3.1] gives the native client while open`, () => {
-      expect(db.isConnected).toBe(true);
-      expect(db.native).toBeDefined();
+    test(`[${n}.3.1] gives the native client while open`, () => {
+      assert.equal(db.isConnected, true);
+      assert.notEqual(db.native, undefined);
     });
 
-    it(`[${n}.3.2] a closed connection runs nothing and has no native client`, async () => {
+    test(`[${n}.3.2] a closed connection runs nothing and has no native client`, async () => {
       const other = target.attach(`suite-${suffix}-closed`);
       await other.connect();
       await other.close();
-      expect(other.isConnected).toBe(false);
-      await expect(other.execute(dialect.selectAll(table))).rejects.toThrow(SqlUnavailableError);
-      expect(() => other.native).toThrow(DeveloperError);
+      assert.equal(other.isConnected, false);
+      await assert.rejects(other.execute(dialect.selectAll(table)), SqlUnavailableError);
+      assert.throws(() => other.native, DeveloperError);
     });
   });
 
@@ -143,7 +149,7 @@ export function sqlSuite(file: number, target: SqlSuiteTarget): void {
         Number(r.id),
       );
 
-    it(`[${n}.4.1] a transaction commits its statements together`, async () => {
+    test(`[${n}.4.1] a transaction commits its statements together`, async () => {
       const result = await db.transaction(
         async (tx) => {
           await tx.execute(dialect.insert(table), dialect.params(10, 'ten'));
@@ -152,39 +158,39 @@ export function sqlSuite(file: number, target: SqlSuiteTarget): void {
         },
         { isolation: 'repeatable-read' },
       );
-      expect(result).toBeGreaterThanOrEqual(2);
-      expect(await ids()).toEqual(expect.arrayContaining([10, 11]));
+      assert.ok(result >= 2);
+      testMatch.same(await ids(), testMatch.someOf([10, 11]));
     });
 
-    it(`[${n}.4.2] a work that throws rolls back its statements`, async () => {
+    test(`[${n}.4.2] a work that throws rolls back its statements`, async () => {
       const failure = await db
         .transaction(async (tx) => {
           await tx.execute(dialect.insert(table), dialect.params(12, 'twelve'));
           await tx.execute(dialect.insert(table), dialect.params(10, 'ten again'));
         })
         .catch((e: unknown) => e);
-      expect(failure).toBeInstanceOf(SqlDuplicateError);
-      expect(await ids()).not.toContain(12);
+      assert.ok(failure instanceof SqlDuplicateError);
+      assert.ok(!(await ids()).includes(12));
     });
 
-    it(`[${n}.4.3] a batch inserts every set, or none when one fails`, async () => {
+    test(`[${n}.4.3] a batch inserts every set, or none when one fails`, async () => {
       const sets = [20, 21, 22, 23, 24].map((id) => dialect.params(id, `n${String(id)}`));
-      expect((await db.batch(dialect.insert(table), sets)).affected).toBe(5);
+      assert.equal((await db.batch(dialect.insert(table), sets)).affected, 5);
       const broken = [30, 31, 30].map((id) => dialect.params(id, `b${String(id)}`));
-      await expect(db.batch(dialect.insert(table), broken)).rejects.toThrow(SqlDuplicateError);
-      expect(await ids()).toEqual(expect.arrayContaining([20, 21, 22, 23, 24]));
-      expect(await ids()).not.toContain(30);
+      await assert.rejects(db.batch(dialect.insert(table), broken), SqlDuplicateError);
+      testMatch.same(await ids(), testMatch.someOf([20, 21, 22, 23, 24]));
+      assert.ok(!(await ids()).includes(30));
     });
 
-    it(`[${n}.4.4] a stream gives the rows as they come; breaking off frees the connection`, async () => {
+    test(`[${n}.4.4] a stream gives the rows as they come; breaking off frees the connection`, async () => {
       const streamed: number[] = [];
       for await (const row of db.stream<{ id: number | bigint }>(dialect.selectAll(table))) {
         streamed.push(Number(row.id));
       }
-      expect(streamed).toEqual(await ids());
+      testMatch.same(streamed, await ids());
       for (let round = 0; round < 3; round++) {
         for await (const row of db.stream<{ id: number | bigint }>(dialect.selectAll(table))) {
-          expect(Number(row.id)).toBeGreaterThan(0);
+          assert.ok(Number(row.id) > 0);
           break;
         }
       }
@@ -195,22 +201,22 @@ export function sqlSuite(file: number, target: SqlSuiteTarget): void {
         }
         return got;
       });
-      expect(inside).toEqual(streamed);
-      expect((await db.execute(dialect.selectAll(table))).rows.length).toBe(streamed.length);
+      testMatch.same(inside, streamed);
+      assert.equal((await db.execute(dialect.selectAll(table))).rows.length, streamed.length);
     });
 
-    it(`[${n}.4.5] a read-only transaction refuses writes, or the driver refuses the option`, async () => {
+    test(`[${n}.4.5] a read-only transaction refuses writes, or the driver refuses the option`, async () => {
       const failure = await db
         .transaction((tx) => tx.execute(dialect.insert(table), dialect.params(40, 'forty')), {
           isReadOnly: true,
         })
         .catch((e: unknown) => e);
       if (dialect.readOnly === 'unsupported') {
-        expect((failure as DeveloperError).code).toBe('leyyo.sql.unsupported-transaction');
+        assert.equal((failure as DeveloperError).code, 'leyyo.sql.unsupported-transaction');
       } else {
-        expect(failure).toBeInstanceOf(Error);
+        assert.ok(failure instanceof Error);
       }
-      expect(await ids()).not.toContain(40);
+      assert.ok(!(await ids()).includes(40));
     });
   });
 }

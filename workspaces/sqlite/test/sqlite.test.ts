@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config, packageGuard, registry, Sealed } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SqlDuplicateError,
   SqlHost,
@@ -34,15 +35,15 @@ describe('[3.1] SQLite', () => {
     config.$testReset();
   });
 
-  it('[3.1.1] takes named parameters', async () => {
+  test('[3.1.1] takes named parameters', async () => {
     const db = SqlSqlite.create('named').configure({ file: ':memory:' }).attach();
     await db.connect();
     const result = await db.execute<{ total: number }>('SELECT :a + :b AS total', { a: 1, b: 2 });
-    expect(result.rows).toEqual([{ total: 3 }]);
+    testMatch.same(result.rows, [{ total: 3 }]);
     await db.close();
   });
 
-  it('[3.1.2] RAISE in a trigger is SqlRaisedError with its message', async () => {
+  test('[3.1.2] RAISE in a trigger is SqlRaisedError with its message', async () => {
     const db = SqlSqlite.create('raised').configure({ file: ':memory:' }).attach();
     await db.connect();
     await db.execute('CREATE TABLE t (n INTEGER)');
@@ -50,12 +51,12 @@ describe('[3.1] SQLite', () => {
       "CREATE TRIGGER t_check BEFORE INSERT ON t WHEN NEW.n < 0 BEGIN SELECT RAISE(ABORT, 'n is negative'); END",
     );
     const error = await testTool.rejectionOf(db.execute('INSERT INTO t (n) VALUES (?)', [-1]));
-    expect(error).toBeInstanceOf(SqlRaisedError);
-    expect((error as SqlRaisedError).message).toBe('n is negative');
+    assert.ok(error instanceof SqlRaisedError);
+    assert.equal(error.message, 'n is negative');
     await db.close();
   });
 
-  it('[3.1.3] reads SQL_SQLITE_* through its config at bootstrap', async () => {
+  test('[3.1.3] reads SQL_SQLITE_* through its config at bootstrap', async () => {
     const db = SqlSqlite.create().configure(SQL_SQLITE_CONFIG).attach();
     const reports = SqlSqlite.create('reports').configure(SQL_SQLITE_CONFIG).attach();
     const values: Record<string, string> = {
@@ -68,12 +69,12 @@ describe('[3.1] SQLite', () => {
     });
     const host = new SqlHost();
     await host.connect();
-    expect((await db.execute<{ one: number }>('SELECT 1 AS one')).rows).toEqual([{ one: 1 }]);
-    expect(reports.isConnected).toBe(true);
+    testMatch.same((await db.execute<{ one: number }>('SELECT 1 AS one')).rows, [{ one: 1 }]);
+    assert.equal(reports.isConnected, true);
     await host.close();
   });
 
-  it('[3.1.4] a statement outside waits for the transaction holding the connection', async () => {
+  test('[3.1.4] a statement outside waits for the transaction holding the connection', async () => {
     const db = SqlSqlite.create().configure({ file: ':memory:' }).attach();
     await db.connect();
     await db.execute('CREATE TABLE t (id INTEGER PRIMARY KEY)');
@@ -85,18 +86,18 @@ describe('[3.1] SQLite', () => {
       }),
     );
     const outside = db.execute('INSERT INTO t (id) VALUES (2)');
-    expect(await running).toBeInstanceOf(SqlRaisedError);
+    assert.ok((await running) instanceof SqlRaisedError);
     await outside;
-    expect((await db.execute<{ id: number }>('SELECT id FROM t')).rows).toEqual([{ id: 2 }]);
+    testMatch.same((await db.execute<{ id: number }>('SELECT id FROM t')).rows, [{ id: 2 }]);
     await db.close();
   });
 
-  it('[3.1.5] a lease holds the connection until it is released, once', async () => {
+  test('[3.1.5] a lease holds the connection until it is released, once', async () => {
     const db = SqlSqlite.create().configure({ file: ':memory:' }).attach();
     await db.connect();
     await db.execute('CREATE TABLE t (id INTEGER PRIMARY KEY)');
     const lease = await db.lease();
-    expect(lease.native).toBe(db.native);
+    assert.equal(lease.native, db.native);
     lease.native.exec('BEGIN');
     const outside = db.execute('INSERT INTO t (id) VALUES (2)');
     lease.native.exec('INSERT INTO t (id) VALUES (1)');
@@ -104,12 +105,12 @@ describe('[3.1] SQLite', () => {
     lease.release();
     lease.release();
     await outside;
-    expect((await db.execute<{ id: number }>('SELECT id FROM t')).rows).toEqual([{ id: 2 }]);
+    testMatch.same((await db.execute<{ id: number }>('SELECT id FROM t')).rows, [{ id: 2 }]);
     await db.close();
-    await expect(db.lease()).rejects.toMatchObject({ code: 'leyyo.sql.not-open' });
+    await assert.rejects(db.lease(), testMatch.error({ code: 'leyyo.sql.not-open' }));
   });
 
-  it('[3.1.6] a statement of the connection inside its own transaction is a developer error', async () => {
+  test('[3.1.6] a statement of the connection inside its own transaction is a developer error', async () => {
     const db = SqlSqlite.create().configure({ file: ':memory:' }).attach();
     await db.connect();
     await db.execute('CREATE TABLE t (id INTEGER PRIMARY KEY)');
@@ -120,21 +121,21 @@ describe('[3.1] SQLite', () => {
         await db.execute('INSERT INTO t (id) VALUES (2)');
       }),
     );
-    expect(failed).toMatchObject({ code: 'leyyo.sql.sqlite.statement-in-transaction' });
-    expect((await db.execute<{ id: number }>('SELECT id FROM t')).rows).toEqual([]);
+    testMatch.like(failed, { code: 'leyyo.sql.sqlite.statement-in-transaction' });
+    testMatch.same((await db.execute<{ id: number }>('SELECT id FROM t')).rows, []);
     await db.close();
   });
 
-  it('[3.1.7] a busy or locked database is a timeout of the statement, not a lost connection', () => {
+  test('[3.1.7] a busy or locked database is a timeout of the statement, not a lost connection', () => {
     const db = SqlSqlite.create('busy').configure({ file: ':memory:' }).attach();
     const sqliteError = (errcode: number): Error =>
       Object.assign(new Error('database is locked'), { errcode });
-    expect(db.mapError(sqliteError(5))).toBeInstanceOf(SqlTimeoutError);
-    expect(db.mapError(sqliteError(6))).toBeInstanceOf(SqlTimeoutError);
-    expect(db.mapError(sqliteError(14))).toBeInstanceOf(SqlUnavailableError);
+    assert.ok(db.mapError(sqliteError(5)) instanceof SqlTimeoutError);
+    assert.ok(db.mapError(sqliteError(6)) instanceof SqlTimeoutError);
+    assert.ok(db.mapError(sqliteError(14)) instanceof SqlUnavailableError);
   });
 
-  it('[3.1.8] a taken key is SqlDuplicateError (409); a foreign key, check or NOT NULL is SqlIntegrityError (422)', async () => {
+  test('[3.1.8] a taken key is SqlDuplicateError (409); a foreign key, check or NOT NULL is SqlIntegrityError (422)', async () => {
     const db = SqlSqlite.create('keys').configure({ file: ':memory:' }).attach();
     await db.connect();
     await db.execute('CREATE TABLE p (id INTEGER PRIMARY KEY)');
@@ -145,90 +146,92 @@ describe('[3.1] SQLite', () => {
     await db.execute('INSERT INTO p (id) VALUES (1)');
     await db.execute("INSERT INTO c (id, pid, n, u, v) VALUES (1, 1, 1, 'a', 'x')");
     const fail = (sql: string): Promise<unknown> => testTool.rejectionOf(db.execute(sql));
-    expect(await fail("INSERT INTO c (id, v) VALUES (1, 'x')")).toBeInstanceOf(SqlDuplicateError);
-    expect(await fail("INSERT INTO c (id, u, v) VALUES (2, 'a', 'x')")).toBeInstanceOf(
-      SqlDuplicateError,
+    assert.ok((await fail("INSERT INTO c (id, v) VALUES (1, 'x')")) instanceof SqlDuplicateError);
+    assert.ok(
+      (await fail("INSERT INTO c (id, u, v) VALUES (2, 'a', 'x')")) instanceof SqlDuplicateError,
     );
-    expect(await fail("INSERT INTO c (id, pid, v) VALUES (3, 9, 'x')")).toBeInstanceOf(
-      SqlIntegrityError,
+    assert.ok(
+      (await fail("INSERT INTO c (id, pid, v) VALUES (3, 9, 'x')")) instanceof SqlIntegrityError,
     );
-    expect(await fail("INSERT INTO c (id, n, v) VALUES (4, 0, 'x')")).toBeInstanceOf(
-      SqlIntegrityError,
+    assert.ok(
+      (await fail("INSERT INTO c (id, n, v) VALUES (4, 0, 'x')")) instanceof SqlIntegrityError,
     );
-    expect(await fail('INSERT INTO c (id) VALUES (5)')).toBeInstanceOf(SqlIntegrityError);
+    assert.ok((await fail('INSERT INTO c (id) VALUES (5)')) instanceof SqlIntegrityError);
     await db.close();
   });
 
-  it('[3.1.9] the connection fields are sealed (dsr.9.1)', () => {
+  test('[3.1.9] the connection fields are sealed (dsr.9.1)', () => {
     const isSealed = (field: string): boolean =>
       registry
         .decoratorsOf(SqlSqliteConfig, { member: field })
         .some((e) => e.def.isA(registry.get(Sealed)));
     for (const field of ['file', 'isReadOnly']) {
-      expect(isSealed(field), field).toBe(true);
+      assert.equal(isSealed(field), true, field);
     }
   });
 
-  it('[3.1.10] a connection created or attached by the code of another package is refused; the application may', () => {
+  test('[3.1.10] a connection created or attached by the code of another package is refused; the application may', () => {
     packageGuard.register(
       '@test/sql-attacher',
       new URL('./fixtures/attacher.ts', import.meta.url).href,
     );
     try {
-      expect(() => createHere('from-lib')).toThrow(
-        expect.objectContaining({ code: 'leyyo.core.pool.attach-from-package' }),
+      assert.throws(
+        () => createHere('from-lib'),
+        testMatch.error({ code: 'leyyo.core.pool.attach-from-package' }),
       );
       sqls.$testReset();
-      expect(() => attachHere(SqlSqlite.create('lent').configure({ file: ':memory:' }))).toThrow(
-        expect.objectContaining({ code: 'leyyo.core.pool.attach-from-package' }),
+      assert.throws(
+        () => attachHere(SqlSqlite.create('lent').configure({ file: ':memory:' })),
+        testMatch.error({ code: 'leyyo.core.pool.attach-from-package' }),
       );
       sqls.$testReset();
-      expect(SqlSqlite.create('own').configure({ file: ':memory:' }).attach().name).toBe('own');
+      assert.equal(SqlSqlite.create('own').configure({ file: ':memory:' }).attach().name, 'own');
     } finally {
       packageGuard.$testReset('@test/sql-attacher');
     }
   });
 
-  it('[3.1.11] a statement behind a lease that never ends fails within acquireTimeoutMs; the queue goes on', async () => {
+  test('[3.1.11] a statement behind a lease that never ends fails within acquireTimeoutMs; the queue goes on', async () => {
     const db = SqlSqlite.create().configure({ file: ':memory:', acquireTimeoutMs: 50 }).attach();
     await db.connect();
     const lease = await db.lease();
     const startedAt = Date.now();
     const error = await testTool.rejectionOf(db.execute('SELECT 1'));
-    expect(error).toBeInstanceOf(SqlTimeoutError);
-    expect((error as SqlTimeoutError).params).toMatchObject({
+    assert.ok(error instanceof SqlTimeoutError);
+    testMatch.like(error.params, {
       op: 'acquire',
       acquireTimeoutMs: 50,
     });
-    expect(Date.now() - startedAt).toBeLessThan(1000);
+    assert.ok(Date.now() - startedAt < 1000);
     // A caller that gave up passes its turn on: the one behind it runs once the lease ends.
     const behind = db.execute<{ one: number }>('SELECT 1 AS one');
     lease.release();
-    expect((await behind).rows).toEqual([{ one: 1 }]);
+    testMatch.same((await behind).rows, [{ one: 1 }]);
     await db.close();
   });
 
-  it('[3.1.12] a stream nobody reads frees the connection after streamIdleTimeoutMs', async () => {
+  test('[3.1.12] a stream nobody reads frees the connection after streamIdleTimeoutMs', async () => {
     const db = SqlSqlite.create().configure({ file: ':memory:', streamIdleTimeoutMs: 30 }).attach();
     await db.connect();
     const rows = db.stream('SELECT 1 AS id UNION ALL SELECT 2')[Symbol.asyncIterator]();
     await rows.next();
     // Before the fix this waited for the stream forever.
-    expect((await db.execute<{ one: number }>('SELECT 1 AS one')).rows).toEqual([{ one: 1 }]);
-    await expect(rows.next()).rejects.toThrow(SqlTimeoutError);
+    testMatch.same((await db.execute<{ one: number }>('SELECT 1 AS one')).rows, [{ one: 1 }]);
+    await assert.rejects(rows.next(), SqlTimeoutError);
     await db.close();
   });
 
-  it('[3.1.13] the config gives the default timeouts: 60 s for the connection and for a stream', async () => {
+  test('[3.1.13] the config gives the default timeouts: 60 s for the connection and for a stream', async () => {
     const db = SqlSqlite.create().configure(SQL_SQLITE_CONFIG).attach();
     config.load({ sources: [testTool.source({ SQL_SQLITE_FILE: ':memory:' }, 'env')] });
-    expect(config.get(SqlSqliteConfig)).toMatchObject({
+    testMatch.like(config.get(SqlSqliteConfig), {
       acquireTimeoutMs: 60_000,
       streamIdleTimeoutMs: 60_000,
     });
     const host = new SqlHost();
     await host.connect();
-    expect(db.isConnected).toBe(true);
+    assert.equal(db.isConnected, true);
     await host.close();
   });
 });

@@ -1,6 +1,7 @@
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SqlAuthenticationError,
   SqlDuplicateError,
@@ -61,9 +62,9 @@ describe('[3.1] error mapping', () => {
   const oracleError = (fields: Record<string, unknown>, message = 'oracle failed'): Error =>
     Object.assign(new Error(message), fields);
 
-  it('[3.1.1] maps the error numbers of Oracle', () => {
+  test('[3.1.1] maps the error numbers of Oracle', () => {
     const db = SqlOracle.create().configure(SQL).attach();
-    const cases: [number, unknown][] = [
+    const cases: [number, abstract new (...args: never[]) => object][] = [
       [1, SqlDuplicateError],
       [2291, SqlIntegrityError],
       [1400, SqlIntegrityError],
@@ -82,57 +83,58 @@ describe('[3.1] error mapping', () => {
       [600, SqlDatabaseError],
     ];
     for (const [errorNum, cls] of cases) {
-      expect(db.mapError(oracleError({ errorNum })), String(errorNum)).toBeInstanceOf(cls);
+      assert.ok(db.mapError(oracleError({ errorNum })) instanceof cls, String(errorNum));
     }
   });
 
-  it('[3.1.2] RAISE_APPLICATION_ERROR keeps its own message; a constraint keeps its name', () => {
+  test('[3.1.2] RAISE_APPLICATION_ERROR keeps its own message; a constraint keeps its name', () => {
     const db = SqlOracle.create().configure(SQL).attach();
     const raised = db.mapError(
       oracleError({ errorNum: 20001 }, 'ORA-20001: stock is too low\nORA-06512: at line 1'),
       'order',
     );
-    expect(raised).toBeInstanceOf(SqlRaisedError);
-    expect(raised.message).toBe('stock is too low');
+    assert.ok(raised instanceof SqlRaisedError);
+    assert.equal(raised.message, 'stock is too low');
     const unique = db.mapError(
       oracleError({ errorNum: 1 }, 'ORA-00001: unique constraint (APP.UQ_NAME) violated'),
     );
-    expect(unique.params).toMatchObject({ constraint: 'UQ_NAME' });
+    testMatch.like(unique.params, { constraint: 'UQ_NAME' });
   });
 
-  it('[3.1.3] errors of oracledb itself, by their code', () => {
+  test('[3.1.3] errors of oracledb itself, by their code', () => {
     const db = SqlOracle.create().configure(SQL).attach();
-    expect(db.mapError(oracleError({ code: 'NJS-503' }))).toBeInstanceOf(SqlUnavailableError);
-    expect(db.mapError(oracleError({ code: 'DPI-1080' }))).toBeInstanceOf(SqlUnavailableError);
-    expect(db.mapError(oracleError({ code: 'DPI-1067' }))).toBeInstanceOf(SqlTimeoutError);
-    expect(db.mapError(oracleError({ code: 'ECONNRESET' }))).toBeInstanceOf(SqlUnavailableError);
-    expect(db.mapError(oracleError({}, 'ORA-12541: Cannot connect. No listener'))).toBeInstanceOf(
-      SqlUnavailableError,
+    assert.ok(db.mapError(oracleError({ code: 'NJS-503' })) instanceof SqlUnavailableError);
+    assert.ok(db.mapError(oracleError({ code: 'DPI-1080' })) instanceof SqlUnavailableError);
+    assert.ok(db.mapError(oracleError({ code: 'DPI-1067' })) instanceof SqlTimeoutError);
+    assert.ok(db.mapError(oracleError({ code: 'ECONNRESET' })) instanceof SqlUnavailableError);
+    assert.ok(
+      db.mapError(oracleError({}, 'ORA-12541: Cannot connect. No listener')) instanceof
+        SqlUnavailableError,
     );
   });
 
-  it('[3.1.4] needs a host and a service, or a connect string', async () => {
+  test('[3.1.4] needs a host and a service, or a connect string', async () => {
     const missing = SqlOracle.create().configure({ user: 'x', password: 'x' }).attach();
-    await expect(missing.connect()).rejects.toThrow(DeveloperError);
+    await assert.rejects(missing.connect(), DeveloperError);
     sqls.$testReset();
     const db = SqlOracle.create()
       .configure({ user: 'x', password: 'x', connectString: '127.0.0.1:1/x' })
       .attach();
     // Nothing listens there: the connect string is taken, and only the server is missing.
     const error = await testTool.rejectionOf(db.connect());
-    expect(error).toBeDefined();
-    expect(error).not.toBeInstanceOf(DeveloperError);
+    assert.notEqual(error, undefined);
+    assert.ok(!(error instanceof DeveloperError));
   });
 
-  it('[3.1.5] a server that cannot be reached stops connect', async () => {
+  test('[3.1.5] a server that cannot be reached stops connect', async () => {
     const db = SqlOracle.create()
       .configure({ ...SQL, host: '127.0.0.1', port: 1, connectTimeoutMs: 1000 })
       .attach();
-    await expect(db.connect()).rejects.toThrow(SqlUnavailableError);
-    expect(db.isConnected).toBe(false);
+    await assert.rejects(db.connect(), SqlUnavailableError);
+    assert.equal(db.isConnected, false);
   });
 
-  it('[3.1.6] a unique index the rows already break is a constraint error without a name', () => {
+  test('[3.1.6] a unique index the rows already break is a constraint error without a name', () => {
     const db = SqlOracle.create().configure(SQL).attach();
     const duplicate = db.mapError(
       oracleError(
@@ -141,37 +143,39 @@ describe('[3.1] error mapping', () => {
           'Help: https://docs.oracle.com/error-help/db/ora-01452/',
       ),
     );
-    expect(duplicate).toBeInstanceOf(SqlDuplicateError);
-    expect(duplicate.params['constraint']).toBeUndefined();
+    assert.ok(duplicate instanceof SqlDuplicateError);
+    assert.equal(duplicate.params['constraint'], undefined);
   });
 
-  it('[3.1.7] thick mode: a lost contact, and a code with an unknown number, are unavailable', () => {
+  test('[3.1.7] thick mode: a lost contact, and a code with an unknown number, are unavailable', () => {
     const db = SqlOracle.create().configure(SQL).attach();
     const lost = oracleError(
       { errorNum: 12547, code: 'NJS-500' },
       'NJS-500: connection to Oracle Database was closed or broken',
     );
-    expect(db.mapError(lost)).toBeInstanceOf(SqlUnavailableError);
-    expect(db.mapError(oracleError({ errorNum: 99999, code: 'NJS-503' }))).toBeInstanceOf(
-      SqlUnavailableError,
+    assert.ok(db.mapError(lost) instanceof SqlUnavailableError);
+    assert.ok(
+      db.mapError(oracleError({ errorNum: 99999, code: 'NJS-503' })) instanceof SqlUnavailableError,
     );
   });
 
-  it('[3.1.8] a taken key is SqlDuplicateError (409); the other constraints are SqlIntegrityError (422)', () => {
+  test('[3.1.8] a taken key is SqlDuplicateError (409); the other constraints are SqlIntegrityError (422)', () => {
     const db = SqlOracle.create().configure(SQL).attach();
     for (const errorNum of [1, 1452]) {
-      expect(db.mapError(oracleError({ errorNum })), String(errorNum)).toBeInstanceOf(
-        SqlDuplicateError,
+      assert.ok(
+        db.mapError(oracleError({ errorNum })) instanceof SqlDuplicateError,
+        String(errorNum),
       );
     }
     for (const errorNum of [2290, 2291, 2292, 1400, 1407]) {
-      expect(db.mapError(oracleError({ errorNum })), String(errorNum)).toBeInstanceOf(
-        SqlIntegrityError,
+      assert.ok(
+        db.mapError(oracleError({ errorNum })) instanceof SqlIntegrityError,
+        String(errorNum),
       );
     }
   });
 
-  it('[3.1.9] the connection fields are sealed (dsr.9.1); the tuning ones are not', () => {
+  test('[3.1.9] the connection fields are sealed (dsr.9.1); the tuning ones are not', () => {
     const isSealed = (field: string): boolean =>
       registry
         .decoratorsOf(SqlOracleConfig, { member: field })
@@ -186,12 +190,12 @@ describe('[3.1] error mapping', () => {
       'connectString',
       'libDir',
     ]) {
-      expect(isSealed(field), field).toBe(true);
+      assert.equal(isSealed(field), true, field);
     }
-    expect(isSealed('statementTimeoutMs')).toBe(false);
+    assert.equal(isSealed('statementTimeoutMs'), false);
   });
 
-  it('[3.1.10] a connection whose rollback failed is dropped, not given back to the pool', async () => {
+  test('[3.1.10] a connection whose rollback failed is dropped, not given back to the pool', async () => {
     const db = SqlOracle.create().configure(SQL).attach();
     const closes: unknown[] = [];
     const broken = Object.assign(new Error('rollback failed'), { code: 'NJS-500' });
@@ -209,8 +213,11 @@ describe('[3.1] error mapping', () => {
       }
     ).begin.bind(db);
     const tx = await begin(pool, {});
-    await expect(tx.rollback()).rejects.toBe(broken);
-    expect(closes).toEqual([{ drop: true }]);
+    await assert.rejects(tx.rollback(), (e: unknown) => {
+      assert.equal(e, broken);
+      return true;
+    });
+    testMatch.same(closes, [{ drop: true }]);
   });
 });
 
@@ -220,25 +227,25 @@ describe('[3.2] timeouts', () => {
     config.$testReset();
   });
 
-  it('[3.2.1] the config gives generous defaults: connect and acquire 10 s, statements 5 min, an idle stream 60 s', () => {
+  test('[3.2.1] the config gives generous defaults: connect and acquire 10 s, statements 5 min, an idle stream 60 s', () => {
     config.load({
       sources: [testTool.source({ SQL_ORACLE_HOST: 'db', SQL_ORACLE_USER: 'x' }, 'env')],
     });
     const given = config.get(SqlOracleConfig);
-    expect(given).toMatchObject({
+    testMatch.like(given, {
       connectTimeoutMs: SQL_TIMEOUT_DEFAULTS.connectMs,
       statementTimeoutMs: SQL_TIMEOUT_DEFAULTS.statementMs,
       streamIdleTimeoutMs: SQL_TIMEOUT_DEFAULTS.streamIdleMs,
     });
-    expect(given.pool.acquireTimeoutMs).toBe(SQL_TIMEOUT_DEFAULTS.acquireMs);
+    assert.equal(given.pool.acquireTimeoutMs, SQL_TIMEOUT_DEFAULTS.acquireMs);
   });
 
-  it('[3.2.2] the pool queue timing out (NJS-040) is SqlTimeoutError (504), not a database that is down', () => {
+  test('[3.2.2] the pool queue timing out (NJS-040) is SqlTimeoutError (504), not a database that is down', () => {
     const db = SqlOracle.create().configure(SQL).attach();
     const busy = Object.assign(new Error('NJS-040: connection request timeout'), {
       code: 'NJS-040',
     });
-    expect(db.mapError(busy)).toBeInstanceOf(SqlTimeoutError);
+    assert.ok(db.mapError(busy) instanceof SqlTimeoutError);
   });
 });
 
@@ -269,33 +276,33 @@ describe.skipIf(!isSet)('[5.1] Oracle timeouts', () => {
     return db;
   };
 
-  it('[5.1.1] with its only connection held, a statement fails within the acquire timeout', async () => {
+  test('[5.1.1] with its only connection held, a statement fails within the acquire timeout', async () => {
     const db = await open({ pool: { max: 1, acquireTimeoutMs: 200 } });
     try {
       const held = await db.native.getConnection();
       const startedAt = Date.now();
       const error = await testTool.rejectionOf(db.execute('SELECT 1 FROM DUAL'));
-      expect(error).toBeInstanceOf(SqlTimeoutError);
-      expect(Date.now() - startedAt).toBeLessThan(2000);
+      assert.ok(error instanceof SqlTimeoutError);
+      assert.ok(Date.now() - startedAt < 2000);
       await held.close();
       const { rows } = await db.execute('SELECT 1 AS n FROM DUAL');
-      expect(rows).toEqual([{ N: 1 }]);
+      testMatch.same(rows, [{ N: 1 }]);
     } finally {
       await db.close();
     }
   });
 
-  it('[5.1.2] a stream nobody reads gives its connection back after the idle timeout', async () => {
+  test('[5.1.2] a stream nobody reads gives its connection back after the idle timeout', async () => {
     const db = await open({ streamIdleTimeoutMs: 100 });
     try {
       const rows = db
         .stream<{ ID: number }>('SELECT LEVEL AS id FROM DUAL CONNECT BY LEVEL <= 2000')
         [Symbol.asyncIterator]();
-      expect((await rows.next()).value).toEqual({ ID: 1 });
+      testMatch.same((await rows.next()).value, { ID: 1 });
       // The reader stops; its connection is the only one, so this waits until the stream ends.
       const { rows: after } = await db.execute('SELECT 1 AS n FROM DUAL');
-      expect(after).toEqual([{ N: 1 }]);
-      await expect(rows.next()).rejects.toThrow(SqlTimeoutError);
+      testMatch.same(after, [{ N: 1 }]);
+      await assert.rejects(rows.next(), SqlTimeoutError);
     } finally {
       await db.close();
     }

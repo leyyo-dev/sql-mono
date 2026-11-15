@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config, Injectable, logger, packageGuard } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SqlBase,
   SqlDuplicateError,
@@ -180,61 +181,67 @@ afterEach(async () => {
 });
 
 describe('[2.1] setup and the pool', () => {
-  it('[2.1.1] opens a connection of the type, or shares an attached one with its parameters', async () => {
+  test('[2.1.1] opens a connection of the type, or shares an attached one with its parameters', async () => {
     const own = SqlKnex.create('own')
       .configure('sqlite', { file: ':memory:', isReadOnly: false })
       .attach();
     const main = SqlSqlite.create().configure(FILE).attach();
     const shared = SqlKnex.create().configure('sqlite', FILE).attach();
-    expect(await testTool.rejectionCodeOf(() => own.database)).toBe('leyyo.sql.knex.not-resolved');
+    assert.equal(await testTool.rejectionCodeOf(() => own.database), 'leyyo.sql.knex.not-resolved');
     await new SqlKnexHost().resolve();
-    expect([own.isOwned, shared.isOwned]).toEqual([true, false]);
-    expect(shared.database).toBe(main);
-    expect(own.database).not.toBe(main);
-    expect(sqls.list()).toEqual([main]);
-    expect(own.database.isConnected).toBe(true);
-    expect(knexes.list()).toEqual([own, shared]);
+    testMatch.same([own.isOwned, shared.isOwned], [true, false]);
+    assert.equal(shared.database, main);
+    assert.notEqual(own.database, main);
+    testMatch.same(sqls.list(), [main]);
+    assert.equal(own.database.isConnected, true);
+    testMatch.same(knexes.list(), [own, shared]);
   });
 
-  it('[2.1.2] an unknown type stops the setup; a driver that is not installed stops the start', async () => {
-    expect(
+  test('[2.1.2] an unknown type stops the setup; a driver that is not installed stops the start', async () => {
+    assert.equal(
       await testTool.rejectionCodeOf(() =>
         SqlKnex.create().configure('nothing' as SqlKnexType, FILE),
       ),
-    ).toBe('leyyo.sql.knex.unknown-type');
+      'leyyo.sql.knex.unknown-type',
+    );
     // The refused setup was never attached; forget it.
     knexes.$testReset();
     SqlKnex.create().configure('test-missing', FILE).attach();
-    expect(await testTool.rejectionCodeOf(() => new SqlKnexHost().resolve())).toBe(
+    assert.equal(
+      await testTool.rejectionCodeOf(() => new SqlKnexHost().resolve()),
       'leyyo.sql.knex.missing-driver',
     );
   });
 
-  it('[2.1.3] .configure() is required and called once; a setup is attached once', async () => {
-    expect(await testTool.rejectionCodeOf(() => SqlKnex.create('a').attach())).toBe(
+  test('[2.1.3] .configure() is required and called once; a setup is attached once', async () => {
+    assert.equal(
+      await testTool.rejectionCodeOf(() => SqlKnex.create('a').attach()),
       'leyyo.sql.knex.missing-options',
     );
-    expect(
+    assert.equal(
       await testTool.rejectionCodeOf(() =>
         SqlKnex.create('b').configure('sqlite', FILE).configure('sqlite', FILE),
       ),
-    ).toBe('leyyo.sql.knex.repeated-option');
+      'leyyo.sql.knex.repeated-option',
+    );
     const setup = SqlKnex.create('c').configure('sqlite', FILE);
     setup.attach();
-    expect(await testTool.rejectionCodeOf(() => setup.attach())).toBe('leyyo.sql.knex.attached');
-    expect(
+    assert.equal(await testTool.rejectionCodeOf(() => setup.attach()), 'leyyo.sql.knex.attached');
+    assert.equal(
       await testTool.rejectionCodeOf(() => SqlKnex.create('c').configure('sqlite', FILE).attach()),
-    ).toBe('leyyo.sql.knex.duplicate-name');
+      'leyyo.sql.knex.duplicate-name',
+    );
   });
 
-  it('[2.1.4] a setup left without attach() and its options stops the start', async () => {
+  test('[2.1.4] a setup left without attach() and its options stops the start', async () => {
     SqlKnex.create('lost');
-    expect(await testTool.rejectionCodeOf(() => new SqlKnexHost().resolve())).toBe(
+    assert.equal(
+      await testTool.rejectionCodeOf(() => new SqlKnexHost().resolve()),
       'leyyo.sql.knex.missing-options',
     );
   });
 
-  it('[2.1.5] injects a knex by its name, `main` without one', () => {
+  test('[2.1.5] injects a knex by its name, `main` without one', () => {
     @Injectable()
     class ReportService {
       @InjectKnex() accessor main!: SqlKnex;
@@ -243,41 +250,42 @@ describe('[2.1] setup and the pool', () => {
     const service = new ReportService();
     const main = SqlKnex.create().configure('sqlite', FILE).attach();
     const reports = SqlKnex.create('reports').configure('sqlite', FILE).attach();
-    expect(main.name).toBe('main');
-    expect(service.main).toBe(main);
-    expect(service.reports).toBe(reports);
+    assert.equal(main.name, 'main');
+    assert.equal(service.main, main);
+    assert.equal(service.reports, reports);
   });
 
-  it("[2.1.6] without options it reads the driver's config under its own name", async () => {
+  test("[2.1.6] without options it reads the driver's config under its own name", async () => {
     const reports = SqlKnex.create('reports').configure('sqlite').attach();
     config.load({ sources: [testTool.source({ SQL_SQLITE_REPORTS_FILE: ':memory:' }, 'env')] });
     await new SqlKnexHost().resolve();
-    expect(reports.isOwned).toBe(true);
+    assert.equal(reports.isOwned, true);
     const result = await reports.execute(reports.native.raw('select 1 as one'));
-    expect(result.rows).toEqual([{ one: 1 }]);
+    testMatch.same(result.rows, [{ one: 1 }]);
   });
 
-  it('[2.1.7] two attached connections with its parameters stop the start', async () => {
+  test('[2.1.7] two attached connections with its parameters stop the start', async () => {
     SqlSqlite.create('one').configure(FILE).attach();
     SqlSqlite.create('two').configure(FILE).attach();
     SqlKnex.create().configure('sqlite', FILE).attach();
-    expect(await testTool.rejectionCodeOf(() => new SqlKnexHost().resolve())).toBe(
+    assert.equal(
+      await testTool.rejectionCodeOf(() => new SqlKnexHost().resolve()),
       'leyyo.sql.ambiguous-share',
     );
   });
 
-  it('[2.1.8] a connection of its own has a name of its own, never an attached one', async () => {
+  test('[2.1.8] a connection of its own has a name of its own, never an attached one', async () => {
     const main = SqlSqlite.create().configure(FILE).attach();
     const own = SqlKnex.create()
       .configure('sqlite', { file: ':memory:', isReadOnly: false })
       .attach();
     await new SqlKnexHost().resolve();
-    expect(own.isOwned).toBe(true);
-    expect(own.database.name).toBe('knex-main');
-    expect(main.name).toBe('main');
+    assert.equal(own.isOwned, true);
+    assert.equal(own.database.name, 'knex-main');
+    assert.equal(main.name, 'main');
   });
 
-  it('[2.1.9] a connection that fails to close is logged; the others still close', async () => {
+  test('[2.1.9] a connection that fails to close is logged; the others still close', async () => {
     const one = SqlKnex.create('one').configure('sqlite', FILE).attach();
     const two = SqlKnex.create('two').configure('sqlite', FILE).attach();
     await new SqlKnexHost().resolve();
@@ -292,16 +300,25 @@ describe('[2.1] setup and the pool', () => {
     } finally {
       vi.restoreAllMocks();
     }
-    expect(two.database.isConnected).toBe(false);
-    expect(error).toHaveBeenCalledWith('A connection of a knex failed to close', broken, {
-      knex: 'one',
-    });
+    assert.equal(two.database.isConnected, false);
+    testMatch.same(
+      error.mock.calls,
+      testMatch.someOf([
+        [
+          'A connection of a knex failed to close',
+          broken,
+          {
+            knex: 'one',
+          },
+        ],
+      ]),
+    );
     await one.database.close();
   });
 });
 
 describe('[2.2] execute on SQLite', () => {
-  it('[2.2.1] runs queries and schema changes through the connection', async () => {
+  test('[2.2.1] runs queries and schema changes through the connection', async () => {
     const kx = SqlKnex.create().configure('sqlite', FILE).attach();
     await new SqlKnexHost().resolve();
     const k = kx.native;
@@ -311,25 +328,25 @@ describe('[2.2] execute on SQLite', () => {
         t.string('name').notNullable().unique();
       }),
     );
-    expect((await kx.execute(k('users').insert({ id: 1, name: 'one' }))).affected).toBe(1);
-    expect((await kx.execute(k('users').insert({ id: 2, name: 'two' }))).affected).toBe(1);
+    assert.equal((await kx.execute(k('users').insert({ id: 1, name: 'one' }))).affected, 1);
+    assert.equal((await kx.execute(k('users').insert({ id: 2, name: 'two' }))).affected, 1);
     const result = await kx.execute<{ id: number; name: string }>(
       k('users').select('id', 'name').where('id', '>', 1),
     );
-    expect(result.rows).toEqual([{ id: 2, name: 'two' }]);
+    testMatch.same(result.rows, [{ id: 2, name: 'two' }]);
   });
 
-  it('[2.2.2] errors are the error classes of the connection', async () => {
+  test('[2.2.2] errors are the error classes of the connection', async () => {
     const kx = SqlKnex.create().configure('sqlite', FILE).attach();
     await new SqlKnexHost().resolve();
     await kx.execute(kx.native.raw('CREATE TABLE t (id INTEGER PRIMARY KEY)'));
     await kx.execute(kx.native('t').insert({ id: 1 }));
-    await expect(kx.execute(kx.native('t').insert({ id: 1 }))).rejects.toThrow(SqlDuplicateError);
+    await assert.rejects(kx.execute(kx.native('t').insert({ id: 1 })), SqlDuplicateError);
   });
 });
 
 describe('[2.3] placeholders of each type', () => {
-  it('[2.3.1] a query reaches the connection in its own placeholders', async () => {
+  test('[2.3.1] a query reaches the connection in its own placeholders', async () => {
     const cases: [SqlKnexType, string][] = [
       ['test-mssql', 'select [id] from [users] where [id] = @p0 and [name] = @p1'],
       ['test-sqlite', 'select `id` from `users` where `id` = ? and `name` = ?'],
@@ -339,15 +356,15 @@ describe('[2.3] placeholders of each type', () => {
       await new SqlKnexHost().resolve();
       await kx.execute(kx.native('users').select('id').where({ id: 1, name: 'a' }));
       const native = kx.database.native as { calls: unknown[] };
-      expect(native.calls).toEqual([{ sql, params: [1, 'a'] }]);
+      testMatch.same(native.calls, [{ sql, params: [1, 'a'] }]);
     }
   });
 
-  it('[2.3.2] the client of .native() wins over the type', async () => {
+  test('[2.3.2] the client of .native() wins over the type', async () => {
     const kx = SqlKnex.create().configure('test-sqlite', FILE).native({ client: 'pg' }).attach();
     await new SqlKnexHost().resolve();
     const knexConfig = (kx.native.client as { config: Knex.Config }).config;
-    expect(knexConfig.client).toBe('pg');
+    assert.equal(knexConfig.client, 'pg');
   });
 });
 
@@ -376,24 +393,24 @@ describe('[2.4] types of leyyo/newsql-mono, registered by their packages', () =>
     ],
   ];
 
-  it('[2.4.1] each type gets its knex client and its placeholders', async () => {
+  test('[2.4.1] each type gets its knex client and its placeholders', async () => {
     for (const [type, , client, , sql] of CASES) {
       const kx = SqlKnex.create(type).configure(type, FILE).attach();
       await new SqlKnexHost().resolve();
       const knexConfig = (kx.native.client as { config: Knex.Config }).config;
-      expect([type, knexConfig.client]).toEqual([type, client]);
+      testMatch.same([type, knexConfig.client], [type, client]);
       await kx.execute(kx.native('users').select('id').where({ id: 1 }));
       const native = kx.database.native as { calls: unknown[] };
-      expect(native.calls).toEqual([{ sql, params: [1] }]);
+      testMatch.same(native.calls, [{ sql, params: [1] }]);
     }
   });
 
-  it("[2.4.2] knex runs on the connection's own pool", async () => {
+  test("[2.4.2] knex runs on the connection's own pool", async () => {
     for (const [, type, , method] of CASES) {
       const kx = SqlKnex.create(type).configure(type, FILE).attach();
       await new SqlKnexHost().resolve();
-      await expect(kx.native.raw('select 1')).rejects.toThrow();
-      expect([type, (kx.database.native as FakePool).asked]).toEqual([type, [method]]);
+      await assert.rejects(kx.native.raw('select 1'));
+      testMatch.same([type, (kx.database.native as FakePool).asked], [type, [method]]);
     }
   });
 });
@@ -459,7 +476,7 @@ for (const server of SERVERS) {
       config.load({ sources: [testTool.source(LIVE_ENV, 'env')] });
     });
 
-    it(`[${server.id}.1] awaits queries and transactions on the connection pool`, async () => {
+    test(`[${server.id}.1] awaits queries and transactions on the connection pool`, async () => {
       const kx = setupOf(server).attach();
       await new SqlKnexHost().resolve();
       const k = kx.native;
@@ -476,18 +493,21 @@ for (const server of SERVERS) {
           ]);
         });
         const rows = await k(table).select('id', 'name').orderBy('id');
-        expect(rows.map((r: { id: unknown; name: unknown }) => [Number(r.id), r.name])).toEqual([
-          [1, 'one'],
-          [2, 'two'],
-        ]);
+        testMatch.same(
+          rows.map((r: { id: unknown; name: unknown }) => [Number(r.id), r.name]),
+          [
+            [1, 'one'],
+            [2, 'two'],
+          ],
+        );
         const updated = await kx.execute(k(table).where({ id: 2 }).update({ name: 'second' }));
-        expect(updated.affected).toBe(1);
+        assert.equal(updated.affected, 1);
       } finally {
         await k.schema.dropTable(table);
       }
     });
 
-    it(`[${server.id}.2] a failed transaction rolls back; a stream reads the rows (not on PostgreSQL)`, async () => {
+    test(`[${server.id}.2] a failed transaction rolls back; a stream reads the rows (not on PostgreSQL)`, async () => {
       const kx = setupOf(server).attach();
       await new SqlKnexHost().resolve();
       const k = kx.native;
@@ -503,7 +523,7 @@ for (const server of SERVERS) {
             await tx(table).insert({ id: 1 });
           }),
         );
-        expect(kx.database.mapError(failed)).toBeInstanceOf(SqlDuplicateError);
+        assert.ok(kx.database.mapError(failed) instanceof SqlDuplicateError);
         // Knex streams on PostgreSQL only with pg-query-stream, which the package does not install.
         const query = k(table).select('id').orderBy('id');
         const rows: unknown[] = [];
@@ -514,7 +534,10 @@ for (const server of SERVERS) {
             rows.push(row);
           }
         }
-        expect(rows.map((r) => Number((r as { id: unknown }).id))).toEqual([1]);
+        testMatch.same(
+          rows.map((r) => Number((r as { id: unknown }).id)),
+          [1],
+        );
       } finally {
         await k.schema.dropTable(table);
       }
@@ -523,16 +546,19 @@ for (const server of SERVERS) {
 }
 
 describe('[2.5] configure and named', () => {
-  it('[2.5.1] the static configure and named start a setup that is attached at the start', async () => {
+  test('[2.5.1] the static configure and named start a setup that is attached at the start', async () => {
     SqlKnex.configure('sqlite', { file: ':memory:' });
     SqlKnex.named('cache').configure('sqlite', { file: ':memory:' });
     await new SqlKnexHost().resolve();
-    expect(knexes.list().map((i) => i.name)).toEqual(['main', 'cache']);
+    testMatch.same(
+      knexes.list().map((i) => i.name),
+      ['main', 'cache'],
+    );
   });
 });
 
 describe('[2.6] await on SQLite', () => {
-  it('[2.6.1] a knex transaction holds the connection; its statements wait for it', async () => {
+  test('[2.6.1] a knex transaction holds the connection; its statements wait for it', async () => {
     const kx = SqlKnex.create().configure('sqlite', FILE).attach();
     await new SqlKnexHost().resolve();
     const k = kx.native;
@@ -549,12 +575,12 @@ describe('[2.6] await on SQLite', () => {
         throw new SqlRaisedError('stop');
       }),
     );
-    expect(failed).toBeInstanceOf(SqlRaisedError);
+    assert.ok(failed instanceof SqlRaisedError);
     await outside;
-    expect(await k('t').select('id', 'name')).toEqual([{ id: 2, name: 'two' }]);
+    testMatch.same(await k('t').select('id', 'name'), [{ id: 2, name: 'two' }]);
   });
 
-  it('[2.6.2] inserts give the row id, updates the changes; dates and booleans are numbers', async () => {
+  test('[2.6.2] inserts give the row id, updates the changes; dates and booleans are numbers', async () => {
     const kx = SqlKnex.create().configure('sqlite', FILE).attach();
     await new SqlKnexHost().resolve();
     const k = kx.native;
@@ -565,14 +591,14 @@ describe('[2.6] await on SQLite', () => {
       t.string('note');
     });
     const at = new Date(1_700_000_000_000);
-    expect(await k('t').insert({ active: true, at })).toEqual([1]);
-    expect(await k('t').insert({ active: false, at }, ['id'])).toEqual([{ id: 2 }]);
-    expect(await k('t').where({ id: 2 }).update({ note: 'two' })).toBe(1);
-    expect(await k('t').select('active', 'at', 'note').orderBy('id')).toEqual([
+    testMatch.same(await k('t').insert({ active: true, at }), [1]);
+    testMatch.same(await k('t').insert({ active: false, at }, ['id']), [{ id: 2 }]);
+    assert.equal(await k('t').where({ id: 2 }).update({ note: 'two' }), 1);
+    testMatch.same(await k('t').select('active', 'at', 'note').orderBy('id'), [
       { active: 1, at: at.valueOf(), note: null },
       { active: 0, at: at.valueOf(), note: 'two' },
     ]);
-    expect(await k('t').del()).toBe(2);
+    assert.equal(await k('t').del(), 2);
   });
 });
 
@@ -581,19 +607,21 @@ describe('[2.7] only the application attaches (prv.6.5, prv.6.6)', () => {
     packageGuard.$testReset('@test/knex-attacher');
   });
 
-  it('[2.7.1] a knex created or attached by the code of another package is refused; the application may', () => {
+  test('[2.7.1] a knex created or attached by the code of another package is refused; the application may', () => {
     packageGuard.register(
       '@test/knex-attacher',
       new URL('./fixtures/attacher.ts', import.meta.url).href,
     );
-    expect(() => createHere('from-lib')).toThrow(
-      expect.objectContaining({ code: 'leyyo.core.pool.attach-from-package' }),
+    assert.throws(
+      () => createHere('from-lib'),
+      testMatch.error({ code: 'leyyo.core.pool.attach-from-package' }),
     );
     knexes.$testReset();
-    expect(() => attachHere(SqlKnex.create('lent').configure('sqlite', FILE))).toThrow(
-      expect.objectContaining({ code: 'leyyo.core.pool.attach-from-package' }),
+    assert.throws(
+      () => attachHere(SqlKnex.create('lent').configure('sqlite', FILE)),
+      testMatch.error({ code: 'leyyo.core.pool.attach-from-package' }),
     );
     knexes.$testReset();
-    expect(SqlKnex.create('own').configure('sqlite', FILE).attach().name).toBe('own');
+    assert.equal(SqlKnex.create('own').configure('sqlite', FILE).attach().name, 'own');
   });
 });

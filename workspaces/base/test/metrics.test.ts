@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
+import { afterEach, describe, onTestFinished, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { MetricsService } from '@leyyo/app-infra';
 import {
   SqlDatabaseError,
@@ -26,7 +27,7 @@ afterEach(() => {
 });
 
 describe('[6.1] metrics', () => {
-  it('[6.1.1] statements are counted by how they ended and timed; ping is not measured', async () => {
+  test('[6.1.1] statements are counted by how they ended and timed; ping is not measured', async () => {
     config.load({ sources: [testTool.source()] });
     const service = new MetricsService();
     sqlMetrics.attach(service);
@@ -36,17 +37,17 @@ describe('[6.1] metrics', () => {
     await db.execute('SELECT 1');
     await db.execute('SELECT 2');
     db.native.next = fakeLibraryError('other', 'broken');
-    await expect(db.execute('SELECT 3')).rejects.toBeInstanceOf(SqlDatabaseError);
+    await assert.rejects(db.execute('SELECT 3'), SqlDatabaseError);
     await db.ping();
     const text = await service.render();
-    expect(text).toContain('sql_queries_total{connection="main",result="ok"} 2');
-    expect(text).toContain('sql_queries_total{connection="main",result="error"} 1');
-    expect(text).toContain('sql_query_duration_seconds_count{connection="main"} 3');
-    expect(text).not.toContain('SELECT');
+    assert.ok(text.includes('sql_queries_total{connection="main",result="ok"} 2'));
+    assert.ok(text.includes('sql_queries_total{connection="main",result="error"} 1'));
+    assert.ok(text.includes('sql_query_duration_seconds_count{connection="main"} 3'));
+    assert.ok(!text.includes('SELECT'));
     await db.close();
   });
 
-  it('[6.1.2] a stream is one statement, also when read in part; a batch is one, sent at once or not', async () => {
+  test('[6.1.2] a stream is one statement, also when read in part; a batch is one, sent at once or not', async () => {
     config.load({ sources: [testTool.source()] });
     const service = new MetricsService();
     sqlMetrics.attach(service);
@@ -60,23 +61,23 @@ describe('[6.1] metrics', () => {
     });
     db.native.next = { rows: [{ id: 1 }, { id: 2 }], affected: 0 };
     for await (const row of db.stream('SELECT id FROM t')) {
-      expect(row).toEqual({ id: 1 });
+      testMatch.same(row, { id: 1 });
       break;
     }
     db.native.next = fakeLibraryError('other', 'broken');
-    await expect(async () => {
+    await assert.rejects(async () => {
       for await (const row of db.stream('SELECT id FROM t')) {
-        expect(row).toBeDefined();
+        assert.notEqual(row, undefined);
       }
-    }).rejects.toBeInstanceOf(SqlDatabaseError);
+    }, SqlDatabaseError);
     await db.batch('INSERT INTO t VALUES (?)', [[1], [2], [3]]);
     await bulk.batch('INSERT INTO t VALUES (?)', [[1], [2], [3]]);
     const text = await service.render();
     // main: the stream read in part, the batch of three sets (one at a time); bulk: the batch.
-    expect(text).toContain('sql_queries_total{connection="main",result="ok"} 2');
-    expect(text).toContain('sql_queries_total{connection="main",result="error"} 1');
-    expect(text).toContain('sql_queries_total{connection="bulk",result="ok"} 1');
-    expect(text).toContain('sql_query_duration_seconds_count{connection="main"} 3');
+    assert.ok(text.includes('sql_queries_total{connection="main",result="ok"} 2'));
+    assert.ok(text.includes('sql_queries_total{connection="main",result="error"} 1'));
+    assert.ok(text.includes('sql_queries_total{connection="bulk",result="ok"} 1'));
+    assert.ok(text.includes('sql_query_duration_seconds_count{connection="main"} 3'));
   });
 });
 

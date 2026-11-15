@@ -1,6 +1,7 @@
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config, envSource, registry, Sealed } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SqlAuthenticationError,
   SqlDuplicateError,
@@ -57,9 +58,9 @@ describe('[3.1] error mapping', () => {
   const mysqlError = (fields: Record<string, unknown>, message = 'mysql failed'): Error =>
     Object.assign(new Error(message), fields);
 
-  it('[3.1.1] maps the error numbers of the server', () => {
+  test('[3.1.1] maps the error numbers of the server', () => {
     const db = SqlMysql.create().configure(SQL).attach();
-    const cases: [number, unknown][] = [
+    const cases: [number, abstract new (...args: never[]) => object][] = [
       [1062, SqlDuplicateError],
       [1452, SqlIntegrityError],
       [1048, SqlIntegrityError],
@@ -74,63 +75,63 @@ describe('[3.1] error mapping', () => {
       [1105, SqlDatabaseError],
     ];
     for (const [errno, cls] of cases) {
-      expect(db.mapError(mysqlError({ errno })), String(errno)).toBeInstanceOf(cls);
+      assert.ok(db.mapError(mysqlError({ errno })) instanceof cls, String(errno));
     }
   });
 
-  it('[3.1.2] SIGNAL keeps its message; a constraint keeps its name', () => {
+  test('[3.1.2] SIGNAL keeps its message; a constraint keeps its name', () => {
     const db = SqlMysql.create().configure(SQL).attach();
     const raised = db.mapError(mysqlError({ errno: 1644 }, 'stock is too low'), 'order');
-    expect(raised).toBeInstanceOf(SqlRaisedError);
-    expect(raised.message).toBe('stock is too low');
+    assert.ok(raised instanceof SqlRaisedError);
+    assert.equal(raised.message, 'stock is too low');
     const duplicate = db.mapError(
       mysqlError({ errno: 1062 }, "Duplicate entry 'a' for key 'users.uq_name'"),
     );
-    expect(duplicate.params).toMatchObject({ constraint: 'uq_name' });
+    testMatch.like(duplicate.params, { constraint: 'uq_name' });
     const foreign = db.mapError(
       mysqlError(
         { errno: 1452 },
         'Cannot add or update a child row: a foreign key constraint fails (`x`.`o`, CONSTRAINT `fk_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`))',
       ),
     );
-    expect(foreign.params).toMatchObject({ constraint: 'fk_user' });
+    testMatch.like(foreign.params, { constraint: 'fk_user' });
   });
 
-  it('[3.1.3] socket errors and lost connections are SqlUnavailableError', () => {
+  test('[3.1.3] socket errors and lost connections are SqlUnavailableError', () => {
     const db = SqlMysql.create().configure(SQL).attach();
-    expect(db.mapError(mysqlError({ code: 'ECONNREFUSED' }))).toBeInstanceOf(SqlUnavailableError);
-    expect(db.mapError(mysqlError({ code: 'PROTOCOL_CONNECTION_LOST' }))).toBeInstanceOf(
-      SqlUnavailableError,
+    assert.ok(db.mapError(mysqlError({ code: 'ECONNREFUSED' })) instanceof SqlUnavailableError);
+    assert.ok(
+      db.mapError(mysqlError({ code: 'PROTOCOL_CONNECTION_LOST' })) instanceof SqlUnavailableError,
     );
   });
 
-  it('[3.1.4] a server that cannot be reached stops connect', async () => {
+  test('[3.1.4] a server that cannot be reached stops connect', async () => {
     const db = SqlMysql.create()
       .configure({ ...SQL, host: '127.0.0.1', port: 1, connectTimeoutMs: 1000 })
       .attach();
-    await expect(db.connect()).rejects.toThrow(SqlUnavailableError);
-    expect(db.isConnected).toBe(false);
+    await assert.rejects(db.connect(), SqlUnavailableError);
+    assert.equal(db.isConnected, false);
   });
 
-  it('[3.1.5] a taken key is SqlDuplicateError (409); the other constraints are SqlIntegrityError (422)', () => {
+  test('[3.1.5] a taken key is SqlDuplicateError (409); the other constraints are SqlIntegrityError (422)', () => {
     const db = SqlMysql.create().configure(SQL).attach();
     for (const errno of [1022, 1062, 1586]) {
-      expect(db.mapError(mysqlError({ errno })), String(errno)).toBeInstanceOf(SqlDuplicateError);
+      assert.ok(db.mapError(mysqlError({ errno })) instanceof SqlDuplicateError, String(errno));
     }
     for (const errno of [1216, 1217, 1451, 1452, 1048, 1364, 3819]) {
-      expect(db.mapError(mysqlError({ errno })), String(errno)).toBeInstanceOf(SqlIntegrityError);
+      assert.ok(db.mapError(mysqlError({ errno })) instanceof SqlIntegrityError, String(errno));
     }
   });
 
-  it('[3.1.6] the connection fields are sealed (dsr.9.1); the tuning ones are not', () => {
+  test('[3.1.6] the connection fields are sealed (dsr.9.1); the tuning ones are not', () => {
     const isSealed = (field: string): boolean =>
       registry
         .decoratorsOf(SqlMysqlConfig, { member: field })
         .some((e) => e.def.isA(registry.get(Sealed)));
     for (const field of ['host', 'port', 'database', 'user', 'password', 'ssl']) {
-      expect(isSealed(field), field).toBe(true);
+      assert.equal(isSealed(field), true, field);
     }
-    expect(isSealed('connectTimeoutMs')).toBe(false);
+    assert.equal(isSealed('connectTimeoutMs'), false);
   });
 });
 
@@ -160,7 +161,7 @@ describe.skipIf(!isSet)('[4.1] stream timeout', () => {
     return db;
   };
 
-  it('[4.1.1] the timeout never counts the time the reader takes', async () => {
+  test('[4.1.1] the timeout never counts the time the reader takes', async () => {
     const db = await open(200);
     try {
       // More rows than the stream buffers, so the statement waits for the reader.
@@ -169,26 +170,26 @@ describe.skipIf(!isSet)('[4.1] stream timeout', () => {
         'SELECT id FROM n';
       let count = 0;
       for await (const row of db.stream(sql)) {
-        expect(row).toBeDefined();
+        assert.notEqual(row, undefined);
         if (count++ === 0) {
           await testTool.settle(400);
         }
       }
-      expect(count).toBe(1000);
+      assert.equal(count, 1000);
     } finally {
       await db.close();
     }
   });
 
-  it('[4.1.2] a statement slower than the timeout fails with SqlTimeoutError', async () => {
+  test('[4.1.2] a statement slower than the timeout fails with SqlTimeoutError', async () => {
     const db = await open(200);
     try {
       const read = async (): Promise<void> => {
         for await (const row of db.stream('SELECT SLEEP(2) AS slept')) {
-          expect(row).toBeUndefined();
+          assert.equal(row, undefined);
         }
       };
-      await expect(read()).rejects.toThrow(SqlTimeoutError);
+      await assert.rejects(read(), SqlTimeoutError);
     } finally {
       await db.close();
     }
@@ -200,7 +201,7 @@ describe('[3.2] timeouts', () => {
     config.$testReset();
   });
 
-  it('[3.2.1] the config gives generous defaults: connect and acquire 10 s, statements 5 min, an idle stream 60 s', () => {
+  test('[3.2.1] the config gives generous defaults: connect and acquire 10 s, statements 5 min, an idle stream 60 s', () => {
     config.load({
       sources: [
         testTool.source(
@@ -210,12 +211,12 @@ describe('[3.2] timeouts', () => {
       ],
     });
     const given = config.get(SqlMysqlConfig);
-    expect(given).toMatchObject({
+    testMatch.like(given, {
       connectTimeoutMs: SQL_TIMEOUT_DEFAULTS.connectMs,
       statementTimeoutMs: SQL_TIMEOUT_DEFAULTS.statementMs,
       streamIdleTimeoutMs: SQL_TIMEOUT_DEFAULTS.streamIdleMs,
     });
-    expect(given.pool.acquireTimeoutMs).toBe(SQL_TIMEOUT_DEFAULTS.acquireMs);
+    assert.equal(given.pool.acquireTimeoutMs, SQL_TIMEOUT_DEFAULTS.acquireMs);
   });
 });
 
@@ -246,32 +247,33 @@ describe.skipIf(!isSet)('[5] MySQL timeouts', () => {
   }
 
   describe('[5.1] a busy pool', () => {
-    it('[5.1.1] with its only connection held, a statement and a transaction fail within the acquire timeout', async () => {
+    test('[5.1.1] with its only connection held, a statement and a transaction fail within the acquire timeout', async () => {
       const db = await open({ pool: { max: 1, acquireTimeoutMs: 200 } });
       try {
         const held = await db.native.getConnection();
         const startedAt = Date.now();
         const error = await testTool.rejectionOf(db.execute('SELECT 1'));
-        expect(error).toBeInstanceOf(SqlTimeoutError);
-        expect((error as SqlTimeoutError).params).toMatchObject({ op: 'acquire' });
-        await expect(db.transaction((tx) => tx.execute('SELECT 1'))).rejects.toThrow(
+        assert.ok(error instanceof SqlTimeoutError);
+        testMatch.like(error.params, { op: 'acquire' });
+        await assert.rejects(
+          db.transaction((tx) => tx.execute('SELECT 1')),
           SqlTimeoutError,
         );
-        expect(Date.now() - startedAt).toBeLessThan(2000);
+        assert.ok(Date.now() - startedAt < 2000);
         held.release();
         // The connections that came after the waits gave up went back; the pool works again.
         const { rows } = await db.execute<{ n: number }>('SELECT 1 AS n');
-        expect(rows).toEqual([{ n: 1 }]);
+        testMatch.same(rows, [{ n: 1 }]);
       } finally {
         await db.close();
       }
     });
 
-    it('[5.1.2] the pool gets the defaults: keepalive on, connect 10 s', async () => {
+    test('[5.1.2] the pool gets the defaults: keepalive on, connect 10 s', async () => {
       const db = await open({});
       try {
         const core = (db.native as unknown as { readonly pool: CorePool }).pool;
-        expect(core.config.connectionConfig).toMatchObject({
+        testMatch.like(core.config.connectionConfig, {
           enableKeepAlive: true,
           connectTimeout: 10_000,
         });
@@ -282,18 +284,18 @@ describe.skipIf(!isSet)('[5] MySQL timeouts', () => {
   });
 
   describe('[5.2] streams', () => {
-    it('[5.2.1] a stream nobody reads gives its connection back after the idle timeout', async () => {
+    test('[5.2.1] a stream nobody reads gives its connection back after the idle timeout', async () => {
       const db = await open({ pool: { max: 1, acquireTimeoutMs: 5000 }, streamIdleTimeoutMs: 100 });
       try {
         const sql =
           'WITH RECURSIVE n (id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n WHERE id < 1000) ' +
           'SELECT id FROM n';
         const rows = db.stream<{ id: number }>(sql)[Symbol.asyncIterator]();
-        expect((await rows.next()).value).toEqual({ id: 1 });
+        testMatch.same((await rows.next()).value, { id: 1 });
         // The reader stops; its connection is the only one, so this waits until the stream ends.
         const { rows: after } = await db.execute<{ n: number }>('SELECT 1 AS n');
-        expect(after).toEqual([{ n: 1 }]);
-        await expect(rows.next()).rejects.toThrow(SqlTimeoutError);
+        testMatch.same(after, [{ n: 1 }]);
+        await assert.rejects(rows.next(), SqlTimeoutError);
       } finally {
         await db.close();
       }

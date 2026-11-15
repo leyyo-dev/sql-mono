@@ -1,6 +1,13 @@
 import { afterAll, afterEach, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
+import {
+  config,
+  DeveloperError,
+  envSource,
+  registry,
+  Sealed,
+  TooManyRequestsError,
+} from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SqlAuthenticationError,
@@ -9,6 +16,7 @@ import {
   SqlDatabaseError,
   SqlDeadlockError,
   SqlQueryError,
+  SqlQuotaError,
   SqlRaisedError,
   SqlTimeoutError,
   SqlUnavailableError,
@@ -71,7 +79,7 @@ describe('[3.1] error mapping', () => {
       ['28P01', SqlAuthenticationError],
       ['08006', SqlUnavailableError],
       ['57014', SqlTimeoutError],
-      ['53300', SqlUnavailableError],
+      ['53300', SqlQuotaError],
       ['42601', SqlQueryError],
       ['42P01', SqlQueryError],
       ['22P02', SqlQueryError],
@@ -129,6 +137,17 @@ describe('[3.1] error mapping', () => {
       assert.equal(isSealed(field), true, field);
     }
     assert.equal(isSealed('connectTimeoutMs'), false);
+  });
+
+  test('[3.1.7] a server out of resources is SqlQuotaError (429) and never marks the connection down (dsr.10.1)', () => {
+    const db = SqlPostgres.create().configure(SQL).attach();
+    // too_many_connections, out_of_memory, disk_full, insufficient_resources
+    for (const code of ['53300', '53200', '53100', '53000']) {
+      const error = db.mapError(pgError({ code }));
+      assert.ok(error instanceof SqlQuotaError, code);
+      assert.equal(error instanceof SqlUnavailableError, false, code);
+      assert.ok(error instanceof TooManyRequestsError, code);
+    }
   });
 });
 

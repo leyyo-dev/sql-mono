@@ -23,6 +23,7 @@ export { SqlDeadlockError } from './errors/sql-deadlock.error.ts';
 export { SqlDuplicateError } from './errors/sql-duplicate.error.ts';
 export { SqlIntegrityError } from './errors/sql-integrity.error.ts';
 export { SqlQueryError } from './errors/sql-query.error.ts';
+export { SqlQuotaError } from './errors/sql-quota.error.ts';
 export { SqlRaisedError } from './errors/sql-raised.error.ts';
 export { SqlTimeoutError } from './errors/sql-timeout.error.ts';
 export { SqlUnavailableError } from './errors/sql-unavailable.error.ts';

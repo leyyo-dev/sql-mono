@@ -1,6 +1,13 @@
 import { afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, envSource, registry, Sealed } from '@leyyo/core';
+import {
+  config,
+  envSource,
+  GatewayTimeoutError,
+  registry,
+  Sealed,
+  TooManyRequestsError,
+} from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SqlAuthenticationError,
@@ -9,6 +16,7 @@ import {
   SqlDatabaseError,
   SqlDeadlockError,
   SqlQueryError,
+  SqlQuotaError,
   SqlRaisedError,
   SqlTimeoutError,
   SqlUnavailableError,
@@ -67,7 +75,7 @@ describe('[3.1] error mapping', () => {
       [3819, SqlIntegrityError],
       [1213, SqlDeadlockError],
       [1045, SqlAuthenticationError],
-      [1040, SqlUnavailableError],
+      [1040, SqlQuotaError],
       [3024, SqlTimeoutError],
       [1064, SqlQueryError],
       [1146, SqlQueryError],
@@ -132,6 +140,21 @@ describe('[3.1] error mapping', () => {
       assert.equal(isSealed(field), true, field);
     }
     assert.equal(isSealed('connectTimeoutMs'), false);
+  });
+
+  test('[3.1.7] a busy server is SqlQuotaError (429), an interrupted statement SqlTimeoutError (504); neither marks the connection down (dsr.10.1)', () => {
+    const db = SqlMysql.create().configure(SQL).attach();
+    // ER_CON_COUNT_ERROR, ER_TOO_MANY_USER_CONNECTIONS, ER_USER_LIMIT_REACHED
+    for (const errno of [1040, 1203, 1226]) {
+      const error = db.mapError(mysqlError({ errno }));
+      assert.ok(error instanceof SqlQuotaError, String(errno));
+      assert.ok(error instanceof TooManyRequestsError, String(errno));
+    }
+    // ER_QUERY_INTERRUPTED
+    const interrupted = db.mapError(mysqlError({ errno: 1317 }));
+    assert.ok(interrupted instanceof SqlTimeoutError);
+    assert.equal(interrupted instanceof SqlUnavailableError, false);
+    assert.ok(interrupted instanceof GatewayTimeoutError);
   });
 });
 

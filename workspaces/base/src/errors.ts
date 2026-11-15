@@ -1,6 +1,7 @@
 import type { SqlUnavailableError } from './errors/sql-unavailable.error.ts';
 import type { SqlAuthenticationError } from './errors/sql-authentication.error.ts';
 import type { SqlTimeoutError } from './errors/sql-timeout.error.ts';
+import type { SqlQuotaError } from './errors/sql-quota.error.ts';
 import type { SqlDuplicateError } from './errors/sql-duplicate.error.ts';
 import type { SqlIntegrityError } from './errors/sql-integrity.error.ts';
 import type { SqlDeadlockError } from './errors/sql-deadlock.error.ts';
@@ -13,6 +14,7 @@ export type SqlErrorClass =
   | typeof SqlUnavailableError
   | typeof SqlAuthenticationError
   | typeof SqlTimeoutError
+  | typeof SqlQuotaError
   | typeof SqlDuplicateError
   | typeof SqlIntegrityError
   | typeof SqlDeadlockError

@@ -73,6 +73,9 @@ caller waits for a free connection at most `pool.acquireTimeoutMs` (10 s, oracle
 never marks the connection down); a statement runs at most `statementTimeoutMs` (5 min, the
 `callTimeout` of each round trip); a stream whose reader takes no row for `streamIdleTimeoutMs`
 (60 s) ends and gives its connection back, and the reader's next read throws `SqlTimeoutError`.
+A statement past its `callTimeout` is `SqlTimeoutError` (504, `NJS-123`); a connection that broke,
+was refused, timed out or lost contact is `SqlUnavailableError` (503, `NJS-500`, `NJS-501`,
+`NJS-503`, `NJS-510`, `NJS-511`, `NJS-521`, `NJS-530`, `NJS-003`), in thin and thick mode alike.
 
 <!-- lists:start -->
 

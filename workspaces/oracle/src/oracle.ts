@@ -186,14 +186,35 @@ const ERROR_NUMS: Readonly<Record<number, SqlErrorClass>> = {
 /** `RAISE_APPLICATION_ERROR` takes the numbers from 20000 to 20999. */
 const USER_NUMS = { first: 20000, last: 20999 };
 
-/** Codes of oracledb and its client for a connection that broke, timed out or was refused. */
-const UNAVAILABLE_CODES = new Set([
-  'DPI-1010', // not connected
-  'DPI-1080', // connection closed
-  'NJS-500', // connection broken
-  'NJS-503', // connection refused
-  'NJS-510', // connect timeout
-]);
+/**
+ * Codes of oracledb (`NJS-xxx`) for a statement that ran out of time or a connection that broke,
+ * timed out or was refused. oracledb rewrites the codes of its thick client before they reach the
+ * caller (`adjustErrorXref` of `oracledb/lib/errors.js`): `DPI-1067` becomes `NJS-123`, `DPI-1080`
+ * and the ORA codes of a lost session `NJS-500`, `DPI-1010` `NJS-003`; so only the NJS codes are
+ * mapped, thin and thick mode alike.
+ */
+const CODES: Readonly<Record<string, SqlErrorClass>> = {
+  // the call timeout of a statement (`callTimeout`)
+  'NJS-123': SqlTimeoutError,
+  // the pool's queueTimeout: the pool is busy, not the server down
+  'NJS-040': SqlTimeoutError,
+  // invalid or closed connection (`DPI-1010` of thick mode, not connected)
+  'NJS-003': SqlUnavailableError,
+  // connection closed or broken (`DPI-1080` and the ORA codes of a lost session)
+  'NJS-500': SqlUnavailableError,
+  // lost contact
+  'NJS-501': SqlUnavailableError,
+  // the connection could not be established
+  'NJS-503': SqlUnavailableError,
+  // connect timeout
+  'NJS-510': SqlUnavailableError,
+  // the listener refused the connection
+  'NJS-511': SqlUnavailableError,
+  // end of file on the channel
+  'NJS-521': SqlUnavailableError,
+  // the host cannot be resolved
+  'NJS-530': SqlUnavailableError,
+};
 
 const CODE = /^ORA-(\d{5})/;
 const CONSTRAINT = /\((?:[^.()]+\.)?([^.()]+)\)/; // unique constraint (APP.UQ_NAME) violated
@@ -396,15 +417,11 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
     }
     // A number the map does not know may still come with a code of oracledb (NJS-500, ...).
     const code = this.fieldOf(e, 'code');
-    if (code === 'DPI-1067') {
-      // the call timeout of a statement
-      return SqlTimeoutError;
+    const byCode = typeof code === 'string' ? CODES[code] : undefined;
+    if (byCode !== undefined) {
+      return byCode;
     }
-    if (code === 'NJS-040') {
-      // the pool's queueTimeout: the pool is busy, not the server down
-      return SqlTimeoutError;
-    }
-    if (this.isNetworkCode(code) || (typeof code === 'string' && UNAVAILABLE_CODES.has(code))) {
+    if (this.isNetworkCode(code)) {
       return SqlUnavailableError;
     }
     return undefined;

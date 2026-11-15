@@ -1,0 +1,12 @@
+import { ErrorDef, TooManyRequestsError } from '@leyyo/core';
+
+/**
+ * A limit of the server stopped the statement: too many connections, no memory, disk or other
+ * resource left for now (SQLSTATE class `53` of PostgreSQL, `1040` of MySQL). Retrying later may
+ * help (429); the server is busy, not down, so the connection stays up.
+ */
+@ErrorDef({
+  message: 'SQL database {{database}} refused the statement: a limit was reached ({{op}})',
+  fqn: 'leyyo.sql.SqlQuotaError',
+})
+export class SqlQuotaError extends TooManyRequestsError {}

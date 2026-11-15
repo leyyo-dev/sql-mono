@@ -7,6 +7,7 @@ import {
   SqlDatabaseError,
   SqlDeadlockError,
   SqlQueryError,
+  SqlQuotaError,
   SqlRaisedError,
   SqlSetup,
   SqlTimeoutError,
@@ -52,7 +53,9 @@ const CODES: Readonly<Record<string, SqlErrorClass>> = {
 /** SQLSTATE classes, the first two characters of the code. */
 const CODE_CLASSES: Readonly<Record<string, SqlErrorClass>> = {
   '08': SqlUnavailableError,
-  '53': SqlUnavailableError,
+  // insufficient_resources: too many connections, out of memory, disk full; the server is busy,
+  // not down, so it never marks the connection down
+  '53': SqlQuotaError,
   '28': SqlAuthenticationError,
   // not_null, foreign_key, check and restrict violations
   '23': SqlIntegrityError,

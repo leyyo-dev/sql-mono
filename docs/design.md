@@ -203,17 +203,18 @@ Each driver has a mapper from its library's errors to these classes; the origina
 `cause`. No class carries a code (`err.1.1`): SQLSTATE, `errno` and the like stay inside the
 `cause`.
 
-| Class                    | Extends                     | When                                                                                                                                                                          |
-| ------------------------ | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SqlUnavailableError`    | `ServiceUnavailableError`   | the server cannot be reached or the connection broke; the only class that marks a connection down                                                                             |
-| `SqlTimeoutError`        | `GatewayTimeoutError`       | one statement did not finish in time: the statement timeout, a lock or a busy file waited for too long; no free connection of the pool in time; a stream whose reader stopped |
-| `SqlAuthenticationError` | `BaseError`                 | the server refused the user or the password, or a right; a problem of the setup (500)                                                                                         |
-| `SqlDuplicateError`      | `ConflictError`             | a unique constraint or a primary key failed: the row is there already (409)                                                                                                   |
-| `SqlIntegrityError`      | `UnprocessableContentError` | a foreign key, check or not-null constraint failed: the data breaks a rule of the schema (422)                                                                                |
-| `SqlDeadlockError`       | `ConflictError`             | a deadlock or a serialization failure; retrying may help                                                                                                                      |
-| `SqlRaisedError`         | `BaseError`                 | the database code raised an error on purpose (`RAISE`, `SIGNAL`, `THROW`, `RAISE_APPLICATION_ERROR`); the message is the database's                                           |
-| `SqlQueryError`          | `BaseError`                 | the statement is wrong: syntax, unknown table or column, wrong types                                                                                                          |
-| `SqlDatabaseError`       | `BaseError`                 | any other failure of the database or its library                                                                                                                              |
+| Class                    | Extends                     | When                                                                                                                                                                                                                  |
+| ------------------------ | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SqlUnavailableError`    | `ServiceUnavailableError`   | the server cannot be reached or the connection broke; the only class that marks a connection down                                                                                                                     |
+| `SqlTimeoutError`        | `GatewayTimeoutError`       | one statement did not finish in time: the statement timeout, a lock or a busy file waited for too long; no free connection of the pool in time; a stream whose reader stopped                                         |
+| `SqlQuotaError`          | `TooManyRequestsError`      | a limit of the server stopped the statement: too many connections, no memory, disk or other resource left for now (SQLSTATE class `53`, MySQL `1040`, `1203`, `1226`); the connection stays up (dsr.10.2, 2026-11-15) |
+| `SqlAuthenticationError` | `BaseError`                 | the server refused the user or the password, or a right; a problem of the setup (500)                                                                                                                                 |
+| `SqlDuplicateError`      | `ConflictError`             | a unique constraint or a primary key failed: the row is there already (409)                                                                                                                                           |
+| `SqlIntegrityError`      | `UnprocessableContentError` | a foreign key, check or not-null constraint failed: the data breaks a rule of the schema (422)                                                                                                                        |
+| `SqlDeadlockError`       | `ConflictError`             | a deadlock or a serialization failure; retrying may help                                                                                                                                                              |
+| `SqlRaisedError`         | `BaseError`                 | the database code raised an error on purpose (`RAISE`, `SIGNAL`, `THROW`, `RAISE_APPLICATION_ERROR`); the message is the database's                                                                                   |
+| `SqlQueryError`          | `BaseError`                 | the statement is wrong: syntax, unknown table or column, wrong types                                                                                                                                                  |
+| `SqlDatabaseError`       | `BaseError`                 | any other failure of the database or its library                                                                                                                                                                      |
 
 - Params: `database` (the connection name), `op` (`execute`, `connect`, `close` or what the caller
   gives `mapError`), and for constraints `constraint` when the library tells it. Never the SQL
@@ -232,6 +233,14 @@ Each driver has a mapper from its library's errors to these classes; the origina
   statement, waits for it and rolls back again, else closes the connection; it never stays
   checked out.
 - The mappers know the codes of PostgreSQL, MySQL, MSSQL and Oracle.
+- A busy server is never `SqlUnavailableError` (2026-11-15, dsr.10.1): PostgreSQL's class `53` and
+  MySQL's `1040`, `1203` and `1226` are `SqlQuotaError`; MySQL's `1317` (a statement interrupted
+  with `KILL QUERY`) is `SqlTimeoutError`.
+- Oracle is mapped by its `ORA` numbers and by the `NJS` codes of oracledb (2026-11-15): oracledb
+  rewrites the `DPI` codes of its thick client before the caller sees them (`DPI-1067` to `NJS-123`,
+  `DPI-1080` to `NJS-500`, `DPI-1010` to `NJS-003`), so only the `NJS` codes are mapped: `NJS-123`
+  and `NJS-040` are `SqlTimeoutError`; `NJS-003`, `NJS-500`, `NJS-501`, `NJS-503`, `NJS-510`,
+  `NJS-511`, `NJS-521` and `NJS-530` are `SqlUnavailableError`.
 
 ## 9. Tests
 

@@ -6,6 +6,7 @@ import {
   SqlIntegrityError,
   SqlDeadlockError,
   SqlQueryError,
+  SqlQuotaError,
   SqlRaisedError,
   SqlSetup,
   SqlTimeoutError,
@@ -59,13 +60,17 @@ const ERRNOS: Readonly<Record<number, SqlErrorClass>> = {
   1698: SqlAuthenticationError,
   // ER_SIGNAL_EXCEPTION: SIGNAL SQLSTATE '45000'
   1644: SqlRaisedError,
-  // ER_QUERY_TIMEOUT: max_execution_time
+  // ER_QUERY_TIMEOUT: max_execution_time; ER_QUERY_INTERRUPTED: `KILL QUERY`, the statement was
+  // stopped, the server is up
   3024: SqlTimeoutError,
-  // ER_CON_COUNT_ERROR, ER_SERVER_SHUTDOWN, ER_QUERY_INTERRUPTED, client codes of a lost or
-  // refused connection
-  1040: SqlUnavailableError,
+  1317: SqlTimeoutError,
+  // ER_CON_COUNT_ERROR (max_connections), ER_TOO_MANY_USER_CONNECTIONS (max_user_connections),
+  // ER_USER_LIMIT_REACHED (a resource limit of the user): the server is busy, not down
+  1040: SqlQuotaError,
+  1203: SqlQuotaError,
+  1226: SqlQuotaError,
+  // ER_SERVER_SHUTDOWN, client codes of a lost or refused connection
   1053: SqlUnavailableError,
-  1317: SqlUnavailableError,
   2002: SqlUnavailableError,
   2003: SqlUnavailableError,
   2006: SqlUnavailableError,

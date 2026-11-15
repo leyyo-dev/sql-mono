@@ -83,7 +83,8 @@ after `.attach()`.
 
 Errors: `SqlUnavailableError` (503), `SqlTimeoutError` (504: a statement timeout, a lock or a
 busy file waited for too long, no free connection of the pool in time, a stream whose reader stopped
-reading), `SqlDuplicateError` (409: a unique constraint or a primary key, the
+reading, a statement the server interrupted), `SqlQuotaError` (429: a limit of the server, too many
+connections or no resources left for now; a busy server never marks the connection down), `SqlDuplicateError` (409: a unique constraint or a primary key, the
 row is there already), `SqlIntegrityError` (422: a foreign key, check or not-null constraint),
 `SqlDeadlockError` (409), `SqlAuthenticationError` (500: refused credentials or rights, a problem of the setup),
 `SqlRaisedError` (the database's own message), `SqlQueryError` and `SqlDatabaseError` for anything
@@ -253,6 +254,7 @@ The error classes the package defines.
 | `SqlDuplicateError`      | `ConflictError`             | SQL database {{database}} rejected the statement: the key is taken ({{op}})    |
 | `SqlIntegrityError`      | `UnprocessableContentError` | SQL database {{database}} rejected the statement: a constraint failed ({{op}}) |
 | `SqlQueryError`          | `BaseError`                 | SQL database {{database}} could not run the statement ({{op}})                 |
+| `SqlQuotaError`          | `TooManyRequestsError`      | SQL database {{database}} refused the statement: a limit was reached ({{op}})  |
 | `SqlRaisedError`         | `BaseError`                 | SQL database {{database}} raised an error ({{op}})                             |
 | `SqlTimeoutError`        | `GatewayTimeoutError`       | SQL database {{database}} did not finish the statement in time ({{op}})        |
 | `SqlUnavailableError`    | `ServiceUnavailableError`   | SQL database {{database}} is unavailable ({{op}})                              |

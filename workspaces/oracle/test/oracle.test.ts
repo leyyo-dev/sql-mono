@@ -1,6 +1,13 @@
 import { afterEach, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, DeveloperError, envSource, registry, Sealed } from '@leyyo/core';
+import {
+  config,
+  DeveloperError,
+  envSource,
+  GatewayTimeoutError,
+  registry,
+  Sealed,
+} from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SqlAuthenticationError,
@@ -104,8 +111,8 @@ describe('[3.1] error mapping', () => {
   test('[3.1.3] errors of oracledb itself, by their code', () => {
     const db = SqlOracle.create().configure(SQL).attach();
     assert.ok(db.mapError(oracleError({ code: 'NJS-503' })) instanceof SqlUnavailableError);
-    assert.ok(db.mapError(oracleError({ code: 'DPI-1080' })) instanceof SqlUnavailableError);
-    assert.ok(db.mapError(oracleError({ code: 'DPI-1067' })) instanceof SqlTimeoutError);
+    assert.ok(db.mapError(oracleError({ code: 'NJS-500' })) instanceof SqlUnavailableError);
+    assert.ok(db.mapError(oracleError({ code: 'NJS-123' })) instanceof SqlTimeoutError);
     assert.ok(db.mapError(oracleError({ code: 'ECONNRESET' })) instanceof SqlUnavailableError);
     assert.ok(
       db.mapError(oracleError({}, 'ORA-12541: Cannot connect. No listener')) instanceof
@@ -218,6 +225,38 @@ describe('[3.1] error mapping', () => {
       return true;
     });
     testMatch.same(closes, [{ drop: true }]);
+  });
+
+  test('[3.1.11] the NJS codes oracledb really gives: a call timeout is 504, a broken or refused connection 503', () => {
+    const db = SqlOracle.create().configure(SQL).attach();
+    // oracledb rewrites DPI-1067 to NJS-123 in thick mode; thin mode gives NJS-123 itself
+    const timeout = db.mapError(
+      oracleError({ code: 'NJS-123' }, 'NJS-123: call timeout of 1000 ms exceeded'),
+    );
+    assert.ok(timeout instanceof SqlTimeoutError);
+    assert.ok(timeout instanceof GatewayTimeoutError);
+    // closed (DPI-1080, lost session), lost contact, not established, connect timeout, refused,
+    // end of file, unknown host, and an invalid or closed connection (DPI-1010)
+    for (const code of [
+      'NJS-500',
+      'NJS-501',
+      'NJS-503',
+      'NJS-510',
+      'NJS-511',
+      'NJS-521',
+      'NJS-530',
+      'NJS-003',
+    ]) {
+      assert.ok(db.mapError(oracleError({ code })) instanceof SqlUnavailableError, code);
+    }
+    // ORA-00600 comes as NJS-500 too: oracledb has closed the session
+    assert.ok(
+      db.mapError(oracleError({ errorNum: 600, code: 'NJS-500' })) instanceof SqlUnavailableError,
+    );
+    // the codes of the thick client never reach the caller; they are not mapped
+    for (const code of ['DPI-1067', 'DPI-1080', 'DPI-1010']) {
+      assert.ok(db.mapError(oracleError({ code })) instanceof SqlDatabaseError, code);
+    }
   });
 });
 

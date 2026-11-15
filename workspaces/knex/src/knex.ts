@@ -13,6 +13,7 @@ import {
   type SqlKnexType,
   type SqlKnexTypes,
 } from './registry.ts';
+import { boundedClientOf } from './bounded-client.ts';
 import { KNEX_SPEC } from './spec.ts';
 
 /** What `.native(...)` takes: knex's own config, without what the SQL connection owns. */
@@ -134,10 +135,12 @@ export class SqlKnex extends SqlLayerItemBase<SqlKnexTypeEntry, SqlKnexNative> {
       const pool = entry.isPooled
         ? { connectionPool: (entry.poolOf?.(database) ?? database.native) as Knex.ConnectionPool }
         : {};
+      const client = this.options.client ?? entry.client;
       this._native = knex({
         ...(entry.client === 'better-sqlite3' ? { useNullAsDefault: true } : {}),
         ...this.options,
-        client: this.options.client ?? entry.client,
+        // On the connection's pool, with its acquire and statement limits.
+        client: entry.isPooled ? boundedClientOf(client, database) : client,
         ...pool,
       });
     }

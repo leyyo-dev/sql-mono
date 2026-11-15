@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, test } from 'vitest';
+import { afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { config, envSource, registry, Sealed } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
@@ -17,7 +17,7 @@ import {
   type SqlServerOptions,
 } from '@leyyo/sql';
 import { sqlSuite } from '@leyyo/sql/testing';
-import { SqlMysql, SqlMysqlConfig } from '@leyyo/sql-mysql';
+import { mysql, SqlMysql, SqlMysqlConfig } from '@leyyo/sql-mysql';
 
 // Runs against a real server when SQL_MYSQL_HOST is set, with the other SQL_MYSQL_* keys of its
 // config; skipped otherwise.
@@ -300,5 +300,118 @@ describe.skipIf(!isSet)('[5] MySQL timeouts', () => {
         await db.close();
       }
     });
+  });
+});
+
+describe('[6.1] statements past the timeout', () => {
+  /**
+   * A connection of a fake mysql2 pool. Like mysql2, a statement past its `timeout` only rejects
+   * the call: it keeps running, and every later command of the connection waits behind it.
+   */
+  class FakeConnection {
+    isReleased = false;
+    isDestroyed = false;
+    private _isBusy = false;
+
+    query(options: string | { sql: string }): Promise<[unknown[], unknown[]]> {
+      const sql = typeof options === 'string' ? options : options.sql;
+      if (this._isBusy) {
+        return new Promise(() => undefined);
+      }
+      if (sql.startsWith('SELECT SLEEP')) {
+        this._isBusy = true;
+        return Promise.reject(
+          Object.assign(new Error('Query inactivity timeout'), {
+            code: 'PROTOCOL_SEQUENCE_TIMEOUT',
+          }),
+        );
+      }
+      return Promise.resolve([[], []]);
+    }
+
+    commit(): Promise<[unknown[], unknown[]]> {
+      return this.query('COMMIT');
+    }
+
+    rollback(): Promise<[unknown[], unknown[]]> {
+      return this.query('ROLLBACK');
+    }
+
+    release(): void {
+      this.isReleased = true;
+    }
+
+    destroy(): void {
+      this.isDestroyed = true;
+    }
+  }
+
+  /** A fake mysql2 pool that gives a new connection on every acquire. */
+  const fakePool = (): { pool: unknown; connections: FakeConnection[] } => {
+    const connections: FakeConnection[] = [];
+    const pool = {
+      query: () => Promise.resolve([[], []]),
+      getConnection: () => {
+        const connection = new FakeConnection();
+        connections.push(connection);
+        return Promise.resolve(connection);
+      },
+      end: () => Promise.resolve(),
+    };
+    return { pool, connections };
+  };
+
+  /** A connection over the fake pool. */
+  const open = async (): Promise<{ db: SqlMysql; connections: FakeConnection[] }> => {
+    const { pool, connections } = fakePool();
+    vi.spyOn(mysql, 'createPool').mockReturnValue(pool as ReturnType<typeof mysql.createPool>);
+    const db = SqlMysql.create('mysql-stuck').configure(SQL).attach();
+    await db.connect();
+    return { db, connections };
+  };
+
+  /** `promise`, or a rejection after `ms`: a hang shows as a failed test, not a stuck run. */
+  const within = <T>(promise: Promise<T>, ms = 500): Promise<T> =>
+    Promise.race([
+      promise,
+      testTool.settle(ms).then(() => Promise.reject(new SqlDatabaseError({ op: 'hang' }))),
+    ]);
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    sqls.$testReset();
+  });
+
+  test('[6.1.1] a statement that timed out ends its connection; it never goes back to the pool', async () => {
+    const { db, connections } = await open();
+    await assert.rejects(db.execute('SELECT SLEEP(10)'), SqlTimeoutError);
+    const [stuck] = connections;
+    assert.equal(stuck?.isDestroyed, true);
+    assert.equal(stuck.isReleased, false);
+    // The next statement runs on another connection.
+    await within(db.execute('SELECT 1'));
+    assert.equal(connections.length, 2);
+    assert.equal(connections[1]?.isReleased, true);
+  });
+
+  test('[6.1.2] a transaction whose statement timed out fails at once; its rollback never waits', async () => {
+    const { db, connections } = await open();
+    await assert.rejects(
+      within(db.transaction((tx) => tx.execute('SELECT SLEEP(10)'))),
+      SqlTimeoutError,
+    );
+    const [stuck] = connections;
+    assert.equal(stuck?.isDestroyed, true);
+    assert.equal(stuck.isReleased, false);
+  });
+
+  test('[6.1.3] another error gives the connection back to the pool', async () => {
+    const { db, connections } = await open();
+    vi.spyOn(FakeConnection.prototype, 'query').mockRejectedValueOnce(
+      Object.assign(new Error('syntax'), { errno: 1064 }),
+    );
+    await assert.rejects(db.execute('SELEC 1'), SqlQueryError);
+    assert.equal(connections[0]?.isReleased, true);
+    assert.equal(connections[0].isDestroyed, false);
   });
 });

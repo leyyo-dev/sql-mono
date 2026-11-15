@@ -5,6 +5,7 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SqlBase,
   SqlDuplicateError,
+  SqlTimeoutError,
   SqlRaisedError,
   SqlSetup,
   sqls,
@@ -38,7 +39,15 @@ declare module '@leyyo/sql-knex' {
     'test-pool-yugabytedb': SqlFileOptions;
     'test-pool-tidb': SqlFileOptions;
     'test-missing': SqlFileOptions;
+    'test-bounded-mysql': BoundedOptions;
+    'test-bounded-oracle': BoundedOptions;
   }
+}
+
+/** The options of a connection over `BoundedPool`: the time limits of a server driver. */
+interface BoundedOptions extends SqlFileOptions {
+  readonly pool?: { readonly acquireTimeoutMs?: number };
+  readonly statementTimeoutMs?: number;
 }
 
 /** A connection that records what it is given; its `tech` is the driver it stands for. */
@@ -624,5 +633,162 @@ describe('[2.7] only the application attaches (prv.6.5, prv.6.6)', () => {
     );
     knexes.$testReset();
     assert.equal(SqlKnex.create('own').configure('sqlite', FILE).attach().name, 'own');
+  });
+});
+
+/** A connection of `BoundedPool`, as mysql2 and oracledb give them. */
+class BoundedConnection {
+  isReleased = false;
+  isDestroyed = false;
+  readonly timeouts: unknown[] = [];
+  callTimeout: number | undefined;
+  readonly oracleServerVersionString = '23.4.0.0.0';
+
+  /** Like mysql2: a statement past its `timeout` only rejects; it keeps the connection busy. */
+  query(
+    options: { readonly sql: string; readonly timeout?: number },
+    _bindings: unknown,
+    callback: (e: unknown) => void,
+  ): void {
+    this.timeouts.push(options.timeout);
+    callback(
+      Object.assign(new Error('Query inactivity timeout'), { code: 'PROTOCOL_SEQUENCE_TIMEOUT' }),
+    );
+  }
+
+  release(): void {
+    this.isReleased = true;
+  }
+
+  destroy(): void {
+    this.isDestroyed = true;
+  }
+
+  close(_options: unknown, callback: (e: unknown) => void): void {
+    this.isReleased = true;
+    callback(undefined);
+  }
+}
+
+/** A native pool of mysql2 and oracledb shape whose acquires answer only when told. */
+class BoundedPool {
+  readonly connections: BoundedConnection[] = [];
+  /** When set, an acquire answers at once; otherwise it waits in `waiting`. */
+  isFree = false;
+  readonly waiting: ((connection: BoundedConnection) => void)[] = [];
+
+  getConnection(
+    callback?: (e: unknown, connection: BoundedConnection) => void,
+  ): Promise<BoundedConnection> | undefined {
+    const acquired = new Promise<BoundedConnection>((resolve) => {
+      const give = (connection: BoundedConnection): void => {
+        this.connections.push(connection);
+        resolve(connection);
+      };
+      if (this.isFree) {
+        give(new BoundedConnection());
+      } else {
+        this.waiting.push(give);
+      }
+    });
+    if (callback === undefined) {
+      return acquired;
+    }
+    void acquired.then((connection) => {
+      callback(undefined, connection);
+    });
+    return undefined;
+  }
+}
+
+/** A connection whose `native` is a `BoundedPool`. */
+class BoundedDatabase extends SqlBase<BoundedPool, BoundedOptions> {
+  static create(tech: string, name?: string): SqlSetup<BoundedDatabase, BoundedOptions> {
+    return new SqlSetup<BoundedDatabase, BoundedOptions>(
+      name,
+      (s, n) => new BoundedDatabase(tech, n, s),
+      undefined,
+    );
+  }
+
+  protected constructor(
+    tech: string,
+    name: string,
+    settings: SqlSettings<BoundedOptions, BoundedOptions>,
+  ) {
+    super(tech, name, settings);
+  }
+
+  protected open(): Promise<BoundedPool> {
+    return Promise.resolve(new BoundedPool());
+  }
+
+  protected shut(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  protected run<R>(): Promise<SqlResult<R>> {
+    return Promise.resolve({ rows: [], affected: 0 });
+  }
+
+  protected errorClassOf(): undefined {
+    return undefined;
+  }
+}
+
+for (const [type, client, tech] of [
+  ['test-bounded-mysql', 'mysql2', 'mysql'],
+  ['test-bounded-oracle', 'oracledb', 'oracle'],
+] as const) {
+  sqlKnexTypes.register(type, {
+    client,
+    isPooled: true,
+    config: 'sql.test.none',
+    packageName: '@test/driver',
+    load: () => Promise.resolve({ create: (name: string) => BoundedDatabase.create(tech, name) }),
+  });
+}
+
+describe('[2.8] time limits on the pool of the connection (dsr.10.3)', () => {
+  /** A knex of `type` over a `BoundedPool` with the options given. */
+  const open = async (
+    type: 'test-bounded-mysql' | 'test-bounded-oracle',
+    options: Omit<BoundedOptions, 'file'>,
+  ): Promise<{ kx: SqlKnex; pool: BoundedPool }> => {
+    const kx = SqlKnex.create(type)
+      .configure(type, { ...FILE, ...options })
+      .attach();
+    await new SqlKnexHost().resolve();
+    return { kx, pool: kx.database.native as BoundedPool };
+  };
+
+  test('[2.8.1] on mysql2, a knex waits for a connection at most the acquire timeout; a late one goes back', async () => {
+    const { kx, pool } = await open('test-bounded-mysql', { pool: { acquireTimeoutMs: 50 } });
+    const error = await testTool.rejectionOf(kx.native.raw('select 1'));
+    assert.ok(error instanceof SqlTimeoutError);
+    testMatch.like(error.params, { op: 'acquire', acquireTimeoutMs: 50 });
+    const late = new BoundedConnection();
+    pool.waiting[0]?.(late);
+    await testTool.settle(10);
+    assert.equal(late.isReleased, true);
+  });
+
+  test('[2.8.2] on mysql2, a statement gets the statement timeout; one that timed out ends its connection', async () => {
+    const { kx, pool } = await open('test-bounded-mysql', { statementTimeoutMs: 1234 });
+    pool.isFree = true;
+    await assert.rejects(kx.native.raw('select sleep(10)'));
+    const [connection] = pool.connections;
+    testMatch.same(connection?.timeouts, [1234]);
+    assert.equal(connection?.isDestroyed, true);
+    assert.equal(connection.isReleased, false);
+  });
+
+  test('[2.8.3] on oracledb, each connection gets the statement timeout as its callTimeout', async () => {
+    const { kx, pool } = await open('test-bounded-oracle', { statementTimeoutMs: 4321 });
+    pool.isFree = true;
+    const client = kx.native.client as { acquireConnection(): Promise<BoundedConnection> };
+    const connection = await client.acquireConnection();
+    assert.equal(connection.callTimeout, 4321);
+    assert.equal(pool.connections[0], connection);
   });
 });

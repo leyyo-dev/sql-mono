@@ -1,3 +1,4 @@
+import { promisify } from 'node:util';
 import {
   SqlLayerTypeRegistry,
   type SqlBase,
@@ -12,6 +13,8 @@ import {
   PostgresDialect,
   type Dialect,
   type MysqlPool,
+  type MysqlPoolConnection,
+  type MysqlQueryResult,
   type PostgresPool,
 } from 'kysely';
 import { SqliteLeaseDialect } from './sqlite-lease.ts';
@@ -62,12 +65,106 @@ function keptPostgresPool(pool: PostgresPool): PostgresPool {
   };
 }
 
-/** The callback pool under a `mysql2/promise` pool, which Kysely may use but never end. */
-function keptMysqlPool(promisePool: { readonly pool: MysqlPool }): MysqlPool {
-  const pool = promisePool.pool;
+/** The code of mysql2 for a statement that ran past its own `timeout`. */
+const STATEMENT_TIMEOUT = 'PROTOCOL_SEQUENCE_TIMEOUT';
+
+/** A raw query of mysql2 as `MysqlPoolConnection` calls it, with the options form. */
+type MysqlQuery = (
+  options: { readonly sql: string; readonly timeout?: number },
+  parameters: unknown,
+  callback?: (error: unknown, result: MysqlQueryResult) => void,
+) => ReturnType<MysqlPoolConnection['query']>;
+
+/**
+ * A connection of the mysql2 pool as Kysely gets it, whose statements run within the statement
+ * limit of the SQL connection (mysql2's `timeout`). mysql2 only rejects a statement past it: the
+ * statement still runs and every later command of the connection would wait behind it, so the
+ * connection is destroyed then; its later commands (a rollback) fail at once and its release does
+ * nothing. A stream runs without the limit, which would count the time its reader takes.
+ */
+class SqlKyselyMysqlConnection implements MysqlPoolConnection {
+  private readonly _raw: MysqlPoolConnection;
+  private readonly _timeoutMs: number;
+
+  /** Takes the connection of the pool and the statement limit (`0`: none). */
+  constructor(raw: MysqlPoolConnection, timeoutMs: number) {
+    this._raw = raw;
+    this._timeoutMs = timeoutMs;
+  }
+
+  get config(): object {
+    return this._raw.config;
+  }
+
+  get threadId(): number {
+    return this._raw.threadId;
+  }
+
+  connect(callback?: (error: unknown) => void): void {
+    this._raw.connect(callback);
+  }
+
+  destroy(): void {
+    this._raw.destroy();
+  }
+
+  release(): void {
+    this._raw.release();
+  }
+
+  query(
+    sql: string,
+    parameters: unknown,
+    callback?: (error: unknown, result: MysqlQueryResult) => void,
+  ): ReturnType<MysqlPoolConnection['query']> {
+    if (callback === undefined || this._timeoutMs <= 0) {
+      return this._raw.query(sql, parameters, callback);
+    }
+    const query = this._raw.query.bind(this._raw) as unknown as MysqlQuery;
+    return query({ sql, timeout: this._timeoutMs }, parameters, (error, result) => {
+      if (typeof error === 'object' && error !== null && 'code' in error) {
+        if (error.code === STATEMENT_TIMEOUT) {
+          this._raw.destroy();
+        }
+      }
+      callback(error, result);
+    });
+  }
+}
+
+/**
+ * The callback pool under a `mysql2/promise` pool, which Kysely may use but never end. A
+ * connection is waited for at most the acquire timeout of the SQL connection (mysql2's pool would
+ * queue the caller forever), and its statements run within its statement timeout.
+ */
+function keptMysqlPool(database: SqlBase): MysqlPool {
+  const pool = (database.native as { readonly pool: MysqlPool }).pool;
+  const limits = database.$leyyo;
+  const timeoutMs = limits.statementTimeoutMs();
+  // One wrapper per connection of the pool, so Kysely keeps its own per connection.
+  const wrapped = new WeakMap<MysqlPoolConnection, SqlKyselyMysqlConnection>();
+  const getConnection = promisify(pool.getConnection.bind(pool));
   return {
     getConnection: (callback) => {
-      pool.getConnection(callback);
+      const acquiring = getConnection();
+      limits
+        .acquire(acquiring, (connection) => {
+          connection.release();
+        })
+        .then(
+          (connection) => {
+            let bounded = wrapped.get(connection);
+            if (bounded === undefined) {
+              bounded = new SqlKyselyMysqlConnection(connection, timeoutMs);
+              wrapped.set(connection, bounded);
+            }
+            callback(undefined, bounded);
+          },
+          (e: unknown) => {
+            // Kysely reads only the error then.
+            callback(e, undefined as unknown as MysqlPoolConnection);
+          },
+        );
     },
     end: (callback) => {
       callback(undefined);
@@ -86,8 +183,7 @@ sqlKyselyTypes.register('mysql', {
   config: 'leyyo.sql.mysql.SqlMysqlConfig',
   packageName: '@leyyo/sql-mysql',
   load: async () => (await import('@leyyo/sql-mysql')).SqlMysql,
-  dialectOf: (database) =>
-    new MysqlDialect({ pool: keptMysqlPool(database.native as { pool: MysqlPool }) }),
+  dialectOf: (database) => new MysqlDialect({ pool: keptMysqlPool(database) }),
 });
 sqlKyselyTypes.register('sqlite', {
   config: 'leyyo.sql.sqlite.SqlSqliteConfig',

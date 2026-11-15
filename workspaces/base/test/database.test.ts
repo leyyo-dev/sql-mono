@@ -505,3 +505,37 @@ describe('[3.9] streams whose reader stops', () => {
     }
   });
 });
+
+describe('[3.10] connect in flight', () => {
+  /** A connection whose `open` waits until `release` is called. */
+  const gated = (): { db: FakeDatabase; release: () => void } => {
+    const db = FakeDatabase.create().configure(FILE).attach();
+    let release = (): void => undefined;
+    db.openGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { db, release };
+  };
+
+  test('[3.10.1] a second connect while one runs waits for it and opens no second client', async () => {
+    const { db, release } = gated();
+    const first = db.connect();
+    const second = db.connect();
+    release();
+    await Promise.all([first, second]);
+    assert.equal(db.clients.length, 1);
+    assert.equal(db.native, db.clients[0]);
+  });
+
+  test('[3.10.2] a close during a connect closes the client that connect opened', async () => {
+    const { db, release } = gated();
+    const connecting = db.connect();
+    const closing = db.close();
+    release();
+    await connecting;
+    await closing;
+    assert.equal(db.clients.length, 1);
+    assert.equal(db.clients[0]?.isClosed, true);
+    assert.equal(db.isConnected, false);
+  });
+});

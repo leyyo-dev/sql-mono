@@ -2,7 +2,7 @@ import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { Injectable, logger } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { SqlRaisedError, sqls } from '@leyyo/sql';
+import { SqlRaisedError, SqlTimeoutError, sqls, type SqlServerOptions } from '@leyyo/sql';
 import {
   InjectKysely,
   kyselies,
@@ -12,7 +12,7 @@ import {
   sqlKyselyTypes,
   type SqlKyselyType,
 } from '@leyyo/sql-kysely';
-import { SqlMysql } from '@leyyo/sql-mysql';
+import { mysql, SqlMysql } from '@leyyo/sql-mysql';
 import { SqlPostgres } from '@leyyo/sql-postgres';
 import { SqlSqlite } from '@leyyo/sql-sqlite';
 
@@ -332,5 +332,122 @@ describe('[2.5] configure and named', () => {
       ['main', 'cache'],
     );
     await new SqlKyselyHost().close();
+  });
+});
+
+describe('[2.6] time limits on a MySQL pool (dsr.10.3)', () => {
+  /** A connection of the fake pool; like mysql2, a statement past its `timeout` only rejects. */
+  class FakeConnection {
+    readonly config = {};
+    readonly threadId = 1;
+    isReleased = false;
+    isDestroyed = false;
+    readonly timeouts: unknown[] = [];
+
+    query(
+      options: string | { readonly sql: string; readonly timeout?: number },
+      _parameters: unknown,
+      callback?: (e: unknown, result?: unknown) => void,
+    ): void {
+      this.timeouts.push(typeof options === 'string' ? undefined : options.timeout);
+      callback?.(
+        Object.assign(new Error('Query inactivity timeout'), {
+          code: 'PROTOCOL_SEQUENCE_TIMEOUT',
+        }),
+      );
+    }
+
+    connect(): void {
+      // Pool connections are connected already.
+    }
+
+    release(): void {
+      this.isReleased = true;
+    }
+
+    destroy(): void {
+      this.isDestroyed = true;
+    }
+  }
+
+  /** A fake mysql2 promise pool whose callback pool answers only when told (`isFree`). */
+  const fakePool = (): {
+    promisePool: unknown;
+    connections: FakeConnection[];
+    waiting: ((connection: FakeConnection) => void)[];
+    free: () => void;
+  } => {
+    const connections: FakeConnection[] = [];
+    const waiting: ((connection: FakeConnection) => void)[] = [];
+    const state = { isFree: false };
+    const pool = {
+      getConnection: (callback: (e: unknown, connection: FakeConnection) => void): void => {
+        const give = (connection: FakeConnection): void => {
+          connections.push(connection);
+          callback(null, connection);
+        };
+        if (state.isFree) {
+          give(new FakeConnection());
+        } else {
+          waiting.push(give);
+        }
+      },
+    };
+    const promisePool = {
+      pool,
+      query: () => Promise.resolve([[], []]),
+      end: () => Promise.resolve(),
+    };
+    return {
+      promisePool,
+      connections,
+      waiting,
+      free: () => {
+        state.isFree = true;
+      },
+    };
+  };
+
+  const OPTIONS: SqlServerOptions = { host: 'fake', database: 'x', user: 'x' };
+
+  /** A Kysely on an attached MySQL connection over the fake pool. */
+  const open = async (
+    more: Partial<SqlServerOptions>,
+  ): Promise<{ item: SqlKysely<Database>; fake: ReturnType<typeof fakePool> }> => {
+    const fake = fakePool();
+    vi.spyOn(mysql, 'createPool').mockReturnValue(
+      fake.promisePool as ReturnType<typeof mysql.createPool>,
+    );
+    const options = { ...OPTIONS, ...more };
+    await SqlMysql.create().configure(options).attach().connect();
+    const item = SqlKysely.create().configure('mysql', options).attach() as SqlKysely<Database>;
+    await new SqlKyselyHost().resolve();
+    return { item, fake };
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  test('[2.6.1] a statement waits for a connection at most the acquire timeout; a late one goes back', async () => {
+    const { item, fake } = await open({ pool: { acquireTimeoutMs: 50 } });
+    const error = await testTool.rejectionOf(
+      item.native.selectFrom('kysely_note').selectAll().execute(),
+    );
+    assert.ok(error instanceof SqlTimeoutError);
+    testMatch.like(error.params, { op: 'acquire', acquireTimeoutMs: 50 });
+    const late = new FakeConnection();
+    fake.waiting[0]?.(late);
+    await testTool.settle(10);
+    assert.equal(late.isReleased, true);
+  });
+
+  test('[2.6.2] a statement gets the statement timeout; one that timed out ends its connection', async () => {
+    const { item, fake } = await open({ statementTimeoutMs: 1234 });
+    fake.free();
+    await assert.rejects(item.native.selectFrom('kysely_note').selectAll().execute());
+    const [connection] = fake.connections;
+    testMatch.same(connection?.timeouts, [1234]);
+    assert.equal(connection?.isDestroyed, true);
   });
 });

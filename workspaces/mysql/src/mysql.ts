@@ -90,6 +90,9 @@ const ERRNOS: Readonly<Record<number, SqlErrorClass>> = {
 /** The code of mysql2 for a connection that broke; the socket codes are the base's. */
 const CONNECTION_LOST = 'PROTOCOL_CONNECTION_LOST';
 
+/** The code of mysql2 for a statement that ran past its own `timeout`. */
+const STATEMENT_TIMEOUT = 'PROTOCOL_SEQUENCE_TIMEOUT';
+
 /** Where MySQL names the constraint in its message. */
 const CONSTRAINT_MESSAGES = [
   /for key '(?:[^'.]+\.)?([^']+)'/, // Duplicate entry 'x' for key 't.uq_name'
@@ -133,9 +136,9 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
 
   protected async open(options: SqlMysqlOptions): Promise<Pool> {
     // 5 min by default, a ceiling; `0` turns it off.
-    const timeoutMs = options.statementTimeoutMs ?? SQL_TIMEOUT_DEFAULTS.statementMs;
+    const timeoutMs = this.statementTimeoutOf(options);
     this._timeoutMs = timeoutMs > 0 ? timeoutMs : undefined;
-    this._acquireTimeoutMs = options.pool?.acquireTimeoutMs ?? SQL_TIMEOUT_DEFAULTS.acquireMs;
+    this._acquireTimeoutMs = this.acquireTimeoutOf(options);
     const pool = mysql.createPool(this._configOf(options));
     try {
       await pool.query('SELECT 1');
@@ -150,15 +153,24 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
     await native.end();
   }
 
-  /** One statement on a connection of the pool, taken within the acquire timeout. */
+  /**
+   * One statement on a connection of the pool, taken within the acquire timeout. A statement that
+   * timed out ends its connection (`_query`), which never goes back to the pool.
+   */
   protected async run<R>(native: Pool, sql: string, params?: SqlParams): Promise<SqlResult<R>> {
     const connection = await this._connectionOf(native);
+    let result: SqlResult<R>;
     try {
-      return await this._query<R>(connection, sql, params);
-    } finally {
-      // As mysql2's pool.query does; a connection that broke leaves the pool by itself.
-      connection.release();
+      result = await this._query<R>(connection, sql, params);
+    } catch (e) {
+      if (!this._isTimedOut(e)) {
+        // As mysql2's pool.query does; a connection that broke leaves the pool by itself.
+        connection.release();
+      }
+      throw e;
     }
+    connection.release();
+    return result;
   }
 
   /**
@@ -183,11 +195,13 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
     const connection = await this._connectionOf(native);
     try {
       if (options.isolation !== undefined) {
-        await connection.query(
+        await this._query(
+          connection,
           `SET TRANSACTION ISOLATION LEVEL ${SQL_ISOLATION_LEVELS[options.isolation]}`,
         );
       }
-      await connection.query(
+      await this._query(
+        connection,
         options.isReadOnly === undefined
           ? 'START TRANSACTION'
           : `START TRANSACTION ${options.isReadOnly ? 'READ ONLY' : 'READ WRITE'}`,
@@ -196,15 +210,31 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
       connection.destroy();
       throw e;
     }
+    // Set when a statement timed out: `_query` ended the connection, so the server rolls the
+    // transaction back by itself, and a ROLLBACK would only queue behind the running statement.
+    const state = { isEnded: false };
+    const query = async <R>(sql: string, params?: SqlParams): Promise<SqlResult<R>> => {
+      try {
+        return await this._query<R>(connection, sql, params);
+      } catch (e) {
+        if (this._isTimedOut(e)) {
+          state.isEnded = true;
+        }
+        throw e;
+      }
+    };
     return {
-      run: (sql, params) => this._query(connection, sql, params),
+      run: (sql, params) => query(sql, params),
       commit: async () => {
-        await connection.commit();
+        await query('COMMIT');
         connection.release();
       },
       rollback: async () => {
+        if (state.isEnded) {
+          return;
+        }
         try {
-          await connection.rollback();
+          await query('ROLLBACK');
           connection.release();
         } catch (e) {
           // A connection whose rollback failed is not given to another caller.
@@ -256,7 +286,13 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
     }
   }
 
-  /** One statement on a connection of the pool. */
+  /**
+   * One statement on a connection of the pool, within the statement timeout. mysql2's `timeout`
+   * only rejects the call: the statement keeps running on the server and stays the connection's
+   * current command, so every later command of the connection (the next caller's statement, a
+   * ROLLBACK) would queue behind it with no limit. A connection whose statement timed out is
+   * therefore ended here, never given back to the pool.
+   */
   private async _query<R>(
     native: PoolConnection,
     sql: string,
@@ -266,9 +302,17 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
       sql,
       ...(this._timeoutMs === undefined ? {} : { timeout: this._timeoutMs }),
     };
-    const [result] = await (params === undefined
-      ? native.query(options)
-      : native.query(options, params as unknown[]));
+    let result: Awaited<ReturnType<PoolConnection['query']>>[0];
+    try {
+      [result] = await (params === undefined
+        ? native.query(options)
+        : native.query(options, params as unknown[]));
+    } catch (e) {
+      if (this._isTimedOut(e)) {
+        native.destroy();
+      }
+      throw e;
+    }
     if (Array.isArray(result)) {
       return { rows: result as R[], affected: 0 };
     }
@@ -280,15 +324,20 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
     if (typeof errno === 'number' && ERRNOS[errno] !== undefined) {
       return ERRNOS[errno];
     }
-    const code = this.fieldOf(e, 'code');
-    if (code === 'PROTOCOL_SEQUENCE_TIMEOUT') {
+    if (this._isTimedOut(e)) {
       // mysql2's own `timeout` of a statement
       return SqlTimeoutError;
     }
+    const code = this.fieldOf(e, 'code');
     if (this.isNetworkCode(code) || code === CONNECTION_LOST) {
       return SqlUnavailableError;
     }
     return undefined;
+  }
+
+  /** Whether `e` is mysql2's error of a statement that ran past its `timeout`. */
+  private _isTimedOut(e: unknown): boolean {
+    return this.fieldOf(e, 'code') === STATEMENT_TIMEOUT;
   }
 
   protected override constraintOf(e: unknown): string | undefined {

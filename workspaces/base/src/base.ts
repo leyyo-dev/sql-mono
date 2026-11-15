@@ -136,6 +136,20 @@ export interface SqlBaseLeyyo<O> {
    * before the connection opens.
    */
   setHooks(own: HookSet<SqlHook>): void;
+  /**
+   * How long a statement may run: `statementTimeoutMs` of the options,
+   * `SQL_TIMEOUT_DEFAULTS.statementMs` without it; `0` when it is turned off. A layer that runs
+   * statements on the connection's pool itself (a knex, a Kysely) bounds them with it.
+   */
+  statementTimeoutMs(): number;
+  /**
+   * Waits for a connection of the pool at most `pool.acquireTimeoutMs` of the options
+   * (`SQL_TIMEOUT_DEFAULTS.acquireMs` without it, `0`: as long as it takes); a connection that
+   * comes after the wait gave up goes back at once with `giveBack`. For a layer that takes
+   * connections of the connection's pool itself.
+   * @throws {SqlTimeoutError} when no connection was free in time.
+   */
+  acquire<T>(acquiring: Promise<T>, giveBack: (connection: T) => void): Promise<T>;
 }
 
 /**
@@ -180,6 +194,7 @@ export abstract class SqlBase<
   private _leyyo: SqlBaseLeyyo<O> | undefined;
   private _openedAt: number | undefined;
   private _ownHooks: HookSet<SqlHook> | undefined;
+  private _connecting: Promise<void> | undefined;
 
   /**
    * Takes the driver, the name, where the settings come from and what `.native(...)` gave.
@@ -218,6 +233,9 @@ export abstract class SqlBase<
       setHooks: (own) => {
         this._ownHooks = own;
       },
+      statementTimeoutMs: () => this.statementTimeoutOf(this._options()),
+      acquire: (acquiring, giveBack) =>
+        this.acquireWithin(acquiring, this.acquireTimeoutOf(this._options()), giveBack),
     };
     return this._leyyo;
   }
@@ -254,13 +272,31 @@ export abstract class SqlBase<
    * source.
    * @throws {ConfigLoadError} when the section's values are missing or wrong,
    * {DeveloperError} `leyyo.sql.wrong-config` when the reference names another section,
-   * {SqlUnavailableError} and the other error classes, mapped from the library's error.
+   * {SqlUnavailableError} and the other error classes, mapped from the library's error. A second
+   * call while one is in flight waits for that one, so only one client is ever opened.
    */
   async connect(): Promise<void> {
     if (this._native !== undefined) {
       return;
     }
+    if (this._connecting !== undefined) {
+      return this._connecting;
+    }
+    // A missing or wrong config is the config's error, never one of the database.
     const options = this._options();
+    const connecting = this._open(options);
+    this._connecting = connecting;
+    try {
+      await connecting;
+    } finally {
+      if (this._connecting === connecting) {
+        this._connecting = undefined;
+      }
+    }
+  }
+
+  /** Opens the client, then tells the hooks; `connect` keeps it in flight. */
+  private async _open(options: O): Promise<void> {
     try {
       this._native = await this.open(options);
     } catch (e) {
@@ -281,10 +317,15 @@ export abstract class SqlBase<
 
   /**
    * Closes the connection; the lifecycle calls it at shutdown. Does nothing when it is closed. The
-   * same hooks as at `connect` are told (`closed`), without waiting for them.
+   * same hooks as at `connect` are told (`closed`), without waiting for them. An open still in
+   * flight is waited for and its client closed, so none is left behind.
    * @throws {SqlDatabaseError} and the other error classes, mapped from the library's error.
    */
   async close(): Promise<void> {
+    if (this._connecting !== undefined) {
+      // Its failure belongs to the caller of `connect`; there is nothing to close then.
+      await this._connecting.catch(() => undefined);
+    }
     const native = this._native;
     if (native === undefined) {
       return;
@@ -341,6 +382,25 @@ export abstract class SqlBase<
   protected streamIdleTimeoutOf(options: O): number {
     const given = (options as { readonly streamIdleTimeoutMs?: unknown }).streamIdleTimeoutMs;
     return typeof given === 'number' ? given : SQL_TIMEOUT_DEFAULTS.streamIdleMs;
+  }
+
+  /**
+   * How long a statement of the connection may run: `statementTimeoutMs` of the options,
+   * `SQL_TIMEOUT_DEFAULTS.statementMs` without it; `0` turns it off.
+   */
+  protected statementTimeoutOf(options: O): number {
+    const given = (options as { readonly statementTimeoutMs?: unknown }).statementTimeoutMs;
+    return typeof given === 'number' ? given : SQL_TIMEOUT_DEFAULTS.statementMs;
+  }
+
+  /**
+   * How long a caller waits for a free connection of the pool: `pool.acquireTimeoutMs` of the
+   * options, `SQL_TIMEOUT_DEFAULTS.acquireMs` without it; `0` turns it off.
+   */
+  protected acquireTimeoutOf(options: O): number {
+    const pool = (options as { readonly pool?: { readonly acquireTimeoutMs?: unknown } }).pool;
+    const given = pool?.acquireTimeoutMs;
+    return typeof given === 'number' ? given : SQL_TIMEOUT_DEFAULTS.acquireMs;
   }
 
   /**

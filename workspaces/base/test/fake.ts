@@ -86,6 +86,10 @@ export class FakeDatabase extends SqlBase<FakeClient, SqlFileOptions> {
   streamed: unknown[] | undefined;
   /** The streams that hold the client now. */
   held = 0;
+  /** When set, `open` waits for it before it gives the client. */
+  openGate: Promise<void> | undefined;
+  /** The clients `open` gave, in order. */
+  readonly clients: FakeClient[] = [];
 
   static create(name?: string): FakeSetup {
     return new SqlSetup<FakeDatabase, SqlFileOptions, SqlFileOptions, FakeNative>(
@@ -104,12 +108,15 @@ export class FakeDatabase extends SqlBase<FakeClient, SqlFileOptions> {
     this.library = library;
   }
 
-  protected open(options: SqlFileOptions): Promise<FakeClient> {
+  protected async open(options: SqlFileOptions): Promise<FakeClient> {
     if (this.failOpen !== undefined) {
-      return Promise.reject(this.failOpen);
+      throw this.failOpen;
     }
+    await this.openGate;
     this.opened = options;
-    return Promise.resolve({ calls: [], isClosed: false });
+    const client: FakeClient = { calls: [], isClosed: false };
+    this.clients.push(client);
+    return client;
   }
 
   protected shut(native: FakeClient): Promise<void> {

@@ -1,18 +1,35 @@
 import { Config, Field, Host, Port, Sealed, Secret } from '@leyyo/core';
-import { SqlPoolConfig, type SqlServerOptions } from '@leyyo/sql';
+import { SqlPoolConfig, type SqlServerOptions, sqlLimits } from '@leyyo/sql';
 
 /** The FQN of `SqlMysqlConfig`, its token in `.configure(...)`. */
 export const SQL_MYSQL_CONFIG = 'leyyo.sql.mysql.SqlMysqlConfig';
 
+/**
+ * How long stopping a timed-out statement on the server may take by default
+ * (`killTimeoutMs`): 5 s for the connect of its own connection and 5 s for its `KILL QUERY`.
+ */
+export const SQL_MYSQL_KILL_TIMEOUT_DEFAULT_MS = 5_000;
+
 /** The options of a MySQL connection. */
-export type SqlMysqlOptions = SqlServerOptions;
+export type SqlMysqlOptions = SqlServerOptions & {
+  /**
+   * How long stopping a timed-out statement on the server (`killQuery`) may take, for the connect
+   * of its own connection and for its `KILL QUERY` each; `SQL_MYSQL_KILL_TIMEOUT_DEFAULT_MS` (5 s)
+   * when missing, `0` waits as long as they take.
+   */
+  readonly killTimeoutMs?: number | undefined;
+};
 
 /**
  * The config of a MySQL connection, `SQL_MYSQL_*`, read only when a connection uses it
  * (`.configure(SQL_MYSQL_CONFIG)`). mysql2 reads no environment variable of its own, so there are
  * no aliases.
  */
-@Config(SQL_MYSQL_CONFIG, { prefix: 'SQL_MYSQL', onDemand: true })
+@Config(SQL_MYSQL_CONFIG, {
+  prefix: 'SQL_MYSQL',
+  onDemand: true,
+  validate: (values) => sqlLimits.check(values),
+})
 export class SqlMysqlConfig implements SqlMysqlOptions {
   /** `SQL_MYSQL_HOST`. */
   @Field('text') @Host() @Sealed() host!: string;
@@ -32,6 +49,8 @@ export class SqlMysqlConfig implements SqlMysqlOptions {
   @Field('integer') statementTimeoutMs = 300000;
   /** `SQL_MYSQL_STREAM_IDLE_TIMEOUT_MS`: 60 s without a read ends a stream; `0` turns it off. */
   @Field('integer') streamIdleTimeoutMs = 60000;
+  /** `SQL_MYSQL_KILL_TIMEOUT_MS`: 5 s for stopping a timed-out statement; `0` turns it off. */
+  @Field('integer') killTimeoutMs = SQL_MYSQL_KILL_TIMEOUT_DEFAULT_MS;
   /** `SQL_MYSQL_SSL`. */
   @Field('boolean | undefined') @Sealed() ssl: boolean | undefined;
 }

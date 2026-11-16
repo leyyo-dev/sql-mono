@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, test } from 'vitest';
+import { afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { config, envSource, registry, Sealed } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
@@ -17,7 +17,14 @@ import {
   type SqlServerOptions,
 } from '@leyyo/sql';
 import { sqlSuite } from '@leyyo/sql/testing';
-import { mssql, SQL_MSSQL_CONFIG, SqlMssql, SqlMssqlConfig } from '@leyyo/sql-mssql';
+import {
+  mssql,
+  SQL_MSSQL_CANCEL_TIMEOUT_DEFAULT_MS,
+  SQL_MSSQL_CONFIG,
+  SqlMssql,
+  SqlMssqlConfig,
+  type SqlMssqlOptions,
+} from '@leyyo/sql-mssql';
 
 // Runs against a real server when SQL_MSSQL_HOST is set, with the other SQL_MSSQL_* keys of its
 // config; skipped otherwise.
@@ -235,6 +242,51 @@ describe('[3.2] timeouts', () => {
     );
     assert.ok(db.mapError(busy) instanceof SqlTimeoutError);
   });
+
+  test('[3.2.3] the config bounds stopping a timed-out statement on the server at 5 s (SQL_MSSQL_CANCEL_TIMEOUT_MS)', () => {
+    const base = { SQL_MSSQL_HOST: 'db', SQL_MSSQL_DATABASE: 'x', SQL_MSSQL_USER: 'x' };
+    config.load({ sources: [testTool.source(base, 'env')] });
+    assert.equal(config.get(SqlMssqlConfig).cancelTimeoutMs, SQL_MSSQL_CANCEL_TIMEOUT_DEFAULT_MS);
+    assert.equal(SQL_MSSQL_CANCEL_TIMEOUT_DEFAULT_MS, 5000);
+    config.$testReset();
+    config.load({
+      sources: [testTool.source({ ...base, SQL_MSSQL_CANCEL_TIMEOUT_MS: '0' }, 'env')],
+    });
+    assert.equal(config.get(SqlMssqlConfig).cancelTimeoutMs, 0);
+  });
+
+  test("[3.2.4] cancelTimeoutMs is tedious's cancelTimeout of every connection: 5 s by default, 0 for no limit, .native(...) kept without it", async () => {
+    // No server: the driver awaits connect and keeps the pool it built.
+    vi.spyOn(mssql.ConnectionPool.prototype, 'connect').mockResolvedValue(undefined);
+    vi.spyOn(mssql.ConnectionPool.prototype, 'close').mockResolvedValue(undefined);
+    try {
+      const cancelOf = async (
+        name: string,
+        more: Partial<SqlMssqlOptions>,
+        own: { options?: { cancelTimeout: number } } = {},
+      ): Promise<unknown> => {
+        const db = SqlMssql.create(name)
+          .configure({ ...SQL, ...more })
+          .native(own)
+          .attach();
+        await db.connect();
+        // mssql keeps the config it was built with; its type does not name it.
+        const pool = db.native as unknown as {
+          readonly config: { options: { cancelTimeout?: unknown } };
+        };
+        return pool.config.options.cancelTimeout;
+      };
+      assert.equal(await cancelOf('mssql-cancel-default', {}), 5000);
+      assert.equal(await cancelOf('mssql-cancel-given', { cancelTimeoutMs: 1234 }), 1234);
+      assert.equal(await cancelOf('mssql-cancel-off', { cancelTimeoutMs: 0 }), 0);
+      assert.equal(
+        await cancelOf('mssql-cancel-native', {}, { options: { cancelTimeout: 777 } }),
+        777,
+      );
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
 });
 
 describe.skipIf(!isSet)('[5] MSSQL timeouts and transactions', () => {
@@ -334,5 +386,87 @@ describe.skipIf(!isSet)('[5] MSSQL timeouts and transactions', () => {
         await db.close();
       }
     });
+  });
+
+  describe('[5.4] a statement past its timeout', () => {
+    /** The requests of other sessions that still run a statement holding `marker`. */
+    const runningOf = async (db: SqlMssql, marker: string): Promise<number> => {
+      const { rows } = await db.execute<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM sys.dm_exec_requests r CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) t WHERE r.session_id <> @@SPID AND t.text LIKE @marker',
+        { marker: `%${marker}%` },
+      );
+      return rows[0]?.n ?? -1;
+    };
+
+    test('[5.4.1] is stopped on the server, alone and in a transaction, and its connection serves again', async () => {
+      const db = await open({ statementTimeoutMs: 500, pool: { max: 2, acquireTimeoutMs: 3000 } });
+      try {
+        const marker = `leyyo-cancel-${String(Date.now())}`;
+        const startedAt = Date.now();
+        await assert.rejects(
+          db.execute(`/* ${marker} */ WAITFOR DELAY '00:00:10'`),
+          SqlTimeoutError,
+        );
+        await assert.rejects(
+          db.transaction((tx) => tx.execute(`/* ${marker} */ WAITFOR DELAY '00:00:10'`)),
+          SqlTimeoutError,
+        );
+        assert.ok(Date.now() - startedAt < 5000);
+        assert.equal(await runningOf(db, marker), 0);
+        const { rows } = await db.execute<{ n: number }>('SELECT 1 AS n');
+        testMatch.same(rows, [{ n: 1 }]);
+      } finally {
+        await db.close();
+      }
+    });
+  });
+});
+
+describe('[3.3] settings out of range', () => {
+  afterEach(() => {
+    sqls.$testReset();
+    config.$testReset();
+  });
+
+  test('[3.3.1] a time outside 0..2147483647 ms, a fraction or a negative count is refused in the options and at the config load', () => {
+    for (const options of [
+      { statementTimeoutMs: -1 },
+      { statementTimeoutMs: 2_147_483_648 },
+      { connectTimeoutMs: 1.5 },
+      { streamIdleTimeoutMs: Number.NaN },
+      { pool: { acquireTimeoutMs: Number.POSITIVE_INFINITY } },
+      { pool: { max: -1 } },
+      { pool: { min: 5, max: 2 } },
+    ]) {
+      assert.throws(
+        () =>
+          SqlMssql.create('bad')
+            .configure({ ...SQL, ...options })
+            .attach(),
+        testMatch.error({ code: 'leyyo.sql.invalid-options' }),
+        JSON.stringify(options),
+      );
+      sqls.$testReset();
+    }
+    assert.ok(
+      SqlMssql.create('edge')
+        .configure({
+          ...SQL,
+          ...{ statementTimeoutMs: 0, connectTimeoutMs: 2_147_483_647, pool: { min: 1, max: 1 } },
+        })
+        .attach(),
+    );
+    config.load({
+      sources: [
+        testTool.source(
+          {
+            ...{ SQL_MSSQL_HOST: 'db', SQL_MSSQL_DATABASE: 'x', SQL_MSSQL_USER: 'x' },
+            SQL_MSSQL_STATEMENT_TIMEOUT_MS: '2147483648',
+          },
+          'env',
+        ),
+      ],
+    });
+    assert.throws(() => config.get(SqlMssqlConfig));
   });
 });

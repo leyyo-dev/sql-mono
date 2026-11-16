@@ -2,11 +2,13 @@ import {
   BaseError,
   connections,
   DeveloperError,
+  networkErrors,
   sourceHookTool,
   sourceSettings,
   type HookSet,
   type SourceSettings,
 } from '@leyyo/core';
+import { retryTool, type RetryOptions } from '@leyyo/util-retry';
 import type { SqlErrorClass } from './errors.ts';
 import { SqlDatabaseError } from './errors/sql-database.error.ts';
 import { SqlDeadlockError } from './errors/sql-deadlock.error.ts';
@@ -16,19 +18,10 @@ import { SqlRaisedError } from './errors/sql-raised.error.ts';
 import { SqlTimeoutError } from './errors/sql-timeout.error.ts';
 import { SqlUnavailableError } from './errors/sql-unavailable.error.ts';
 import { SQL_TIMEOUT_DEFAULTS } from './timeouts.ts';
+import { sqlLimits } from './limits.ts';
 import type { SqlIsolation } from './sql-isolation.ts';
 import { sqlHooks, type SqlHook } from './hooks.ts';
 import { sqlMetrics, type SqlQueryResult } from './metrics.ts';
-
-/** Error codes of Node.js sockets that could not connect or broke. */
-const NETWORK_CODES: ReadonlySet<string> = new Set([
-  'ECONNREFUSED',
-  'ECONNRESET',
-  'ENOTFOUND',
-  'EHOSTUNREACH',
-  'ETIMEDOUT',
-  'EPIPE',
-]);
 
 /**
  * The isolation levels as the SQL standard writes them (`SET TRANSACTION ISOLATION LEVEL ...`);
@@ -93,7 +86,24 @@ export interface SqlTransactionOptions {
    * work must then do no more than its statements, since it may run more than once.
    */
   readonly retries?: number;
+  /**
+   * Ends the waits between the runs after a conflict: the tries stop and the last
+   * `SqlDeadlockError` is thrown; a signal aborted before the first run throws its `reason`. A
+   * run that has started is never cut.
+   */
+  readonly signal?: AbortSignal | undefined;
 }
+
+/**
+ * The waits between the runs of a transaction after a conflict: 50, 100, 200 ... ms, at most 1 s,
+ * each spread by ±20 % so that transactions that failed together do not run again together.
+ */
+const TRANSACTION_RETRY: Omit<RetryOptions, 'times'> = {
+  delayMs: 50,
+  maxDelayMs: 1000,
+  isBackoff: true,
+  jitter: 0.2,
+};
 
 /**
  * A transaction as a driver runs it.
@@ -220,6 +230,10 @@ export abstract class SqlBase<
     this.name = given;
     this._settings = settings;
     this._libraryGiven = library;
+    // Options given in code are checked at attach; a config section checks itself at its load.
+    if ('options' in settings) {
+      sqlLimits.check(settings.options);
+    }
   }
 
   /**
@@ -503,7 +517,8 @@ export abstract class SqlBase<
    * Runs `work` in a transaction on one connection of the pool: its statements (`tx.execute`,
    * `tx.stream`, `tx.batch`) are committed when it ends, rolled back when it throws, which
    * `transaction` throws again as it is (an error of the work's own code is never mapped). A conflict with another transaction (`SqlDeadlockError`) runs
-   * the whole work again, `retries` times, after 50, 100, 200... ms.
+   * the whole work again, `retries` times, after 50, 100, 200... ms (at most 1 s, ±20 %), through
+   * `retryTool` of `@leyyo/util-retry`; `signal` ends the waits.
    * @throws {SqlUnavailableError} when the connection is not open, and the other error classes,
    * mapped from the library's error.
    * @throws {DeveloperError} `leyyo.sql.transaction-ended` for a statement after the work ended,
@@ -513,17 +528,12 @@ export abstract class SqlBase<
     work: (tx: SqlTransaction) => Promise<T>,
     options: SqlTransactionOptions = {},
   ): Promise<T> {
-    const retries = options.retries ?? this.transactionRetries;
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return await this._transactionOnce(work, options);
-      } catch (e) {
-        if (!(e instanceof SqlDeadlockError) || attempt >= retries) {
-          throw e;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 50 * 2 ** attempt));
-      }
-    }
+    return retryTool.run(() => this._transactionOnce(work, options), {
+      ...TRANSACTION_RETRY,
+      times: options.retries ?? this.transactionRetries,
+      isRetryable: (e) => e instanceof SqlDeadlockError,
+      signal: options.signal,
+    });
   }
 
   /**
@@ -767,9 +777,12 @@ export abstract class SqlBase<
       : undefined;
   }
 
-  /** Whether `code` is an error code of a Node.js socket that could not connect or broke. */
+  /**
+   * Whether `code` is an error code of a Node.js socket that could not connect or broke: one of
+   * `networkErrors.codes` of `@leyyo/core`, the one table of leyyo.
+   */
   protected isNetworkCode(code: unknown): boolean {
-    return typeof code === 'string' && NETWORK_CODES.has(code);
+    return typeof code === 'string' && networkErrors.codes.has(code);
   }
 
   /**
@@ -803,7 +816,13 @@ export abstract class SqlBase<
 
   private _optionsOf(settings: SqlSettings<O, C>): O {
     const read = sourceSettings.read(settings, { area: 'sql', name: this.name });
-    return 'options' in read ? read.options : this.toOptions(read.config);
+    if ('options' in read) {
+      return read.options;
+    }
+    // Checked once more after `toOptions`: a driver may turn the config's values.
+    const options = this.toOptions(read.config);
+    sqlLimits.check(options);
+    return options;
   }
 
   /** Creates the client of the library from the options and checks that the database answers. */

@@ -10,6 +10,7 @@ import {
   sqls,
   SqlTimeoutError,
   SqlUnavailableError,
+  type SqlNativeTransaction,
 } from '@leyyo/sql';
 import { sqlSuite } from '@leyyo/sql/testing';
 import { SQL_SQLITE_CONFIG, SqlSqlite, SqlSqliteConfig } from '@leyyo/sql-sqlite';
@@ -233,5 +234,88 @@ describe('[3.1] SQLite', () => {
     await host.connect();
     assert.equal(db.isConnected, true);
     await host.close();
+  });
+
+  test('[3.1.14] a COMMIT SQLite refuses keeps the connection until the rollback, so a statement waiting behind it is never lost with it', async () => {
+    const db = SqlSqlite.create().configure({ file: ':memory:' }).attach();
+    await db.connect();
+    await db.execute('PRAGMA foreign_keys = ON');
+    await db.execute('CREATE TABLE parent (id INTEGER PRIMARY KEY)');
+    await db.execute(
+      'CREATE TABLE child (id INTEGER PRIMARY KEY, parent INTEGER REFERENCES parent (id) DEFERRABLE INITIALLY DEFERRED)',
+    );
+    await db.execute('CREATE TABLE other (id INTEGER PRIMARY KEY)');
+    const internals = db as unknown as {
+      begin(native: unknown, options: object): Promise<SqlNativeTransaction>;
+    };
+    const tx = await internals.begin.call(db, db.native, {});
+    await tx.run('INSERT INTO child (id, parent) VALUES (1, 99)');
+    // The deferred foreign key fails at COMMIT; SQLite keeps the transaction open then.
+    await assert.rejects(tx.commit());
+    let isDone = false;
+    const outside = db.execute('INSERT INTO other (id) VALUES (1)').then(() => {
+      isDone = true;
+    });
+    await testTool.settle(20);
+    assert.equal(isDone, false);
+    await tx.rollback();
+    await outside;
+    assert.equal(db.native.isTransaction, false);
+    // Through transaction(...): the work's write is rolled back, the one queued behind it stays.
+    const failed = testTool.rejectionOf(
+      db.transaction((t) => t.execute('INSERT INTO child (id, parent) VALUES (2, 99)')),
+    );
+    const queued = db.execute('INSERT INTO other (id) VALUES (2)');
+    assert.ok((await failed) instanceof SqlIntegrityError);
+    await queued;
+    testMatch.same((await db.execute('SELECT id FROM child')).rows, []);
+    testMatch.same((await db.execute('SELECT id FROM other ORDER BY id')).rows, [
+      { id: 1 },
+      { id: 2 },
+    ]);
+    await db.close();
+  });
+});
+
+describe('[3.3] settings out of range', () => {
+  afterEach(() => {
+    sqls.$testReset();
+    config.$testReset();
+  });
+
+  test('[3.3.1] a time outside 0..2147483647 ms, a fraction or a negative count is refused in the options and at the config load', () => {
+    for (const options of [
+      { acquireTimeoutMs: -1 },
+      { acquireTimeoutMs: 2_147_483_648 },
+      { streamIdleTimeoutMs: 1.5 },
+      { streamIdleTimeoutMs: Number.POSITIVE_INFINITY },
+    ]) {
+      assert.throws(
+        () =>
+          SqlSqlite.create('bad')
+            .configure({ ...{ file: ':memory:' }, ...options })
+            .attach(),
+        testMatch.error({ code: 'leyyo.sql.invalid-options' }),
+        JSON.stringify(options),
+      );
+      sqls.$testReset();
+    }
+    assert.ok(
+      SqlSqlite.create('edge')
+        .configure({
+          ...{ file: ':memory:' },
+          ...{ acquireTimeoutMs: 0, streamIdleTimeoutMs: 2_147_483_647 },
+        })
+        .attach(),
+    );
+    config.load({
+      sources: [
+        testTool.source(
+          { ...{ SQL_SQLITE_FILE: ':memory:' }, SQL_SQLITE_ACQUIRE_TIMEOUT_MS: '2147483648' },
+          'env',
+        ),
+      ],
+    });
+    assert.throws(() => config.get(SqlSqliteConfig));
   });
 });

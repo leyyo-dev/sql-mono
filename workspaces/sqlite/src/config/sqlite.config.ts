@@ -1,5 +1,5 @@
 import { Config, Field, Sealed } from '@leyyo/core';
-import type { SqlFileOptions } from '@leyyo/sql';
+import { sqlLimits, type SqlFileOptions } from '@leyyo/sql';
 
 /** The FQN of `SqlSqliteConfig`, its token in `.configure(...)`. */
 export const SQL_SQLITE_CONFIG = 'leyyo.sql.sqlite.SqlSqliteConfig';
@@ -12,7 +12,11 @@ export type SqlSqliteOptions = SqlFileOptions;
  * (`.configure(SQL_SQLITE_CONFIG)`). `node:sqlite` reads no environment variable of its own, so
  * there are no aliases.
  */
-@Config(SQL_SQLITE_CONFIG, { prefix: 'SQL_SQLITE', onDemand: true })
+@Config(SQL_SQLITE_CONFIG, {
+  prefix: 'SQL_SQLITE',
+  onDemand: true,
+  validate: (values) => sqlLimits.check(values),
+})
 export class SqlSqliteConfig implements SqlSqliteOptions {
   /** `SQL_SQLITE_FILE`: the path of the file, `:memory:` for a database in memory. */
   @Field('text') @Sealed() file!: string;

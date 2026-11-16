@@ -74,6 +74,14 @@ pool's, since every statement of the file waits behind the transaction that runs
 takes no row for `streamIdleTimeoutMs` (60 s) ends and frees the connection, and the reader's next
 read throws `SqlTimeoutError`. `0` turns each off.
 
+SQLite runs in this process, so a statement never goes on behind a caller that gave up: a statement
+runs synchronously on the thread (`node:sqlite`), and no timer can stop it while it runs. There is
+no statement timeout therefore, and nothing to cancel; `node:sqlite` has no way to interrupt a
+running statement (SQLite's `sqlite3_interrupt` is not exposed). A long statement blocks the
+event loop until it ends: bound its work in SQL (`LIMIT`, an index) or run it in a worker thread
+with its own connection. Waiting for the file's lock is bounded by `timeout` of `.native(...)`
+(SQLite's busy timeout).
+
 <!-- lists:start -->
 
 ## Environment variables

@@ -22,10 +22,17 @@ export const SQL_TIMEOUT_DEFAULTS: Readonly<{
    * statement of the file waits behind the transaction that runs.
    */
   fileAcquireMs: number;
+  /**
+   * How long `SqlHost` waits at shutdown for one connection to close before it says so and goes
+   * on: below the 10 s core gives a shutdown hook, so a connection that hangs (a pool waiting for
+   * a client that is never given back) is named in the log.
+   */
+  closeMs: number;
 }> = {
   connectMs: 10_000,
   acquireMs: 10_000,
   statementMs: 300_000,
   streamIdleMs: 60_000,
   fileAcquireMs: 60_000,
+  closeMs: 8_000,
 };

@@ -83,6 +83,12 @@ reader takes no row for `streamIdleTimeoutMs` (60 s) ends and gives its client b
 reader's next read throws `SqlTimeoutError`. TCP keepalive is on (`keepAlive`), so a peer that died
 while a client was idle is found. `.native(...)` may set pg's own values; the options win.
 
+A statement past `statementTimeoutMs` is stopped by the server itself: the limit is the session's
+`statement_timeout`, sent when a client connects, so PostgreSQL cancels the statement (`57014`,
+`SqlTimeoutError`) and frees its locks; the driver keeps no timer of its own that would give up
+while the statement still runs. A cursor's `FETCH` of a stream has the same limit. Leave pg's
+`query_timeout` out of `.native(...)`: it only stops waiting, and the statement would go on.
+
 <!-- lists:start -->
 
 ## Environment variables

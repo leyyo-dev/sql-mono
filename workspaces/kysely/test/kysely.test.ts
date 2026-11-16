@@ -451,4 +451,12 @@ describe('[2.6] time limits on a MySQL pool (dsr.10.3)', () => {
     testMatch.same(connection?.timeouts, [1234]);
     assert.equal(connection?.isDestroyed, true);
   });
+
+  test('[2.6.3] a statement that timed out is stopped on the server with killQuery of the connection', async () => {
+    const killQuery = vi.spyOn(SqlMysql.prototype, 'killQuery').mockResolvedValue(undefined);
+    const { item, fake } = await open({ statementTimeoutMs: 1234 });
+    fake.free();
+    await assert.rejects(item.native.selectFrom('kysely_note').selectAll().execute());
+    testMatch.same(killQuery.mock.calls, [[1]]);
+  });
 });

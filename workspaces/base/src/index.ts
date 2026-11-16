@@ -50,6 +50,7 @@ export {
 } from './layer.ts';
 export { sqlMetrics, type MetricFactory, type SqlMetrics, type SqlQueryResult } from './metrics.ts';
 export { SQL_TIMEOUT_DEFAULTS } from './timeouts.ts';
+export { SQL_MAX_TIMER_MS, sqlLimits, type SqlLimits } from './limits.ts';
 export { sqls, type SqlBaseClass, type SqlPool } from './pool.ts';
 export {
   SqlPoolConfig,

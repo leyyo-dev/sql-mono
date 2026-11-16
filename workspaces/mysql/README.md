@@ -52,6 +52,7 @@ await main.execute('UPDATE users SET name = :name WHERE id = :id', { id: 7, name
 | `SQL_MYSQL_CONNECT_TIMEOUT_MS`                                          | `connectTimeoutMs`    |
 | `SQL_MYSQL_STATEMENT_TIMEOUT_MS`                                        | `statementTimeoutMs`  |
 | `SQL_MYSQL_STREAM_IDLE_TIMEOUT_MS`                                      | `streamIdleTimeoutMs` |
+| `SQL_MYSQL_KILL_TIMEOUT_MS`                                             | `killTimeoutMs`       |
 | `SQL_MYSQL_SSL`                                                         | `ssl`                 |
 
 mysql2 reads no environment variable of its own, so the keys have no aliases. The options are
@@ -75,6 +76,14 @@ pool never marks the connection down); a statement runs at most `statementTimeou
 `streamIdleTimeoutMs` (60 s) ends, its connection is closed, and the reader's next read throws
 `SqlTimeoutError`. TCP keepalive is on (`enableKeepAlive`).
 
+A statement past `statementTimeoutMs` would keep running on the server, since mysql2 only gives up
+on it: its connection is destroyed, never given back to the pool, and the statement is stopped with
+`KILL QUERY` from a connection opened for it (`killQuery(threadId)`, within `killTimeoutMs`, 5 s
+by default (`SQL_MYSQL_KILL_TIMEOUT_DEFAULT_MS`), for the connect and again for the statement; `0`
+sets no limit; the caller gets its `SqlTimeoutError` at once and never waits for it). A kill that fails is logged as a warning. The
+user needs the right to kill its own threads, which every MySQL user has (`PROCESS` or
+`CONNECTION_ADMIN` only for the threads of others).
+
 <!-- lists:start -->
 
 ## Environment variables
@@ -93,6 +102,7 @@ pool never marks the connection down); a statement runs at most `statementTimeou
 | `SQL_MYSQL_CONNECT_TIMEOUT_MS`      | integer              | 10000      |        |         |
 | `SQL_MYSQL_STATEMENT_TIMEOUT_MS`    | integer              | 300000     |        |         |
 | `SQL_MYSQL_STREAM_IDLE_TIMEOUT_MS`  | integer              | 60000      |        |         |
+| `SQL_MYSQL_KILL_TIMEOUT_MS`         | integer              | 5000       |        |         |
 | `SQL_MYSQL_SSL`                     | boolean \| undefined | (optional) |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.

@@ -639,6 +639,7 @@ describe('[2.7] only the application attaches (prv.6.5, prv.6.6)', () => {
 
 /** A connection of `BoundedPool`, as mysql2 and oracledb give them. */
 class BoundedConnection {
+  readonly threadId = 42;
   isReleased = false;
   isDestroyed = false;
   readonly timeouts: unknown[] = [];
@@ -704,6 +705,13 @@ class BoundedPool {
 
 /** A connection whose `native` is a `BoundedPool`. */
 class BoundedDatabase extends SqlBase<BoundedPool, BoundedOptions> {
+  /** The threads `killQuery` was asked to stop, as `SqlMysql` would. */
+  readonly killed: number[] = [];
+
+  killQuery(threadId: number): Promise<void> {
+    this.killed.push(threadId);
+    return Promise.resolve();
+  }
   static create(tech: string, name?: string): SqlSetup<BoundedDatabase, BoundedOptions> {
     return new SqlSetup<BoundedDatabase, BoundedOptions>(
       name,
@@ -791,5 +799,12 @@ describe('[2.8] time limits on the pool of the connection (dsr.10.3)', () => {
     const connection = await client.acquireConnection();
     assert.equal(connection.callTimeout, 4321);
     assert.equal(pool.connections[0], connection);
+  });
+
+  test('[2.8.4] on mysql2, a statement that timed out is stopped on the server with killQuery of the connection', async () => {
+    const { kx, pool } = await open('test-bounded-mysql', { statementTimeoutMs: 1234 });
+    pool.isFree = true;
+    await assert.rejects(kx.native.raw('select sleep(10)'));
+    testMatch.same((kx.database as BoundedDatabase).killed, [42]);
   });
 });

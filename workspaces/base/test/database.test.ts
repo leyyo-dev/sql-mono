@@ -10,6 +10,7 @@ import {
   UnprocessableContentError,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
+import { retryTool } from '@leyyo/util-retry';
 import {
   InjectSql,
   SqlDuplicateError,
@@ -396,6 +397,50 @@ describe('[3.8] transactions, streams and batches', () => {
     runs = 0;
     await assert.rejects(db.transaction(work), SqlDeadlockError);
     assert.equal(runs, 1);
+  });
+
+  test('[3.8.6] the waits between runs are 50, 100, 200 ... ms, at most 1 s, through retryTool', async () => {
+    const db = FakeDatabase.create().configure(FILE).attach();
+    await db.connect();
+    const run = vi.spyOn(retryTool, 'run');
+    try {
+      await db.transaction(() => Promise.resolve(1), { retries: 7 });
+      const options = run.mock.calls[0]?.[1];
+      assert.ok(options !== undefined);
+      testMatch.like(options, { times: 7, delayMs: 50, maxDelayMs: 1000, jitter: 0.2 });
+      // The middle of the jitter is the delay itself.
+      const delays = [1, 2, 3, 4, 5, 6, 7].map((i) => retryTool.delayOf(options, i, () => 0.5));
+      testMatch.same(delays, [50, 100, 200, 400, 800, 1000, 1000]);
+      const isRetryable = options.isRetryable;
+      assert.ok(isRetryable !== undefined);
+      assert.equal(isRetryable(new SqlDeadlockError({ database: 'x', op: 'y' })), true);
+      assert.equal(isRetryable(new SqlDuplicateError({ database: 'x', op: 'y' })), false);
+    } finally {
+      run.mockRestore();
+    }
+  });
+
+  test('[3.8.7] the signal of the options ends the waits with the last conflict', async () => {
+    const db = FakeDatabase.create().configure(FILE).attach();
+    await db.connect();
+    let runs = 0;
+    const controller = new AbortController();
+    const work = async (tx: { execute(sql: string): Promise<unknown> }): Promise<void> => {
+      runs++;
+      db.native.next = fakeLibraryError('deadlock');
+      await tx.execute('UPDATE 1');
+    };
+    const started = Date.now();
+    const running = db.transaction(work, { retries: 50, signal: controller.signal });
+    await testTool.settle(5);
+    controller.abort();
+    await assert.rejects(running, SqlDeadlockError);
+    assert.equal(runs, 1);
+    assert.ok(Date.now() - started < 500);
+    // Aborted before the first run: the work never runs.
+    runs = 0;
+    await assert.rejects(db.transaction(work, { signal: controller.signal }));
+    assert.equal(runs, 0);
   });
 
   test('[3.8.4] a batch runs every set in one transaction; a stream gives the rows', async () => {

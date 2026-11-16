@@ -1,5 +1,5 @@
 import { Config, Field, Host, Port, Sealed, Secret } from '@leyyo/core';
-import { SqlPoolConfig, type SqlServerOptions } from '@leyyo/sql';
+import { SqlPoolConfig, type SqlServerOptions, sqlLimits } from '@leyyo/sql';
 
 /** The FQN of `SqlOracleConfig`, its token in `.configure(...)`. */
 export const SQL_ORACLE_CONFIG = 'leyyo.sql.oracle.SqlOracleConfig';
@@ -29,7 +29,11 @@ export type SqlOracleOptions = Omit<SqlServerOptions, 'host' | 'database'> & {
  * (`.configure(SQL_ORACLE_CONFIG)`). oracledb reads no environment variable for these fields, so
  * there are no aliases.
  */
-@Config(SQL_ORACLE_CONFIG, { prefix: 'SQL_ORACLE', onDemand: true })
+@Config(SQL_ORACLE_CONFIG, {
+  prefix: 'SQL_ORACLE',
+  onDemand: true,
+  validate: (values) => sqlLimits.check(values),
+})
 export class SqlOracleConfig implements SqlOracleOptions {
   /** `SQL_ORACLE_HOST`. */
   @Field('text | undefined') @Host() @Sealed() host: string | undefined;

@@ -398,4 +398,82 @@ describe.skipIf(!isSet)('[6] PostgreSQL timeouts', () => {
       }
     });
   });
+
+  describe('[6.3] a statement past its timeout', () => {
+    test('[6.3.1] is stopped by the server itself (statement_timeout), alone, in a transaction and in a stream', async () => {
+      const db = await open({ statementTimeoutMs: 500, pool: { max: 2, acquireTimeoutMs: 5000 } });
+      try {
+        const marker = `leyyo-cancel-${String(Date.now())}`;
+        const sleep = `SELECT pg_sleep(10) /* ${marker} */`;
+        const startedAt = Date.now();
+        await assert.rejects(db.execute(sleep), SqlTimeoutError);
+        await assert.rejects(
+          db.transaction((tx) => tx.execute(sleep)),
+          SqlTimeoutError,
+        );
+        await assert.rejects(async () => {
+          for await (const row of db.stream(sleep)) {
+            assert.ok(row);
+          }
+        }, SqlTimeoutError);
+        assert.ok(Date.now() - startedAt < 5000);
+        const { rows } = await db.execute<{ n: number }>(
+          "SELECT COUNT(*)::int AS n FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state = 'active' AND query LIKE $1",
+          [`%${marker}%`],
+        );
+        testMatch.same(rows, [{ n: 0 }]);
+      } finally {
+        await db.close();
+      }
+    });
+  });
+});
+
+describe('[3.3] settings out of range', () => {
+  afterEach(() => {
+    sqls.$testReset();
+    config.$testReset();
+  });
+
+  test('[3.3.1] a time outside 0..2147483647 ms, a fraction or a negative count is refused in the options and at the config load', () => {
+    for (const options of [
+      { statementTimeoutMs: -1 },
+      { statementTimeoutMs: 2_147_483_648 },
+      { connectTimeoutMs: 1.5 },
+      { streamIdleTimeoutMs: Number.NaN },
+      { pool: { acquireTimeoutMs: Number.POSITIVE_INFINITY } },
+      { pool: { max: -1 } },
+      { pool: { min: 5, max: 2 } },
+    ]) {
+      assert.throws(
+        () =>
+          SqlPostgres.create('bad')
+            .configure({ ...SQL, ...options })
+            .attach(),
+        testMatch.error({ code: 'leyyo.sql.invalid-options' }),
+        JSON.stringify(options),
+      );
+      sqls.$testReset();
+    }
+    assert.ok(
+      SqlPostgres.create('edge')
+        .configure({
+          ...SQL,
+          ...{ statementTimeoutMs: 0, connectTimeoutMs: 2_147_483_647, pool: { min: 1, max: 1 } },
+        })
+        .attach(),
+    );
+    config.load({
+      sources: [
+        testTool.source(
+          {
+            ...{ SQL_POSTGRES_HOST: 'db', SQL_POSTGRES_DATABASE: 'x', SQL_POSTGRES_USER: 'x' },
+            SQL_POSTGRES_STATEMENT_TIMEOUT_MS: '2147483648',
+          },
+          'env',
+        ),
+      ],
+    });
+    assert.throws(() => config.get(SqlPostgresConfig));
+  });
 });

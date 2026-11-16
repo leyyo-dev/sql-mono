@@ -189,26 +189,51 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
     if (held !== undefined) {
       held.isHeld = true;
     }
-    const end = (sql: string): Promise<void> => {
+    let isEnded = false;
+    // Gives the connection back once: after the commit, or after the rollback.
+    const finish = (): void => {
+      if (isEnded) {
+        return;
+      }
+      isEnded = true;
       try {
-        native.exec(sql);
-      } finally {
         if (options.isReadOnly === true) {
           native.exec('PRAGMA query_only = OFF');
         }
+      } finally {
         if (held !== undefined) {
           held.isHeld = false;
         }
         release();
       }
-      return Promise.resolve();
     };
     return {
       run: <R>(sql: string, params?: SqlParams) =>
         Promise.resolve().then(() => this._now<R>(native, sql, params)),
       stream: <R>(sql: string, params?: SqlParams) => this._iterate<R>(native, sql, params),
-      commit: () => end('COMMIT'),
-      rollback: () => end('ROLLBACK'),
+      // A COMMIT SQLite refuses (a deferred foreign key, a busy file) leaves the transaction
+      // open: the connection stays held until the rollback that follows ends it, so no statement
+      // of another caller runs inside the transaction and is lost with it.
+      // A throw of the executor rejects the promise.
+      commit: () =>
+        new Promise<void>((resolve) => {
+          native.exec('COMMIT');
+          finish();
+          resolve();
+        }),
+      rollback: () =>
+        new Promise<void>((resolve) => {
+          try {
+            // A transaction SQLite ended by itself (a full disk, an I/O error) has nothing to
+            // roll back.
+            if (native.isTransaction) {
+              native.exec('ROLLBACK');
+            }
+          } finally {
+            finish();
+          }
+          resolve();
+        }),
     };
   }
 

@@ -1,5 +1,5 @@
 import { Alias, Config, Field, Host, Port, Sealed, Secret } from '@leyyo/core';
-import { SqlPoolConfig, type SqlServerOptions } from '@leyyo/sql';
+import { SqlPoolConfig, type SqlServerOptions, sqlLimits } from '@leyyo/sql';
 
 /** The FQN of `SqlPostgresConfig`, its token in `.configure(...)`. */
 export const SQL_POSTGRES_CONFIG = 'leyyo.sql.postgres.SqlPostgresConfig';
@@ -12,7 +12,11 @@ export type SqlPostgresOptions = SqlServerOptions;
  * (`.configure(SQL_POSTGRES_CONFIG)`). pg's own variables (`PGHOST`, `PGPORT`, `PGDATABASE`,
  * `PGUSER`) are aliases; the password is not (secrets have no aliases).
  */
-@Config(SQL_POSTGRES_CONFIG, { prefix: 'SQL_POSTGRES', onDemand: true })
+@Config(SQL_POSTGRES_CONFIG, {
+  prefix: 'SQL_POSTGRES',
+  onDemand: true,
+  validate: (values) => sqlLimits.check(values),
+})
 export class SqlPostgresConfig implements SqlPostgresOptions {
   /** `SQL_POSTGRES_HOST`, or `PGHOST`. */
   @Field('text') @Host() @Alias('PGHOST') @Sealed() host!: string;

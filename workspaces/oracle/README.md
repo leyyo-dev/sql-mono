@@ -77,6 +77,13 @@ A statement past its `callTimeout` is `SqlTimeoutError` (504, `NJS-123`); a conn
 was refused, timed out or lost contact is `SqlUnavailableError` (503, `NJS-500`, `NJS-501`,
 `NJS-503`, `NJS-510`, `NJS-511`, `NJS-521`, `NJS-530`, `NJS-003`), in thin and thick mode alike.
 
+A statement past its `callTimeout` is stopped on the server too: oracledb sends a break, Oracle
+cancels the call (ORA-01013) and the connection serves again. Two limits remain: a PL/SQL wait
+such as `DBMS_SESSION.SLEEP` ignores the break until it wakes, so the caller waits for it; and the
+break travels as TCP urgent data, which a proxy between the driver and the server may drop
+(`disableOOB` of `.native(...)` switches to in-band breaks there). In both cases the call ends only
+when the server ends it.
+
 <!-- lists:start -->
 
 ## Environment variables

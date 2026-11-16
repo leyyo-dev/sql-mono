@@ -11,7 +11,13 @@ interface KnexQueryObject {
 /** A connection of mysql2 as knex holds it; `__knex__disposed` makes knex destroy it on release. */
 interface KnexMysqlConnection {
   __knex__disposed?: unknown;
+  readonly threadId?: number;
   destroy(): void;
+}
+
+/** `killQuery` of a MySQL connection (`SqlMysql` and the drivers built on it). */
+interface MysqlKiller {
+  killQuery(threadId: number): Promise<void>;
 }
 
 /** A connection of oracledb as knex holds it. */
@@ -40,7 +46,8 @@ const requireDialect = createRequire(import.meta.url);
  * (`dsr.10.3`): a knex on mysql2 waits for a connection of the pool at most
  * `pool.acquireTimeoutMs` (mysql2's pool would queue it forever) and gives every statement
  * `statementTimeoutMs` (mysql2's `timeout`; a connection whose statement timed out is destroyed,
- * since the statement still runs on it); a knex on oracledb gives each connection
+ * since the statement still runs on it, and the statement is stopped with `killQuery` of the
+ * MySQL connection); a knex on oracledb gives each connection
  * `statementTimeoutMs` as its `callTimeout`. Another client, or a class, is given back as it is;
  * the class keeps the client's name in knex's config.
  */
@@ -62,6 +69,7 @@ function mysqlClientOf(database: SqlBase): typeof Knex.Client {
   const Mysql2Client = requireDialect('knex/lib/dialects/mysql2') as KnexClientClass;
   const limits = database.$leyyo;
   const statementMs = limits.statementTimeoutMs();
+  const killer = database as Partial<MysqlKiller>;
   class SqlKnexMysqlClient extends Mysql2Client {
     constructor(config: Knex.Config) {
       super({ ...config, client: 'mysql2' });
@@ -84,10 +92,15 @@ function mysqlClientOf(database: SqlBase): typeof Knex.Client {
         if (typeof e === 'object' && e !== null && 'code' in e && e.code === STATEMENT_TIMEOUT) {
           // mysql2 only rejects: the statement still runs and every later command of the
           // connection (the next query, a ROLLBACK) would wait behind it. Ended here, the later
-          // commands fail at once; knex destroys it again when it gives it back.
+          // commands fail at once; knex destroys it again when it gives it back. The statement
+          // itself is stopped on the server, without waiting for it.
           const held = connection as KnexMysqlConnection;
+          const threadId = held.threadId;
           held.__knex__disposed = e;
           held.destroy();
+          if (threadId !== undefined && typeof killer.killQuery === 'function') {
+            void killer.killQuery(threadId);
+          }
         }
         throw e;
       }

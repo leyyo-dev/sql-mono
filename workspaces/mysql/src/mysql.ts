@@ -21,9 +21,13 @@ import {
   type SqlTransactionOptions,
 } from '@leyyo/sql';
 import mysql from 'mysql2/promise';
-import type { Pool, PoolConnection, PoolOptions, QueryOptions } from 'mysql2/promise';
+import type { Connection, Pool, PoolConnection, PoolOptions, QueryOptions } from 'mysql2/promise';
 import type { Readable } from 'node:stream';
-import { SqlMysqlConfig, type SqlMysqlOptions } from './config/mysql.config.ts';
+import {
+  SQL_MYSQL_KILL_TIMEOUT_DEFAULT_MS,
+  SqlMysqlConfig,
+  type SqlMysqlOptions,
+} from './config/mysql.config.ts';
 
 /**
  * The setup of `SqlMysql`: `.configure(...)`, `.native(...)` with mysql2's pool options (`ssl`
@@ -98,6 +102,9 @@ const CONNECTION_LOST = 'PROTOCOL_CONNECTION_LOST';
 /** The code of mysql2 for a statement that ran past its own `timeout`. */
 const STATEMENT_TIMEOUT = 'PROTOCOL_SEQUENCE_TIMEOUT';
 
+/** ER_NO_SUCH_THREAD: the statement ended (and its connection with it) before `KILL QUERY`. */
+const NO_SUCH_THREAD = 1094;
+
 /** Where MySQL names the constraint in its message. */
 const CONSTRAINT_MESSAGES = [
   /for key '(?:[^'.]+\.)?([^']+)'/, // Duplicate entry 'x' for key 't.uq_name'
@@ -120,6 +127,8 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
   private readonly _library: PoolOptions;
   private _timeoutMs: number | undefined;
   private _acquireTimeoutMs: number = SQL_TIMEOUT_DEFAULTS.acquireMs;
+  private _config: PoolOptions | undefined;
+  private _killTimeoutMs: number = SQL_MYSQL_KILL_TIMEOUT_DEFAULT_MS;
 
   /** The setup of a MySQL database. */
   static create(name?: string): SqlMysqlSetup {
@@ -144,7 +153,9 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
     const timeoutMs = this.statementTimeoutOf(options);
     this._timeoutMs = timeoutMs > 0 ? timeoutMs : undefined;
     this._acquireTimeoutMs = this.acquireTimeoutOf(options);
-    const pool = mysql.createPool(this._configOf(options));
+    this._killTimeoutMs = options.killTimeoutMs ?? SQL_MYSQL_KILL_TIMEOUT_DEFAULT_MS;
+    this._config = this._configOf(options);
+    const pool = mysql.createPool(this._config);
     try {
       await pool.query('SELECT 1');
     } catch (e) {
@@ -271,6 +282,8 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
       if (this._timeoutMs !== undefined) {
         timer = setTimeout(() => {
           rows.destroy(new SqlTimeoutError({ database: this.name, op: 'stream' }));
+          // The connection ends in `finally`; the statement would keep running on the server.
+          void this.killQuery(connection.threadId);
         }, this._timeoutMs);
         const answered = (): void => {
           clearTimeout(timer);
@@ -296,7 +309,8 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
    * only rejects the call: the statement keeps running on the server and stays the connection's
    * current command, so every later command of the connection (the next caller's statement, a
    * ROLLBACK) would queue behind it with no limit. A connection whose statement timed out is
-   * therefore ended here, never given back to the pool.
+   * therefore ended here, never given back to the pool, and its statement is stopped on the server
+   * (`killQuery`) without the caller waiting for it.
    */
   private async _query<R>(
     native: PoolConnection,
@@ -314,7 +328,9 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
         : native.query(options, params as unknown[]));
     } catch (e) {
       if (this._isTimedOut(e)) {
+        const threadId = native.threadId;
         native.destroy();
+        void this.killQuery(threadId);
       }
       throw e;
     }
@@ -322,6 +338,46 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
       return { rows: result as R[], affected: 0 };
     }
     return { rows: [], affected: result.affectedRows };
+  }
+
+  /**
+   * Stops the statement that runs on the server thread `threadId` (`KILL QUERY`): mysql2's
+   * `timeout` only gives up on a statement, which keeps running on the server and holding its
+   * locks after its connection was ended. It runs on a connection of its own, opened for it (the
+   * pool may be full, which is often why the statement was slow), within `killTimeoutMs` (5 s by
+   * default, `0` for no limit) for the connect and again for the statement, and ends that
+   * connection. It never rejects: a failure is logged as a
+   * warning; a thread that already ended is no failure. The virtual layers (knex, Kysely) call it
+   * for the statements they run on this connection's pool.
+   * @param threadId - the server's id of the connection (`threadId` of mysql2).
+   */
+  async killQuery(threadId: number): Promise<void> {
+    if (this._config === undefined || !Number.isSafeInteger(threadId) || threadId <= 0) {
+      return;
+    }
+    let connection: Connection | undefined;
+    try {
+      const limit = this._killTimeoutMs > 0 ? this._killTimeoutMs : undefined;
+      // mysql2 sets no connect timer for a `connectTimeout` of 0.
+      connection = await mysql.createConnection({ ...this._config, connectTimeout: limit ?? 0 });
+      // A connection of its own has no pool listening to it: a socket that breaks between its
+      // commands would emit with nobody listening, and the process would exit. Its command fails
+      // by itself.
+      connection.on('error', () => undefined);
+      await connection.query({
+        sql: `KILL QUERY ${String(threadId)}`,
+        ...(limit === undefined ? {} : { timeout: limit }),
+      });
+    } catch (e) {
+      if (this.fieldOf(e, 'errno') !== NO_SUCH_THREAD) {
+        logger.named(this).warn('A timed-out statement could not be stopped on the server', e, {
+          database: this.name,
+          threadId,
+        });
+      }
+    } finally {
+      connection?.destroy();
+    }
   }
 
   protected errorClassOf(e: unknown): SqlErrorClass | undefined {

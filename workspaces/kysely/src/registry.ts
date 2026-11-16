@@ -68,6 +68,11 @@ function keptPostgresPool(pool: PostgresPool): PostgresPool {
 /** The code of mysql2 for a statement that ran past its own `timeout`. */
 const STATEMENT_TIMEOUT = 'PROTOCOL_SEQUENCE_TIMEOUT';
 
+/** `killQuery` of a MySQL connection (`SqlMysql` and the drivers built on it). */
+interface MysqlKiller {
+  killQuery(threadId: number): Promise<void>;
+}
+
 /** A raw query of mysql2 as `MysqlPoolConnection` calls it, with the options form. */
 type MysqlQuery = (
   options: { readonly sql: string; readonly timeout?: number },
@@ -80,16 +85,21 @@ type MysqlQuery = (
  * limit of the SQL connection (mysql2's `timeout`). mysql2 only rejects a statement past it: the
  * statement still runs and every later command of the connection would wait behind it, so the
  * connection is destroyed then; its later commands (a rollback) fail at once and its release does
- * nothing. A stream runs without the limit, which would count the time its reader takes.
+ * nothing, and the statement is stopped on the server (`killQuery`). A stream runs without the limit, which would count the time its reader takes.
  */
 class SqlKyselyMysqlConnection implements MysqlPoolConnection {
   private readonly _raw: MysqlPoolConnection;
   private readonly _timeoutMs: number;
+  private readonly _killer: Partial<MysqlKiller>;
 
-  /** Takes the connection of the pool and the statement limit (`0`: none). */
-  constructor(raw: MysqlPoolConnection, timeoutMs: number) {
+  /**
+   * Takes the connection of the pool, the statement limit (`0`: none) and the SQL connection that
+   * stops a timed-out statement on the server.
+   */
+  constructor(raw: MysqlPoolConnection, timeoutMs: number, killer: Partial<MysqlKiller>) {
     this._raw = raw;
     this._timeoutMs = timeoutMs;
+    this._killer = killer;
   }
 
   get config(): object {
@@ -124,7 +134,11 @@ class SqlKyselyMysqlConnection implements MysqlPoolConnection {
     return query({ sql, timeout: this._timeoutMs }, parameters, (error, result) => {
       if (typeof error === 'object' && error !== null && 'code' in error) {
         if (error.code === STATEMENT_TIMEOUT) {
+          const threadId = this._raw.threadId;
           this._raw.destroy();
+          if (typeof this._killer.killQuery === 'function') {
+            void this._killer.killQuery(threadId);
+          }
         }
       }
       callback(error, result);
@@ -155,7 +169,11 @@ function keptMysqlPool(database: SqlBase): MysqlPool {
           (connection) => {
             let bounded = wrapped.get(connection);
             if (bounded === undefined) {
-              bounded = new SqlKyselyMysqlConnection(connection, timeoutMs);
+              bounded = new SqlKyselyMysqlConnection(
+                connection,
+                timeoutMs,
+                database as Partial<MysqlKiller>,
+              );
               wrapped.set(connection, bounded);
             }
             callback(undefined, bounded);

@@ -1,6 +1,6 @@
 import { afterEach, describe, onTestFinished, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, connections, Injectable } from '@leyyo/core';
+import { config, connections, Injectable, logger } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import '@leyyo/app-infra';
 import { health } from '@leyyo/app-infra';
@@ -11,6 +11,7 @@ import {
   sqls,
   SqlTimeoutError,
   SqlUnavailableError,
+  SQL_TIMEOUT_DEFAULTS,
   type SqlBase,
 } from '@leyyo/sql';
 import { FakeDatabase, fakeLibraryError, type FakeLibraryError } from './fake.ts';
@@ -108,5 +109,73 @@ describe('[5.1] health checks', () => {
       assert.equal(connections.find('sql', 'cache')?.isUp, true, error.message);
     }
     assert.notEqual(await cache.execute('SELECT 1'), undefined);
+  });
+
+  test('[5.1.6] after a reset, a host registers the check of a connection of the same name again', async () => {
+    for (let run = 0; run < 2; run++) {
+      config.load({ sources: [testTool.source()] });
+      const main = FakeDatabase.create('main').configure({ file: ':memory:' }).attach();
+      const host = new SqlHost();
+      await host.connect();
+      testMatch.like(
+        (await health.check()).components['sql-main'],
+        { status: 'UP' },
+        `run ${String(run)}`,
+      );
+      await main.close();
+      await host.close();
+      connections.$testReset();
+      sqls.$testReset();
+      health.$testReset();
+      config.$testReset();
+    }
+  });
+});
+
+describe('[5.2] closing', () => {
+  test('[5.2.1] a connection that never closes is given up after the close budget and named once; the others close', async () => {
+    config.load({ sources: [testTool.source()] });
+    const stuck = FakeDatabase.create('stuck').configure({ file: ':memory:' }).attach();
+    const other = FakeDatabase.create('other').configure({ file: ':memory:' }).attach();
+    const host = new SqlHost();
+    await host.connect();
+    stuck.shutGate = new Promise(() => undefined);
+    const lines = logger.$testCapture();
+    try {
+      const startedAt = Date.now();
+      await host.close(50);
+      assert.ok(Date.now() - startedAt < 1000);
+      assert.equal(other.clients[0]?.isClosed, true);
+      assert.equal(stuck.isConnected, false);
+      testMatch.same(
+        lines
+          .filter((l) => l.message.startsWith('A SQL connection did not close in time'))
+          .map((l) => l.fields),
+        [{ database: 'stuck', timeoutMs: 50 }],
+      );
+    } finally {
+      logger.$testReset();
+    }
+  });
+
+  test('[5.2.2] the close budget is 8 s by default; a close that fails within it is logged with its error', async () => {
+    assert.equal(SQL_TIMEOUT_DEFAULTS.closeMs, 8000);
+    config.load({ sources: [testTool.source()] });
+    const failing = FakeDatabase.create('failing').configure({ file: ':memory:' }).attach();
+    const host = new SqlHost();
+    await host.connect();
+    const refused = new Error('close refused');
+    const gate = Promise.reject(refused);
+    gate.catch(() => undefined);
+    failing.shutGate = gate;
+    const lines = logger.$testCapture();
+    try {
+      await host.close();
+      const failed = lines.filter((l) => l.message === 'A SQL connection failed to close');
+      assert.equal(failed.length, 1);
+      testMatch.like(failed[0]?.fields, { database: 'failing' });
+    } finally {
+      logger.$testReset();
+    }
   });
 });

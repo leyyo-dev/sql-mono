@@ -112,7 +112,9 @@ await db.batch('INSERT INTO tags (id, name) VALUES ($1, $2)', tags.map((t) => [t
   one it has not is a developer error (`leyyo.sql.unsupported-transaction`: SQL Server has no
   read-only transaction). Oracle runs the next stronger level it has, SQLite always serializable.
   `retries` runs the whole work again after a `SqlDeadlockError` (a deadlock, a serialization
-  failure), waiting 50, 100, 200... ms; the work then does nothing but its statements.
+  failure), waiting 50, 100, 200... ms (at most 1 s, each spread by ±20 %, through `retryTool` of
+  `@leyyo/util-retry`); the work then does nothing but its statements. `signal` of the options ends
+  the waits: the last `SqlDeadlockError` is thrown.
 - `stream` reads rows as they come where the library can (a server-side cursor on PostgreSQL,
   row streams on MySQL, SQL Server and Oracle, `iterate` on SQLite); breaking off the loop ends
   the statement. In a transaction `tx.stream` reads through the transaction's connection

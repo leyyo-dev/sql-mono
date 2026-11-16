@@ -90,6 +90,8 @@ export class FakeDatabase extends SqlBase<FakeClient, SqlFileOptions> {
   openGate: Promise<void> | undefined;
   /** The clients `open` gave, in order. */
   readonly clients: FakeClient[] = [];
+  /** When set, `shut` waits for it before the client counts as closed. */
+  shutGate: Promise<void> | undefined;
 
   static create(name?: string): FakeSetup {
     return new SqlSetup<FakeDatabase, SqlFileOptions, SqlFileOptions, FakeNative>(
@@ -119,9 +121,9 @@ export class FakeDatabase extends SqlBase<FakeClient, SqlFileOptions> {
     return client;
   }
 
-  protected shut(native: FakeClient): Promise<void> {
+  protected async shut(native: FakeClient): Promise<void> {
+    await this.shutGate;
     native.isClosed = true;
-    return Promise.resolve();
   }
 
   protected run<R>(native: FakeClient, sql: string, params?: SqlParams): Promise<SqlResult<R>> {

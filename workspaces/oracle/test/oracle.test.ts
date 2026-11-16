@@ -258,6 +258,47 @@ describe('[3.1] error mapping', () => {
       assert.ok(db.mapError(oracleError({ code })) instanceof SqlDatabaseError, code);
     }
   });
+
+  test('[3.1.12] a statement or a stream that failed keeps its own error when its connection cannot be given back', async () => {
+    const db = SqlOracle.create().configure(SQL).attach();
+    const failed = Object.assign(new Error('NJS-123: call timeout of 500 ms exceeded'), {
+      code: 'NJS-123',
+    });
+    const closes: unknown[] = [];
+    const connection = {
+      execute: () => Promise.reject(failed),
+      queryStream: () => {
+        throw failed;
+      },
+      close: () => {
+        closes.push('close');
+        return Promise.reject(
+          Object.assign(new Error('NJS-003: invalid connection'), { code: 'NJS-003' }),
+        );
+      },
+    };
+    const pool = { getConnection: () => Promise.resolve(connection) };
+    const internals = db as unknown as {
+      run(native: unknown, sql: string): Promise<unknown>;
+      streamRows(native: unknown, sql: string): AsyncGenerator;
+    };
+    await assert.rejects(internals.run.call(db, pool, 'SELECT 1 FROM DUAL'), (e: unknown) => {
+      assert.equal(e, failed);
+      return true;
+    });
+    await assert.rejects(
+      async () => {
+        for await (const row of internals.streamRows.call(db, pool, 'SELECT 1 FROM DUAL')) {
+          assert.ok(row);
+        }
+      },
+      (e: unknown) => {
+        assert.equal(e, failed);
+        return true;
+      },
+    );
+    testMatch.same(closes, ['close', 'close']);
+  });
 });
 
 describe('[3.2] timeouts', () => {
@@ -345,5 +386,76 @@ describe.skipIf(!isSet)('[5.1] Oracle timeouts', () => {
     } finally {
       await db.close();
     }
+  });
+
+  test('[5.1.3] a statement past its callTimeout is stopped on the server (a break), and its one connection answers at once', async () => {
+    const db = await open({ statementTimeoutMs: 500 });
+    // Minutes of work for the server. A PL/SQL sleep (DBMS_SESSION.SLEEP) would not do: it
+    // ignores a break until it wakes.
+    const slow =
+      'SELECT COUNT(*) AS n FROM (SELECT LEVEL FROM DUAL CONNECT BY LEVEL <= 3000) a, (SELECT LEVEL FROM DUAL CONNECT BY LEVEL <= 3000) b, (SELECT LEVEL FROM DUAL CONNECT BY LEVEL <= 300) c';
+    try {
+      const startedAt = Date.now();
+      await assert.rejects(db.execute(slow), SqlTimeoutError);
+      await assert.rejects(
+        db.transaction((tx) => tx.execute(slow)),
+        SqlTimeoutError,
+      );
+      // The pool has one connection: a statement the server still ran would hold it.
+      const { rows } = await db.execute('SELECT 1 AS n FROM DUAL');
+      testMatch.same(rows, [{ N: 1 }]);
+      assert.ok(Date.now() - startedAt < 4000);
+    } finally {
+      await db.close();
+    }
+  }, 30_000);
+});
+
+describe('[3.3] settings out of range', () => {
+  afterEach(() => {
+    sqls.$testReset();
+    config.$testReset();
+  });
+
+  test('[3.3.1] a time outside 0..2147483647 ms, a fraction or a negative count is refused in the options and at the config load', () => {
+    for (const options of [
+      { statementTimeoutMs: -1 },
+      { statementTimeoutMs: 2_147_483_648 },
+      { connectTimeoutMs: 1.5 },
+      { streamIdleTimeoutMs: Number.NaN },
+      { pool: { acquireTimeoutMs: Number.POSITIVE_INFINITY } },
+      { pool: { max: -1 } },
+      { pool: { min: 5, max: 2 } },
+    ]) {
+      assert.throws(
+        () =>
+          SqlOracle.create('bad')
+            .configure({ ...SQL, ...options })
+            .attach(),
+        testMatch.error({ code: 'leyyo.sql.invalid-options' }),
+        JSON.stringify(options),
+      );
+      sqls.$testReset();
+    }
+    assert.ok(
+      SqlOracle.create('edge')
+        .configure({
+          ...SQL,
+          ...{ statementTimeoutMs: 0, connectTimeoutMs: 2_147_483_647, pool: { min: 1, max: 1 } },
+        })
+        .attach(),
+    );
+    config.load({
+      sources: [
+        testTool.source(
+          {
+            ...{ SQL_ORACLE_HOST: 'db', SQL_ORACLE_DATABASE: 'x', SQL_ORACLE_USER: 'x' },
+            SQL_ORACLE_STATEMENT_TIMEOUT_MS: '2147483648',
+          },
+          'env',
+        ),
+      ],
+    });
+    assert.throws(() => config.get(SqlOracleConfig));
   });
 });

@@ -21,7 +21,11 @@ import {
 } from '@leyyo/sql';
 import mssql from 'mssql';
 import type { config as MssqlConfig, ConnectionPool, Request } from 'mssql';
-import { SqlMssqlConfig, type SqlMssqlOptions } from './config/mssql.config.ts';
+import {
+  SQL_MSSQL_CANCEL_TIMEOUT_DEFAULT_MS,
+  SqlMssqlConfig,
+  type SqlMssqlOptions,
+} from './config/mssql.config.ts';
 
 /** The isolation levels of mssql. */
 const ISOLATION: Readonly<Record<SqlIsolation, number>> = {
@@ -100,12 +104,6 @@ const UNAVAILABLE_CODES = new Set([
 /** The longest wait tarn's timers take; `0` (wait as long as it takes) becomes it. */
 const LONGEST_WAIT_MS = 2_147_483_647;
 
-/**
- * How long a rollback waits for the cancelled statements of its transaction before it gives up on
- * the connection and closes it.
- */
-const CANCEL_WAIT_MS = 5_000;
-
 /** The parts of a tedious connection the driver closes when a transaction cannot end. */
 interface TediousConnection {
   close(): void;
@@ -132,6 +130,7 @@ const CONSTRAINT_MESSAGES = [/constraint ['"]([^'"]+)['"]/i, /unique index '([^'
  */
 export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
   private readonly _library: Partial<MssqlConfig>;
+  private _cancelTimeoutMs: number = SQL_MSSQL_CANCEL_TIMEOUT_DEFAULT_MS;
 
   /** The setup of an MSSQL database. */
   static create(name?: string): SqlMssqlSetup {
@@ -152,7 +151,9 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
   }
 
   protected async open(options: SqlMssqlOptions): Promise<ConnectionPool> {
-    const pool = new mssql.ConnectionPool(this._configOf(options));
+    const given = this._configOf(options);
+    this._cancelTimeoutMs = given.options?.cancelTimeout ?? SQL_MSSQL_CANCEL_TIMEOUT_DEFAULT_MS;
+    const pool = new mssql.ConnectionPool(given);
     // A connection of the pool that breaks emits on the pool; without a listener the process
     // would exit.
     pool.on('error', (e: unknown) => {
@@ -219,7 +220,8 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
    * out. mssql refuses a rollback (and a commit) while a statement of the transaction runs
    * (`EREQINPROG`: the work failed while another statement ran, `Promise.all` of two), and only a
    * rollback or a commit that runs gives the connection back, so it would stay checked out with
-   * its locks held. The running statements are cancelled and waited for (at most 5 s), then the
+   * its locks held. The running statements are cancelled and waited for (at most `cancelTimeoutMs`,
+   * 5 s by default), then the
    * rollback runs again; when it still fails, the connection is closed and given back, and the
    * pool replaces it. A transaction the server ended itself has given its connection back already.
    */
@@ -241,11 +243,16 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
       request.cancel();
     }
     let timer: NodeJS.Timeout | undefined;
+    const waitMs = this._cancelTimeoutMs;
     await Promise.race([
       Promise.allSettled(running.values()),
-      new Promise((resolve) => {
-        timer = setTimeout(resolve, CANCEL_WAIT_MS);
-      }),
+      ...(waitMs > 0
+        ? [
+            new Promise((resolve) => {
+              timer = setTimeout(resolve, waitMs);
+            }),
+          ]
+        : []),
     ]);
     clearTimeout(timer);
     try {
@@ -418,7 +425,9 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
    * 10 s, a statement runs at most 5 min (mssql's own default is 15 s, which cuts normal work
    * short) and a caller waits at most 10 s for a free connection (`SQL_TIMEOUT_DEFAULTS`); tarn and
    * tedious cannot wait forever, so `0` of those two waits as long as a timer can (about 24 days). tedious keeps TCP
-   * keepalive on by itself.
+   * keepalive on by itself. A statement past its `requestTimeout` is cancelled on the server
+   * (tedious sends an attention), whose acknowledgement is waited for at most `cancelTimeoutMs`
+   * (tedious's `cancelTimeout`, 5 s; `0` waits as long as it takes) before the connection is closed.
    */
   private _configOf(sql: SqlMssqlOptions): MssqlConfig {
     const own = this._library;
@@ -450,6 +459,9 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
         .filter((k) => own.pool?.[k as keyof typeof pool] !== undefined)
         .map((k) => `pool.${k}`),
       ...(sql.ssl !== undefined && own.options?.encrypt !== undefined ? ['options.encrypt'] : []),
+      ...(sql.cancelTimeoutMs !== undefined && own.options?.cancelTimeout !== undefined
+        ? ['options.cancelTimeout']
+        : []),
     ];
     if (overridden.length > 0) {
       logger.named(this).warn('Options of .native(...) are overridden by the options', {
@@ -464,7 +476,12 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
       ...leyyo,
       server: sql.host,
       pool: { acquireTimeoutMillis: SQL_TIMEOUT_DEFAULTS.acquireMs, ...own.pool, ...pool },
-      options: { ...own.options, ...(sql.ssl === undefined ? {} : { encrypt: sql.ssl }) },
+      options: {
+        cancelTimeout: SQL_MSSQL_CANCEL_TIMEOUT_DEFAULT_MS,
+        ...own.options,
+        ...(sql.ssl === undefined ? {} : { encrypt: sql.ssl }),
+        ...(sql.cancelTimeoutMs === undefined ? {} : { cancelTimeout: sql.cancelTimeoutMs }),
+      },
     };
   }
 }

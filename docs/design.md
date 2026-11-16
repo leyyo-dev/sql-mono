@@ -155,7 +155,7 @@ sqls.list();
   `DeveloperError` on that first access.
 - `SqlHost` is `@Injectable` and joins the application when `@leyyo/sql` is imported: it reads the
   config of the connections that take one and opens every connection at bootstrap (all at once; one that fails stops the start) and closes them at
-  shutdown (one that fails to close does not keep the others open, and its error is logged as a warning). No signal handlers of its own.
+  shutdown (one that fails to close does not keep the others open, and its error is logged as a warning; one that has not closed within `SQL_TIMEOUT_DEFAULTS.closeMs`, 8 s, below the 10 s core gives a shutdown hook, is named once in a warning and goes on closing in the background, 2026-11-16). No signal handlers of its own.
 - `sqls.hook(hookOrTransport, { digestKey? })` attaches a `SqlHook` (`SourceHook` of
   `@leyyo/core`) or a transport: `connect()` sends `opened` once a connection is open, `close()`
   sends `closed` with how long it was open, after the work and unawaited (`docs/hooks.md` of
@@ -232,6 +232,30 @@ Each driver has a mapper from its library's errors to these classes; the origina
   rollback or commit mssql refuses while a statement of it runs (`EREQINPROG`) cancels the
   statement, waits for it and rolls back again, else closes the connection; it never stays
   checked out.
+- A MySQL statement past its timeout (2026-11-16): mysql2 only gives up on it, the statement keeps
+  running on the server. Its connection is destroyed (never given back to the pool), and
+  `SqlMysql.killQuery(threadId)` sends `KILL QUERY` on a connection opened for it (the pool may be
+  full), within `killTimeoutMs` (`SQL_MYSQL_KILL_TIMEOUT_MS`, 5 s by default, a tuning field;
+  `0` sets no limit) for the connect and again for the statement. The caller never waits for it: it
+  gets its `SqlTimeoutError` at once, and a kill that fails is only logged as a warning (a thread
+  that already ended is no failure). knex and Kysely over the MySQL pool call it the same way, and
+  so do the drivers built on `SqlMysql` (TiDB).
+- A statement past its timeout in the other drivers (2026-11-16), checked live: PostgreSQL's limit
+  is the session's `statement_timeout`, so the server cancels the statement itself (no client
+  timer; a cursor's `FETCH` has the same limit). MSSQL's `requestTimeout` makes tedious cancel the
+  request on the server (an attention), whose acknowledgement waits at most `cancelTimeoutMs`
+  (`SQL_MSSQL_CANCEL_TIMEOUT_MS`, 5 s, tedious's `cancelTimeout`; `0` sets no limit) before the
+  connection is closed; the rollback that cancels running statements uses the same bound. Oracle's
+  `callTimeout` sends a break to the server (a PL/SQL sleep ignores it until it wakes). SQLite runs on the thread, so nothing runs on behind a
+  caller and nothing can interrupt it (`node:sqlite` has no interrupt). knex and Kysely run on the
+  same pools and connections, so they get the same behaviour.
+- The time and size settings are range-checked (2026-11-16, `sqlLimits` of `@leyyo/sql`): a time
+  (`*Ms`, also in `pool`) is a whole number of milliseconds from 0 (no limit) to 2147483647, the
+  longest timer of Node.js (a longer one, `Infinity` or `NaN` fires at once); a size (`*Bytes`) and
+  `pool.min` / `pool.max` whole numbers from 0, `min` at most `max`. Options in code are refused at
+  `.attach()`, a config section at its load (`validate`), both with `leyyo.sql.invalid-options`.
+- The socket codes that mean "the server cannot be reached" come from `networkErrors.codes` of
+  `@leyyo/core` (2.0.3), the one table of leyyo (`SqlBase.isNetworkCode`).
 - The mappers know the codes of PostgreSQL, MySQL, MSSQL and Oracle.
 - A busy server is never `SqlUnavailableError` (2026-11-15, dsr.10.1): PostgreSQL's class `53` and
   MySQL's `1040`, `1203` and `1226` are `SqlQuotaError`; MySQL's `1317` (a statement interrupted

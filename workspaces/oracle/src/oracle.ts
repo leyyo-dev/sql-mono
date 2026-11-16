@@ -280,13 +280,22 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
     await native.close(10);
   }
 
+  /**
+   * One statement on a connection of the pool, given back after it. A statement that failed keeps
+   * its own error: a failure to give back its connection (often the same broken connection) is
+   * never what the caller hears.
+   */
   protected async run<R>(native: Pool, sql: string, params?: SqlParams): Promise<SqlResult<R>> {
     const connection = await this._connectionOf(native);
+    let result: SqlResult<R>;
     try {
-      return await this._statement<R>(connection, sql, params, true);
-    } finally {
-      await connection.close();
+      result = await this._statement<R>(connection, sql, params, true);
+    } catch (e) {
+      await connection.close().catch(() => undefined);
+      throw e;
     }
+    await connection.close();
+    return result;
   }
 
   /**
@@ -352,10 +361,17 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
     params?: SqlParams,
   ): AsyncGenerator<R> {
     const connection = await this._connectionOf(native);
+    let isRead = false;
     try {
       yield* this._rows<R>(connection, sql, params);
+      isRead = true;
     } finally {
-      await connection.close();
+      if (isRead) {
+        await connection.close();
+      } else {
+        // Failed or broken off: the stream's error, if any, is what the reader hears.
+        await connection.close().catch(() => undefined);
+      }
     }
   }
 

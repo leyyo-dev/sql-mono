@@ -52,6 +52,7 @@ await main.execute('SELECT * FROM users WHERE id = @p0', [7]);
 | `SQL_MSSQL_CONNECT_TIMEOUT_MS`                                          | `connectTimeoutMs`    |
 | `SQL_MSSQL_STATEMENT_TIMEOUT_MS`                                        | `statementTimeoutMs`  |
 | `SQL_MSSQL_STREAM_IDLE_TIMEOUT_MS`                                      | `streamIdleTimeoutMs` |
+| `SQL_MSSQL_CANCEL_TIMEOUT_MS`                                           | `cancelTimeoutMs`     |
 | `SQL_MSSQL_SSL`                                                         | `ssl`                 |
 
 mssql reads no environment variable of its own, so the keys have no aliases. The options are the
@@ -73,10 +74,18 @@ and the reader's next read throws `SqlTimeoutError`. `0` turns the statement and
 off; tarn and tedious cannot wait forever, so `0` of the connect and acquire timeouts waits as long
 as a timer can (about 24 days). tedious keeps TCP keepalive on by itself.
 
+A statement past `statementTimeoutMs` is stopped on the server too, not only given up on: tedious
+cancels its request (a TDS attention), and SQL Server ends the batch and answers. The answer is
+waited for at most `cancelTimeoutMs` (5 s by default, `SQL_MSSQL_CANCEL_TIMEOUT_DEFAULT_MS`;
+tedious's `cancelTimeout`; `0` waits as long as it takes); past it the connection is closed, which
+ends the batch on the server as well. The caller gets its `SqlTimeoutError` when the server has
+stopped the statement, so its locks are free by then. A rollback that cancels the running
+statements of its transaction waits for them within the same bound.
+
 A transaction whose work fails while one of its statements still runs (`Promise.all` of two
 `tx.execute`) or ends while one runs: mssql refuses the rollback and the commit then
 (`EREQINPROG`), and only a rollback or a commit gives the connection back. The driver cancels the
-running statements, waits for them (at most 5 s) and rolls back again; when that fails too, it
+running statements, waits for them (at most `cancelTimeoutMs`) and rolls back again; when that fails too, it
 closes the connection and gives it back, and the pool replaces it. The connection is never left
 checked out with its locks held.
 
@@ -98,6 +107,7 @@ checked out with its locks held.
 | `SQL_MSSQL_CONNECT_TIMEOUT_MS`      | integer              | 10000      |        |         |
 | `SQL_MSSQL_STATEMENT_TIMEOUT_MS`    | integer              | 300000     |        |         |
 | `SQL_MSSQL_STREAM_IDLE_TIMEOUT_MS`  | integer              | 60000      |        |         |
+| `SQL_MSSQL_CANCEL_TIMEOUT_MS`       | integer              | 5000       |        |         |
 | `SQL_MSSQL_SSL`                     | boolean \| undefined | (optional) |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.

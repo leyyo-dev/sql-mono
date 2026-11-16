@@ -1,8 +1,7 @@
 import { afterEach, describe, onTestFinished, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config } from '@leyyo/core';
+import { config, testResets } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { MetricsService } from '@leyyo/app-infra';
 import {
   SqlDatabaseError,
   sqlMetrics,
@@ -19,19 +18,19 @@ import {
   type FakeClient,
   type FakeNative,
 } from './fake.ts';
+import { recordedCount, recordedLabelValues, recordedTotal } from './recorded.ts';
 
-afterEach(() => {
+afterEach(async () => {
   sqlMetrics.$testReset();
   sqls.$testReset();
   config.$testReset();
+  await testResets.$testRun();
 });
 
 describe('[6.1] metrics', () => {
   test('[6.1.1] statements are counted by how they ended and timed; ping is not measured', async () => {
     config.load({ sources: [testTool.source()] });
-    const service = new MetricsService();
-    sqlMetrics.attach(service);
-    sqlMetrics.attach(service);
+    const infra = testTool.infra();
     const db = FakeDatabase.create('main').configure({ file: ':memory:' }).attach();
     await db.connect();
     await db.execute('SELECT 1');
@@ -39,18 +38,17 @@ describe('[6.1] metrics', () => {
     db.native.next = fakeLibraryError('other', 'broken');
     await assert.rejects(db.execute('SELECT 3'), SqlDatabaseError);
     await db.ping();
-    const text = await service.render();
-    assert.ok(text.includes('sql_queries_total{connection="main",result="ok"} 2'));
-    assert.ok(text.includes('sql_queries_total{connection="main",result="error"} 1'));
-    assert.ok(text.includes('sql_query_duration_seconds_count{connection="main"} 3'));
-    assert.ok(!text.includes('SELECT'));
+    const queries = 'sql_queries_total';
+    assert.equal(recordedTotal(infra, queries, { connection: 'main', result: 'ok' }), 2);
+    assert.equal(recordedTotal(infra, queries, { connection: 'main', result: 'error' }), 1);
+    assert.equal(recordedCount(infra, 'sql_query_duration_seconds', { connection: 'main' }), 3);
+    assert.ok(!recordedLabelValues(infra).some((v) => v.includes('SELECT')));
     await db.close();
   });
 
   test('[6.1.2] a stream is one statement, also when read in part; a batch is one, sent at once or not', async () => {
     config.load({ sources: [testTool.source()] });
-    const service = new MetricsService();
-    sqlMetrics.attach(service);
+    const infra = testTool.infra();
     const db = FakeDatabase.create('main').configure({ file: ':memory:' }).attach();
     const bulk = BatchDatabase.create('bulk').configure({ file: ':memory:' }).attach();
     await db.connect();
@@ -72,12 +70,12 @@ describe('[6.1] metrics', () => {
     }, SqlDatabaseError);
     await db.batch('INSERT INTO t VALUES (?)', [[1], [2], [3]]);
     await bulk.batch('INSERT INTO t VALUES (?)', [[1], [2], [3]]);
-    const text = await service.render();
     // main: the stream read in part, the batch of three sets (one at a time); bulk: the batch.
-    assert.ok(text.includes('sql_queries_total{connection="main",result="ok"} 2'));
-    assert.ok(text.includes('sql_queries_total{connection="main",result="error"} 1'));
-    assert.ok(text.includes('sql_queries_total{connection="bulk",result="ok"} 1'));
-    assert.ok(text.includes('sql_query_duration_seconds_count{connection="main"} 3'));
+    const queries = 'sql_queries_total';
+    assert.equal(recordedTotal(infra, queries, { connection: 'main', result: 'ok' }), 2);
+    assert.equal(recordedTotal(infra, queries, { connection: 'main', result: 'error' }), 1);
+    assert.equal(recordedTotal(infra, queries, { connection: 'bulk', result: 'ok' }), 1);
+    assert.equal(recordedCount(infra, 'sql_query_duration_seconds', { connection: 'main' }), 3);
   });
 });
 

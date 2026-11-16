@@ -1,42 +1,17 @@
-import { testResets } from '@leyyo/core';
-
-/** A counter of `@leyyo/app-infra`, as far as the SQL connections use it. */
-interface MetricCounter {
-  inc(labels: Readonly<Record<string, string>>, value?: number): void;
-}
-
-/** A histogram of `@leyyo/app-infra`, as far as the SQL connections use it. */
-interface MetricHistogram {
-  observe(labels: Readonly<Record<string, string>>, value: number): void;
-}
-
-/** The part of `metrics` of `@leyyo/app-infra` the SQL connections need. */
-export interface MetricFactory {
-  createCounter(config: {
-    name: string;
-    help: string;
-    labelNames: readonly string[];
-  }): MetricCounter;
-  createHistogram(config: {
-    name: string;
-    help: string;
-    labelNames: readonly string[];
-  }): MetricHistogram;
-}
+import { metricFactory, testResets, type MetricCounter, type MetricHistogram } from '@leyyo/core';
 
 /** How a statement ended. */
 export type SqlQueryResult = 'ok' | 'error';
 
 /**
- * The Prometheus metrics of the SQL connections. Nothing is measured until the host attaches
- * them, which it does only when the application has imported `@leyyo/app-infra`.
+ * The Prometheus metrics of the SQL connections, created through `metricFactory` of `@leyyo/core`
+ * at their first use. Nothing is measured until the application plugs a metrics package into the
+ * core.
  */
 export interface SqlMetrics {
-  /** Creates the metrics once; later calls do nothing. */
-  attach(factory: MetricFactory): void;
   /** Counts a statement by how it ended and observes how long it took. */
   executed(connection: string, result: SqlQueryResult, seconds: number): void;
-  /** Only for tests: forgets the metrics, so another factory can be attached. */
+  /** Only for tests: forgets the metrics; they are created again at their first use. */
   $testReset(): void;
 }
 
@@ -44,30 +19,34 @@ class SqlMetricsImpl implements SqlMetrics {
   private _queries: MetricCounter | undefined;
   private _duration: MetricHistogram | undefined;
 
-  attach(factory: MetricFactory): void {
-    if (this._queries !== undefined) {
-      return;
-    }
-    this._queries = factory.createCounter({
-      name: 'sql_queries_total',
-      help: 'Statements run on a SQL connection, by how they ended',
-      labelNames: ['connection', 'result'],
-    });
-    this._duration = factory.createHistogram({
-      name: 'sql_query_duration_seconds',
-      help: 'How long a statement on a SQL connection took',
-      labelNames: ['connection'],
-    });
-  }
-
   executed(connection: string, result: SqlQueryResult, seconds: number): void {
-    this._queries?.inc({ connection, result });
-    this._duration?.observe({ connection }, seconds);
+    this._queriesMetric().inc({ connection, result });
+    this._durationMetric().observe({ connection }, seconds);
   }
 
   $testReset(): void {
     this._queries = undefined;
     this._duration = undefined;
+  }
+
+  /** The counter of the statements, created at its first use. */
+  private _queriesMetric(): MetricCounter {
+    this._queries ??= metricFactory.createCounter({
+      name: 'sql_queries_total',
+      help: 'Statements run on a SQL connection, by how they ended',
+      labelNames: ['connection', 'result'],
+    });
+    return this._queries;
+  }
+
+  /** The histogram of the statement durations, created at its first use. */
+  private _durationMetric(): MetricHistogram {
+    this._duration ??= metricFactory.createHistogram({
+      name: 'sql_query_duration_seconds',
+      help: 'How long a statement on a SQL connection took',
+      labelNames: ['connection'],
+    });
+    return this._duration;
   }
 }
 

@@ -145,9 +145,9 @@ inject it (`@InjectSql`).
 
 ## Health and metrics
 
-When the application has imported `@leyyo/app-infra`, `SqlHost` gives every connection a
-non-critical health check, `sql-<name>` (`ping`), and `sqlMetrics` measures the statements on
-the metrics endpoint:
+`SqlHost` registers a non-critical health check per connection, `sql-<name>` (`ping`), in
+`healthChecks` of `@leyyo/core`, and `sqlMetrics` measures the statements through
+`metricFactory` of `@leyyo/core`, creating its metrics at their first use:
 
 | Metric                       | Labels                 |
 | ---------------------------- | ---------------------- |
@@ -158,7 +158,9 @@ the metrics endpoint:
 stream (timed until its last row is read; a reader that stops early ends it `ok`) and a `batch`,
 whether the driver sends its sets at once (Oracle's `executeMany`) or one after the other. `ping`
 is not measured, and the SQL text never becomes a label.
-Without `@leyyo/app-infra` nothing is measured.
+The package never depends on `@leyyo/app-infra`: when the application imports it, it plugs
+itself into these contracts, runs the checks and serves the metrics; without it nothing is checked
+or measured. A test plugs the recorder of `testTool.infra()` (`@leyyo/core/testing`) instead.
 
 ## Hooks
 

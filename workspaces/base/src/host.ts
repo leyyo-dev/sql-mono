@@ -3,13 +3,12 @@ import {
   Injectable,
   logger,
   type Connection,
+  healthChecks,
   OnBootstrap,
   OnShutdown,
-  packageGuard,
 } from '@leyyo/core';
 import { SqlUnavailableError } from './errors/sql-unavailable.error.ts';
-import { sqlMetrics } from './metrics.ts';
-import { healthChecks, sqls, type SqlPoolImpl } from './pool.ts';
+import { sqls, type SqlPoolImpl } from './pool.ts';
 import { SQL_TIMEOUT_DEFAULTS } from './timeouts.ts';
 import type { SqlBase } from './base.ts';
 
@@ -18,9 +17,9 @@ const databasePool = sqls as SqlPoolImpl;
 
 /**
  * Puts the SQL connections into the lifecycle: they open at bootstrap and close at shutdown.
- * When the application has imported `@leyyo/app-infra`, every connection gets a non-critical
- * health check, `sql-<name>`, and `sqlMetrics` measures the statements. Joins the application when the package is imported; never
- * call it yourself.
+ * Every connection gets a non-critical health check, `sql-<name>`, through `healthChecks` of
+ * `@leyyo/core`; it runs once the application plugs a health package into the core. Joins the
+ * application when the package is imported; never call it yourself.
  */
 @Injectable()
 export class SqlHost {
@@ -42,7 +41,7 @@ export class SqlHost {
         }),
       ),
     );
-    await this._attachInfra();
+    this._registerChecks();
   }
 
   /**
@@ -106,26 +105,17 @@ export class SqlHost {
     }
   }
 
-  /**
-   * A check per connection and the metrics of `sqlMetrics`, when the application has imported
-   * `@leyyo/app-infra`; it is never loaded from here, so an application without it gets no infra endpoints.
-   */
-  private async _attachInfra(): Promise<void> {
-    if (!packageGuard.has('@leyyo/app-infra')) {
-      return;
-    }
-    const infra = await import('@leyyo/app-infra');
-    sqlMetrics.attach(infra.metrics);
+  /** A non-critical check per connection, `sql-<name>`, registered once per process. */
+  private _registerChecks(): void {
     for (const connection of databasePool.list()) {
       const name = `sql-${connection.name}`;
       if (!healthChecks.has(name)) {
-        infra.health.register({
+        healthChecks.register({
           name,
           critical: false,
           ...this._connectionOf(connection.name),
           check: () => connection.ping(),
         });
-        healthChecks.add(name);
       }
     }
   }

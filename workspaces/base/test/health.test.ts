@@ -1,9 +1,7 @@
 import { afterEach, describe, onTestFinished, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, connections, Injectable, logger } from '@leyyo/core';
+import { config, connections, Injectable, logger, testResets } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import '@leyyo/app-infra';
-import { health } from '@leyyo/app-infra';
 import {
   InjectSql,
   SqlAuthenticationError,
@@ -15,22 +13,24 @@ import {
   type SqlBase,
 } from '@leyyo/sql';
 import { FakeDatabase, fakeLibraryError, type FakeLibraryError } from './fake.ts';
+import { recordedCheck } from './recorded.ts';
 
-afterEach(() => {
+afterEach(async () => {
   vi.useRealTimers();
   connections.$testReset();
   sqls.$testReset();
-  health.$testReset();
   config.$testReset();
+  await testResets.$testRun();
 });
 
 describe('[5.1] health checks', () => {
-  test('[5.1.1] every connection gets a non-critical check once @leyyo/app-infra is loaded', async () => {
+  test('[5.1.1] every connection gets a non-critical check in the health checks of the core', async () => {
+    const infra = testTool.infra();
     config.load({ sources: [testTool.source()] });
     const main = FakeDatabase.create('main').configure({ file: ':memory:' }).attach();
     const host = new SqlHost();
     await host.connect();
-    testMatch.like((await health.check()).components['sql-main'], {
+    testMatch.like(await recordedCheck(infra, 'sql-main'), {
       status: 'UP',
       critical: false,
     });
@@ -40,12 +40,13 @@ describe('[5.1] health checks', () => {
 
   test('[5.1.2] an optional connection that cannot open lets the start go on, fails fast and comes back', async () => {
     vi.useFakeTimers();
+    const infra = testTool.infra();
     config.load({ sources: [testTool.source()] });
     const cache = FakeDatabase.create('cache').configure({ file: ':memory:' }).optional().attach();
     cache.failOpen = fakeLibraryError('unavailable', 'refused');
     const host = new SqlHost();
     await host.connect();
-    testMatch.like((await health.check()).components['sql-cache'], {
+    testMatch.like(await recordedCheck(infra, 'sql-cache'), {
       status: 'DOWN',
       critical: false,
       required: false,
@@ -66,6 +67,7 @@ describe('[5.1] health checks', () => {
   });
 
   test('[5.1.4] the classes that inject a connection are its users', async () => {
+    const infra = testTool.infra();
     config.load({ sources: [testTool.source()] });
     FakeDatabase.create('friends').configure({ file: ':memory:' }).attach();
     @Injectable()
@@ -75,7 +77,7 @@ describe('[5.1] health checks', () => {
     const host = new SqlHost();
     await host.connect();
     assert.equal(new FriendRepo().db.name, 'friends');
-    testMatch.like((await health.check()).components['sql-friends'], {
+    testMatch.like(await recordedCheck(infra, 'sql-friends'), {
       required: true,
       usedBy: ['FriendRepo'],
     });
@@ -113,12 +115,13 @@ describe('[5.1] health checks', () => {
 
   test('[5.1.6] after a reset, a host registers the check of a connection of the same name again', async () => {
     for (let run = 0; run < 2; run++) {
+      const infra = testTool.infra();
       config.load({ sources: [testTool.source()] });
       const main = FakeDatabase.create('main').configure({ file: ':memory:' }).attach();
       const host = new SqlHost();
       await host.connect();
       testMatch.like(
-        (await health.check()).components['sql-main'],
+        await recordedCheck(infra, 'sql-main'),
         { status: 'UP' },
         `run ${String(run)}`,
       );
@@ -126,8 +129,8 @@ describe('[5.1] health checks', () => {
       await host.close();
       connections.$testReset();
       sqls.$testReset();
-      health.$testReset();
       config.$testReset();
+      await testResets.$testRun();
     }
   });
 });

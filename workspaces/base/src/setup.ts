@@ -92,13 +92,13 @@ export interface SqlFileOptions {
  */
 export class SqlPoolConfig implements SqlPoolOptions {
   /** The fewest connections kept open. */
-  @Field('integer | undefined') min: number | undefined;
+  @Field('leyyo.core.Integer | undefined') min: number | undefined;
   /** The most connections open at once. */
-  @Field('integer | undefined') max: number | undefined;
+  @Field('leyyo.core.Integer | undefined') max: number | undefined;
   /** How long an unused connection stays open. */
-  @Field('integer | undefined') idleTimeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined') idleTimeoutMs: number | undefined;
   /** How long a caller waits for a free connection; `0` waits as long as it takes. */
-  @Field('integer') acquireTimeoutMs = 10000;
+  @Field('leyyo.core.Integer') acquireTimeoutMs = 10000;
 }
 
 /** Creates a connection from where its settings come from, its name and `.native(...)`. */

@@ -32,25 +32,25 @@ export type SqlMysqlOptions = SqlServerOptions & {
 })
 export class SqlMysqlConfig implements SqlMysqlOptions {
   /** `SQL_MYSQL_HOST`. */
-  @Field('text') @Host() @Sealed() host!: string;
+  @Field('leyyo.core.PlainText') @Host() @Sealed() host!: string;
   /** `SQL_MYSQL_PORT`. */
-  @Field('integer | undefined') @Port() @Sealed() port: number | undefined;
+  @Field('leyyo.core.Integer | undefined') @Port() @Sealed() port: number | undefined;
   /** `SQL_MYSQL_DATABASE`. */
-  @Field('text') @Sealed() database!: string;
+  @Field('leyyo.core.PlainText') @Sealed() database!: string;
   /** `SQL_MYSQL_USER`. */
-  @Field('text') @Sealed() user!: string;
+  @Field('leyyo.core.PlainText') @Sealed() user!: string;
   /** `SQL_MYSQL_PASSWORD`. */
-  @Field('text | undefined') @Secret() @Sealed() password: string | undefined;
+  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() password: string | undefined;
   /** `SQL_MYSQL_POOL_MIN`, `_POOL_MAX`, `_POOL_IDLE_TIMEOUT_MS`, `_POOL_ACQUIRE_TIMEOUT_MS` (10 s). */
   @Field(SqlPoolConfig) pool!: SqlPoolConfig;
   /** `SQL_MYSQL_CONNECT_TIMEOUT_MS`: 10 s, `0` turns it off. */
-  @Field('integer') connectTimeoutMs = 10000;
+  @Field('leyyo.core.Integer') connectTimeoutMs = 10000;
   /** `SQL_MYSQL_STATEMENT_TIMEOUT_MS`: 5 min, a ceiling; `0` turns it off. */
-  @Field('integer') statementTimeoutMs = 300000;
+  @Field('leyyo.core.Integer') statementTimeoutMs = 300000;
   /** `SQL_MYSQL_STREAM_IDLE_TIMEOUT_MS`: 60 s without a read ends a stream; `0` turns it off. */
-  @Field('integer') streamIdleTimeoutMs = 60000;
+  @Field('leyyo.core.Integer') streamIdleTimeoutMs = 60000;
   /** `SQL_MYSQL_KILL_TIMEOUT_MS`: 5 s for stopping a timed-out statement; `0` turns it off. */
-  @Field('integer') killTimeoutMs = SQL_MYSQL_KILL_TIMEOUT_DEFAULT_MS;
+  @Field('leyyo.core.Integer') killTimeoutMs = SQL_MYSQL_KILL_TIMEOUT_DEFAULT_MS;
   /** `SQL_MYSQL_SSL`. */
   @Field('boolean | undefined') @Sealed() ssl: boolean | undefined;
 }

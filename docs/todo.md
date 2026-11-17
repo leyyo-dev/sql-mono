@@ -19,3 +19,9 @@ Found while writing `docs/use-cases.md`; the code is right, the docs follow it.
 - [7][mid] The comments of `SqlBase` and `SqlTransactionOptions` say the newsql drivers set their
   own transaction retries; none overrides `transactionRetries`, so it stays 0 (as newsql's
   `design.md` says).
+
+## From the SDK list (user, 2026-11-18)
+
+- [8][low] Add the **serverless drivers**: Neon (`@neondatabase/serverless`, Postgres over
+  HTTP / WebSocket), PlanetScale (`@planetscale/database`, MySQL over HTTP) and libSQL / Turso
+  (`@libsql/client`, beside `workspaces/sqlite`).

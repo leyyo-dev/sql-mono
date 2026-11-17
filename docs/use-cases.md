@@ -1,0 +1,188 @@
+# Use cases
+
+The reasons behind the features of leyyo/sql-mono, written down so the examples, the tutorials and
+the getting-started guide (Phase 6 of `todo.md` in leyyo/common-mono) can tell the story behind
+each API. One section per feature: the situation a team meets, what a NestJS team does about it
+today, what Leyyo offers, and what it brings. The design is in `design.md`.
+
+## One error class set for five databases (2026-11-01, 2026-11-14)
+
+**Situation.** A duplicate key is SQLSTATE `23505` on PostgreSQL, `ER_DUP_ENTRY` (1062) on MySQL,
+2627 on SQL Server, `ORA-00001` on Oracle and `SQLITE_CONSTRAINT_UNIQUE` on SQLite. An error
+handler that answers 409 for a duplicate, 503 for a lost connection and 504 for a timeout has to
+know all of them.
+
+**In NestJS.** The libraries' errors pass through as they are. TypeORM wraps them in
+`QueryFailedError` with the driver's code inside; Prisma has its own `P2002` codes. Teams write an
+exception filter per database, and a timeout, a full pool and a down server often all end as 500.
+
+**What Leyyo offers.** Every driver maps its library's errors to one set of classes in
+`@leyyo/sql`, each extending a base class of `@leyyo/core` with its status: `SqlDuplicateError`
+(409), `SqlIntegrityError` (422), `SqlDeadlockError` (409), `SqlTimeoutError` (504),
+`SqlQuotaError` (429), `SqlUnavailableError` (503), `SqlQueryError`, `SqlRaisedError`, ... The
+original error is the `cause`; no class carries a code.
+
+```ts
+try {
+  await db.execute('INSERT INTO users (email) VALUES ($1)', [email]);
+} catch (e) {
+  if (e instanceof SqlDuplicateError) {
+    throw new EmailTakenError({ email });
+  }
+  throw e;
+}
+```
+
+**What it brings.**
+
+- Callers recognize errors by class, the same on every database and in knex, Kysely and the ORM
+  adapters, which reuse the mapping.
+- A busy server (`SqlQuotaError`) or a full pool (`SqlTimeoutError`) never marks the connection
+  down; only `SqlUnavailableError` does.
+- `mapError(e)` maps errors of the library's own client too, when the application wants them.
+
+## Named connections with one setup for every database (2026-11-01, `dsr` 2026-11-08)
+
+**Situation.** A service talks to its main PostgreSQL, a reporting replica and a local SQLite
+cache. Each library has its own config shape, its own pool options and its own env variables.
+
+**In NestJS.** `TypeOrmModule.forRoot` / `forRootAsync` with named connections and
+`@InjectDataSource('reports')`, which is mature for TypeORM. Raw drivers (`pg`, `mysql2`) get a
+custom provider per project.
+
+**What Leyyo offers.** One setup chain per driver with the same Leyyo options, a config class per
+driver (`SQL_POSTGRES_*`, a named connection `SQL_POSTGRES_REPORTS_*`), a pool by name and a lazy
+`@InjectSql` accessor.
+
+```ts
+SqlPostgres.create().configure(SQL_POSTGRES_CONFIG).attach(); // SQL_POSTGRES_*
+SqlSqlite.create('cache').configure({ file: './data/cache.db' }).attach();
+
+@Injectable()
+class ReportService {
+  @InjectSql(SqlPostgres, 'reports') accessor pg!: SqlPostgres; // typed `native`: pg's Pool
+}
+```
+
+**What it brings.**
+
+- The same options (`pool`, `connectTimeoutMs`, `statementTimeoutMs`, `ssl`) on PostgreSQL,
+  MySQL, SQL Server, Oracle and SQLite.
+- Connections open at bootstrap and close at shutdown, with a bounded close (8 s) that never holds
+  the process.
+- The driver is the only package that installs its library, so one copy runs per process.
+
+## Statements in the database's own dialect, the client for the rest (2026-11-01)
+
+**Situation.** A team copies a statement from its database tool and wants it to run as it is, but
+also wants transactions with retries, streams and batches without dropping to the raw client.
+
+**In NestJS.** Raw drivers or `dataSource.query()` of TypeORM; retries of a deadlock are written by
+hand.
+
+**What Leyyo offers.** `execute(sql, params)` runs a statement in the database's own placeholders
+(`$1`, `?`, `@name`, `:name`); `transaction(work, { isolation, isReadOnly, retries })` runs work on
+one connection and runs it again on `SqlDeadlockError`; `stream` and `batch` cover the rest;
+`native` is the library's client for anything else.
+
+```ts
+await db.transaction(
+  async (tx) => {
+    await tx.execute('UPDATE accounts SET balance = balance - $1 WHERE id = $2', [100, from]);
+    await tx.execute('UPDATE accounts SET balance = balance + $1 WHERE id = $2', [100, to]);
+  },
+  { isolation: 'serializable', retries: 3 },
+);
+```
+
+**What it brings.**
+
+- No SQL rewriting: a statement from the database's own tools runs unchanged.
+- Deadlock and serialization retries with backoff, in one option.
+- Rows come back as the library gives them; only the envelope (`rows`, `affected`) is shared.
+
+## Timeouts that stop waiting forever, and stop the server too (2026-11-15, 2026-11-16)
+
+**Situation.** A slow statement holds a connection; the caller gives up, but the statement keeps
+running on the server. A pool with no free connection waits without limit.
+
+**In NestJS.** The libraries' defaults, which differ: mysql2 gives up on the client and leaves the
+statement running; pg has no statement timeout unless the session sets one. Teams discover this in
+production.
+
+**What Leyyo offers.** Generous default ceilings on every driver (`SQL_TIMEOUT_DEFAULTS`: connect
+10 s, a free connection 10 s, a statement 5 min, an idle stream 60 s), each configurable. Past its
+timeout a statement is stopped on the server too: PostgreSQL's `statement_timeout`, SQL Server's
+attention, Oracle's `callTimeout`, and on MySQL a `KILL QUERY` on a separate connection.
+
+**What it brings.**
+
+- A caller gets `SqlTimeoutError` at once; the server does not keep the work running behind it.
+- knex and Kysely over the same pools behave the same.
+- Time and size settings are range-checked at `.attach()` (`leyyo.sql.invalid-options`).
+
+## knex and Kysely on the same connection (2026-11-07, 2026-11-13)
+
+**Situation.** Part of the team writes raw SQL, part prefers a query builder. Two libraries usually
+mean two pools, two configs and two sets of errors.
+
+**In NestJS.** `nestjs-knex` and `nestjs-kysely` give a module per library, each with its own pool.
+
+**What Leyyo offers.** `@leyyo/sql-knex` and `@leyyo/sql-kysely` are virtual layers over a database
+type: they build the type's driver connection, or share an attached one with the same parameters;
+knex runs on the connection's pool, so `await`, transactions and streams work on every type,
+SQL Server and SQLite included.
+
+```ts
+const kx = SqlKnex.create().configure('postgres').attach();
+await kx.native('users').where({ id: 7 });
+
+SqlKysely.configure('postgres'); // `main`, reads SQL_POSTGRES_*
+```
+
+**What it brings.**
+
+- One pool per database, whichever API runs the query.
+- The error classes, timeouts and metrics of the driver reach the builders.
+- Other packages register their types (`sqlKnexTypes`), as leyyo/newsql-mono does for CockroachDB,
+  YugabyteDB and TiDB.
+
+## A shared suite every driver passes
+
+**Situation.** Five drivers written by hand drift: one maps a timeout differently, one closes its
+pool twice.
+
+**In NestJS.** Each module is tested by its own maintainers; nothing checks that they behave alike.
+
+**What Leyyo offers.** `@leyyo/sql/testing` holds the suite every driver must pass: setup checks,
+the pool, `execute`, the error classes. SQLite runs it always, in memory; the server drivers run it
+when their host is set (`SQL_POSTGRES_HOST`, ...).
+
+**What it brings.**
+
+- Behaviour is the same on every database, checked on every change.
+- Unit tests of an application can run on SQLite with the same error classes.
+
+## Health, metrics and lifecycle hooks of every connection
+
+**Situation.** Each connection should show up in readiness checks, count its queries and tell
+other systems when it opened or closed.
+
+**In NestJS.** `@nestjs/terminus` has a TypeORM indicator; Prometheus metrics per connection are
+written by hand.
+
+**What Leyyo offers.** Every connection is a connection of `@leyyo/core` with a `ping`, counts
+`sql_queries_total` and `sql_query_duration_seconds`, and sends `opened` and `closed` through
+`sqls.hook(...)`.
+
+**What it brings.**
+
+- Readiness and metrics without wiring, the same for all five databases.
+
+## At parity with NestJS
+
+- Named connections and injection: `TypeOrmModule` and `@InjectDataSource` give the same for
+  TypeORM; TypeORM supports more databases.
+- knex and Kysely themselves: `nestjs-knex` and `nestjs-kysely` wrap the same libraries.
+- One placeholder style for every database is not offered (todo [3], not possible today); each
+  database keeps its own.

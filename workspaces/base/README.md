@@ -121,9 +121,41 @@ await db.batch('INSERT INTO tags (id, name) VALUES ($1, $2)', tags.map((t) => [t
   (whole on MySQL and SQL Server, whose connection runs one statement at a time).
 - `batch` runs in a transaction of its own (or the one it is in): Oracle with `executeMany`, the
   others one set after another.
+- Inside the work of a transaction, every `execute`, `stream` and `batch` of the same connection
+  (a repository's, which knows no `tx`) runs in it, and a `transaction(...)` of the connection
+  joins it; work that goes on after the transaction ended (a task it started) runs outside it.
 - SQLite has one connection: a transaction or a stream holds it, and other statements wait. A
-  statement of the connection itself (not of `tx`) inside the work of its own transaction would
-  wait forever; it is a developer error (`leyyo.sql.sqlite.statement-in-transaction`).
+  statement that leaves the transaction while it holds the connection (`@Transactional` with
+  `requires-new` or `not-supported` inside one) would wait forever; it is a developer error
+  (`leyyo.sql.sqlite.statement-in-transaction`).
+
+### `@Transactional`
+
+A service method runs in a transaction of a connection, Spring's way; its repositories need no
+`tx`:
+
+```ts
+@Injectable()
+class TransferService {
+  @Transactional({ isolation: 'serializable' })
+  async transfer(from: string, to: string, amount: number): Promise<void> {
+    await this.accounts.debit(from, amount); // sqls.get().execute(...) inside
+    await this.accounts.credit(to, amount); // the same transaction
+  }
+}
+```
+
+- `database` names the connection (`main` by default); `isolation`, `isReadOnly` and `retries`
+  are those of `transaction(...)`.
+- `propagation` (`SqlPropagation`) decides what an open transaction of the connection does:
+  `required` (the default) joins it or opens one; `requires-new` opens its own while the caller's
+  waits; `supports` joins it or runs without one; `mandatory` needs one
+  (`leyyo.sql.transaction-required`); `never` refuses one (`leyyo.sql.transaction-refused`);
+  `not-supported` runs outside it. `requires-new` and `not-supported` take a second connection of
+  the pool: with one connection (a pool of 1, SQLite) they wait for the caller's transaction.
+- Only for methods that return a promise (`leyyo.sql.transactional-not-async`). A virtual layer
+  (`@leyyo/sql-knex`, `@leyyo/sql-kysely`) runs its own statements on the native client and does
+  not join it.
 
 `@leyyo/sql/testing` has `sqlSuite`, the tests every driver passes. A driver's config uses
 `SqlPoolConfig` for its `pool` fields.
@@ -267,23 +299,27 @@ The error classes the package defines.
 
 The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
 
-| Code                                | Message                                              |
-| ----------------------------------- | ---------------------------------------------------- |
-| `leyyo.sql.attached`                | This SQL setup is already attached; create a new one |
-| `leyyo.sql.duplicate-name`          | A SQL connection of this name is already attached    |
-| `leyyo.sql.invalid-name`            | A SQL connection name is kebab-case                  |
-| `leyyo.sql.missing-options`         | A SQL setup needs .configure(...) before .attach()   |
-| `leyyo.sql.not-found`               | No SQL connection of this name                       |
-| `leyyo.sql.not-open`                | The native client exists once the connection is open |
-| `leyyo.sql.repeated-option`         | .configure() can be called once on a SQL setup       |
-| `leyyo.sql.transaction-ended`       | A statement ran after the transaction ended          |
-| `leyyo.sql.unsupported-transaction` | The database has no such transaction option          |
-| `leyyo.sql.wrong-class`             | The SQL connection of this name is of another class  |
+| Code                                | Message                                                     |
+| ----------------------------------- | ----------------------------------------------------------- |
+| `leyyo.sql.attached`                | This SQL setup is already attached; create a new one        |
+| `leyyo.sql.duplicate-name`          | A SQL connection of this name is already attached           |
+| `leyyo.sql.invalid-name`            | A SQL connection name is kebab-case                         |
+| `leyyo.sql.missing-options`         | A SQL setup needs .configure(...) before .attach()          |
+| `leyyo.sql.not-found`               | No SQL connection of this name                              |
+| `leyyo.sql.not-open`                | The native client exists once the connection is open        |
+| `leyyo.sql.repeated-option`         | .configure() can be called once on a SQL setup              |
+| `leyyo.sql.transaction-ended`       | A statement ran after the transaction ended                 |
+| `leyyo.sql.transaction-refused`     | A method of propagation never ran inside a transaction      |
+| `leyyo.sql.transaction-required`    | A method of propagation mandatory ran without a transaction |
+| `leyyo.sql.transactional-not-async` | @Transactional is on a method that returns no promise       |
+| `leyyo.sql.unsupported-transaction` | The database has no such transaction option                 |
+| `leyyo.sql.wrong-class`             | The SQL connection of this name is of another class         |
 
 ## Literals
 
-| Literal        | Values                                                                  |
-| -------------- | ----------------------------------------------------------------------- |
-| `SqlIsolation` | `read-uncommitted`, `read-committed`, `repeatable-read`, `serializable` |
+| Literal          | Values                                                                        |
+| ---------------- | ----------------------------------------------------------------------------- |
+| `SqlIsolation`   | `read-uncommitted`, `read-committed`, `repeatable-read`, `serializable`       |
+| `SqlPropagation` | `required`, `requires-new`, `supports`, `mandatory`, `never`, `not-supported` |
 
 <!-- lists:end -->

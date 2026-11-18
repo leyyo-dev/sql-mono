@@ -15,6 +15,8 @@ export {
   type SqlTransactionOptions,
 } from './base.ts';
 export { SqlIsolationItems, type SqlIsolation } from './sql-isolation.ts';
+export { SqlPropagationItems, type SqlPropagation } from './sql-propagation.ts';
+export { Transactional, type TransactionalOptions } from './transactional.ts';
 export type { SecretDigest, SourceClosed, SourceOpened } from '@leyyo/core';
 export { type SqlErrorClass } from './errors.ts';
 export { SqlAuthenticationError } from './errors/sql-authentication.error.ts';

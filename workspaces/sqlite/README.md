@@ -52,9 +52,9 @@ Statements run synchronously in the process; `native` is the `DatabaseSync` of `
 `RAISE(...)` in a trigger comes out as `SqlRaisedError` with its message.
 
 One statement, stream or transaction holds the connection at a time; the others wait for it. Inside
-the work of a transaction, run the statements through `tx`: a statement of the connection itself
-would wait for the transaction forever, so it is a developer error
-(`leyyo.sql.sqlite.statement-in-transaction`).
+the work of a transaction a statement of the connection joins it (the base's ambient transaction);
+one that leaves it (`@Transactional` with `requires-new` or `not-supported`) would wait for the
+transaction forever, so it is a developer error (`leyyo.sql.sqlite.statement-in-transaction`).
 
 Code that runs its own statements on `native` (a knex of `@leyyo/sql-knex`) holds it the same way:
 

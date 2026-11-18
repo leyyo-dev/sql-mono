@@ -15,5 +15,13 @@
     "read-committed": "Read committed",
     "repeatable-read": "Repeatable read",
     "serializable": "Serializable"
+  },
+  "leyyo.sql.SqlPropagation": {
+    "required": "Join or open",
+    "requires-new": "Open a new one",
+    "supports": "Join if open",
+    "mandatory": "Must be open",
+    "never": "Must not be open",
+    "not-supported": "Run outside"
   }
 }

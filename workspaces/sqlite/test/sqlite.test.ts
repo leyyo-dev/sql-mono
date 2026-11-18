@@ -10,6 +10,7 @@ import {
   sqls,
   SqlTimeoutError,
   SqlUnavailableError,
+  Transactional,
   type SqlNativeTransaction,
 } from '@leyyo/sql';
 import { sqlSuite } from '@leyyo/sql/testing';
@@ -111,19 +112,27 @@ describe('[3.1] SQLite', () => {
     await assert.rejects(db.lease(), testMatch.error({ code: 'leyyo.sql.not-open' }));
   });
 
-  test('[3.1.6] a statement of the connection inside its own transaction is a developer error', async () => {
+  test('[3.1.6] a statement of the connection inside its own transaction joins it; one outside it is a developer error', async () => {
     const db = SqlSqlite.create().configure({ file: ':memory:' }).attach();
     await db.connect();
     await db.execute('CREATE TABLE t (id INTEGER PRIMARY KEY)');
-    const failed = await testTool.rejectionOf(
+    await assert.rejects(
       db.transaction(async (tx) => {
         await tx.execute('INSERT INTO t (id) VALUES (1)');
-        // Waited for the transaction, which waits for it: it would never settle.
         await db.execute('INSERT INTO t (id) VALUES (2)');
+        throw new SqlRaisedError('stop');
       }),
+      SqlRaisedError,
     );
-    testMatch.like(failed, { code: 'leyyo.sql.sqlite.statement-in-transaction' });
     testMatch.same((await db.execute<{ id: number }>('SELECT id FROM t')).rows, []);
+    class Outside {
+      @Transactional({ propagation: 'not-supported' }) async log(): Promise<void> {
+        await db.execute('INSERT INTO t (id) VALUES (3)');
+      }
+    }
+    // The only connection is the transaction's: a statement outside it would wait forever.
+    const failed = await testTool.rejectionOf(db.transaction(() => new Outside().log()));
+    testMatch.like(failed, { code: 'leyyo.sql.sqlite.statement-in-transaction' });
     await db.close();
   });
 
@@ -317,5 +326,86 @@ describe('[3.3] settings out of range', () => {
       ],
     });
     assert.throws(() => config.get(SqlSqliteConfig));
+  });
+});
+
+describe('[3.4] @Transactional', () => {
+  afterEach(() => {
+    sqls.$testReset();
+  });
+
+  /** A repository that knows no transaction: it runs its statements on the connection. */
+  class OrderRepo {
+    insert(id: number): Promise<unknown> {
+      return sqls.get().execute('INSERT INTO t (id) VALUES (?)', [id]);
+    }
+  }
+
+  class OrderService {
+    readonly repo = new OrderRepo();
+
+    @Transactional() async placeTwo(fail: boolean): Promise<void> {
+      await this.repo.insert(1);
+      await this.inner(fail);
+    }
+
+    @Transactional() async inner(fail: boolean): Promise<void> {
+      await this.repo.insert(2);
+      if (fail) {
+        throw new SqlRaisedError('stop');
+      }
+    }
+
+    @Transactional({ propagation: 'mandatory' }) async needsOne(): Promise<void> {
+      await this.repo.insert(3);
+    }
+
+    @Transactional({ propagation: 'never' }) async refusesOne(): Promise<void> {
+      await this.repo.insert(4);
+    }
+
+    @Transactional() async callsRefusing(): Promise<void> {
+      await this.refusesOne();
+    }
+
+    @Transactional({ propagation: 'supports' }) async either(): Promise<void> {
+      await this.repo.insert(5);
+    }
+  }
+
+  const ids = async (): Promise<number[]> =>
+    (await sqls.get().execute<{ id: number }>('SELECT id FROM t ORDER BY id')).rows.map(
+      (r) => r.id,
+    );
+
+  test('[3.4.1] the statements of the repositories join the method’s transaction; an inner one joins it too', async () => {
+    const db = SqlSqlite.create().configure({ file: ':memory:' }).attach();
+    await db.connect();
+    await db.execute('CREATE TABLE t (id INTEGER PRIMARY KEY)');
+    const service = new OrderService();
+    await assert.rejects(service.placeTwo(true), SqlRaisedError);
+    testMatch.same(await ids(), []);
+    await service.placeTwo(false);
+    testMatch.same(await ids(), [1, 2]);
+    await db.close();
+  });
+
+  test('[3.4.2] mandatory needs an open transaction, never refuses one, supports takes either', async () => {
+    const db = SqlSqlite.create().configure({ file: ':memory:' }).attach();
+    await db.connect();
+    await db.execute('CREATE TABLE t (id INTEGER PRIMARY KEY)');
+    const service = new OrderService();
+    assert.equal(
+      ((await testTool.rejectionOf(service.needsOne())) as { code?: string }).code,
+      'leyyo.sql.transaction-required',
+    );
+    await service.refusesOne();
+    assert.equal(
+      ((await testTool.rejectionOf(service.callsRefusing())) as { code?: string }).code,
+      'leyyo.sql.transaction-refused',
+    );
+    await service.either();
+    testMatch.same(await ids(), [4, 5]);
+    await db.close();
   });
 });

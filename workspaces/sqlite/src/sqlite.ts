@@ -290,8 +290,8 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
         `A statement of ${this.name} ran on the connection inside its own transaction`,
         {
           database: this.name,
-          hint: 'A SQLite transaction holds the connection until its work ends; a statement of the connection itself inside the work would wait for it forever.',
-          fix: 'Run the statements of the work through tx (tx.execute, tx.stream, tx.batch), never through the connection.',
+          hint: 'A SQLite transaction holds the connection until its work ends; a statement that leaves it inside the work (requires-new, not-supported) would wait for it forever.',
+          fix: 'Let the statement join the transaction (propagation required or supports), or run it after the transaction ended.',
         },
       );
     }

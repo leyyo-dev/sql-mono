@@ -2,5 +2,7 @@
 // lists): their texts are under these FQNs, and they are `literal` stereotypes.
 import { defineLiteral } from '@leyyo/core';
 import { SqlIsolationItems } from './sql-isolation.ts';
+import { SqlPropagationItems } from './sql-propagation.ts';
 
 defineLiteral(SqlIsolationItems, 'leyyo.sql.SqlIsolation');
+defineLiteral(SqlPropagationItems, 'leyyo.sql.SqlPropagation');

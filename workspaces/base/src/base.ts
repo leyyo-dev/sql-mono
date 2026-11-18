@@ -20,6 +20,7 @@ import { SqlUnavailableError } from './errors/sql-unavailable.error.ts';
 import { SQL_TIMEOUT_DEFAULTS } from './timeouts.ts';
 import { sqlLimits } from './limits.ts';
 import type { SqlIsolation } from './sql-isolation.ts';
+import { sqlTransactionScope } from './sql-transaction-scope.ts';
 import { sqlHooks, type SqlHook } from './hooks.ts';
 import { sqlMetrics, type SqlQueryResult } from './metrics.ts';
 
@@ -364,6 +365,11 @@ export abstract class SqlBase<
     sql: string,
     params?: SqlParams,
   ): Promise<SqlResult<R>> {
+    // Inside a transaction of this connection (`transaction(...)`, `@Transactional`), it runs there.
+    const open = sqlTransactionScope.current(this.name);
+    if (open !== undefined) {
+      return open.execute<R>(sql, params);
+    }
     const startedAt = performance.now();
     let result: SqlQueryResult = 'error';
     try {
@@ -376,6 +382,11 @@ export abstract class SqlBase<
   }
 
   async *stream<R = Record<string, unknown>>(sql: string, params?: SqlParams): AsyncIterable<R> {
+    const open = sqlTransactionScope.current(this.name);
+    if (open !== undefined) {
+      yield* open.stream<R>(sql, params);
+      return;
+    }
     connections.find('sql', this.name)?.assertUp();
     const native = this._native;
     if (native === undefined) {
@@ -515,7 +526,9 @@ export abstract class SqlBase<
 
   /**
    * Runs `work` in a transaction on one connection of the pool: its statements (`tx.execute`,
-   * `tx.stream`, `tx.batch`) are committed when it ends, rolled back when it throws, which
+   * `tx.stream`, `tx.batch`, and every `execute`, `stream` and `batch` of this connection made
+   * while it runs, such as a repository's) are committed when it ends, rolled back when it throws;
+   * inside an open transaction of this connection the work joins it, which
    * `transaction` throws again as it is (an error of the work's own code is never mapped). A conflict with another transaction (`SqlDeadlockError`) runs
    * the whole work again, `retries` times, after 50, 100, 200... ms (at most 1 s, ±20 %), through
    * `retryTool` of `@leyyo/util-retry`; `signal` ends the waits.
@@ -528,6 +541,11 @@ export abstract class SqlBase<
     work: (tx: SqlTransaction) => Promise<T>,
     options: SqlTransactionOptions = {},
   ): Promise<T> {
+    // Inside a transaction of this connection, the work joins it (Spring's `required`).
+    const open = sqlTransactionScope.current(this.name);
+    if (open !== undefined) {
+      return work(open);
+    }
     return retryTool.run(() => this._transactionOnce(work, options), {
       ...TRANSACTION_RETRY,
       times: options.retries ?? this.transactionRetries,
@@ -621,7 +639,13 @@ export abstract class SqlBase<
     };
     let result: T;
     try {
-      result = await work(facade);
+      // The statements of the connection made inside the work (a repository's) join it.
+      result = await sqlTransactionScope.run(
+        this.name,
+        facade,
+        () => isOpen,
+        () => work(facade),
+      );
     } catch (e) {
       isOpen = false;
       // The work's error is what the caller hears, as it is: the statements of tx map their own

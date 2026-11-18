@@ -39,6 +39,7 @@ workspace versions on its own.
 | oracle    | `workspaces/oracle`   | `@leyyo/sql-oracle`   | the Oracle driver, on oracledb                        |
 | knex      | `workspaces/knex`     | `@leyyo/sql-knex`     | knex on a connection of any driver                    |
 | kysely    | `workspaces/kysely`   | `@leyyo/sql-kysely`   | Kysely on a connection of PostgreSQL, MySQL or SQLite |
+| migrate   | `workspaces/migrate`  | `@leyyo/sql-migrate`  | versioned migrations and seeds of the connections     |
 
 ## Commands
 

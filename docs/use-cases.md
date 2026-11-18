@@ -179,6 +179,41 @@ class TransferService {
   instead of a hang.
 - Built on `defineMethodInterceptor` of `@leyyo/core`, like `@Retryable` and `@CircuitBreaker`.
 
+## Migrations and seeds: `@leyyo/sql-migrate` (2026-11-18)
+
+**Situation.** A service changes its schema with each release and needs starting data per
+environment. Run by hand, a step is forgotten on one server; run at start by every pod, two pods
+apply the same step at once. One project may hold PostgreSQL and MySQL side by side.
+
+**In NestJS.** Nothing of its own: TypeORM's or MikroORM's migrations when that ORM is used (each
+with its own CLI), or Flyway, Liquibase, Knex migrations beside the application. Seeding is a
+script of the team's, and nothing keeps two pods from running the same step.
+
+**What Leyyo offers.** Flyway's model in a package on top of the connections. SQL steps are files
+in the application's assets, by driver type and connection name
+(`migrations/postgres/main/V001__create_orders.sql`, `migrations/mysql/reports/...`); TS steps
+are `migrations.define({ connection, version, name, up })`. Seeds go per environment
+(`seeds/{tech}/{connection}/{environment}/S001__roles.sql`, `seeds.define(...)`), and a seed of an
+entity's table goes through its repository, so system fields, caches and events are right.
+
+```bash
+leyyo migrate                     # every connection
+leyyo migrate --mysql reports     # the MySQL connection reports
+leyyo seed --postgres             # the PostgreSQL connection main
+leyyo start --migrate --seed      # the same at start (SQL_MIGRATE_ON_START, SQL_SEED_ON_START)
+```
+
+**What it brings.**
+
+- A history table per connection with a checksum of each SQL file: a changed file is a developer
+  error, a removed one a warning; steps go forward only.
+- One pod runs the steps, the others wait: the database's own lock (an advisory lock,
+  `GET_LOCK`, `sp_getapplock`), held for the run.
+- Each step in a transaction (a savepoint) where the database rolls back DDL; a failed step leaves
+  no history row.
+- Migrations run before anything serves, seeds last in bootstrap, once the container and every
+  connection are up.
+
 ## A shared suite every driver passes
 
 **Situation.** Five drivers written by hand drift: one maps a timeout differently, one closes its

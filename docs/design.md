@@ -17,8 +17,9 @@ Out of scope, for good or for now:
 
 - **Environment variables.** The application reads its config and passes the values; no package
   reads `process.env`.
-- **ORMs, migrations, repositories.** Not here. Knex is offered as
-  a package on top of a connection (section 12), never inside a driver.
+- **ORMs and repositories.** Not here. Knex is offered as a package on top of a connection
+  (section 12), never inside a driver; migrations and seeds likewise (`@leyyo/sql-migrate`,
+  section 13).
 - **Transactions, streams, batches.** The application uses `native` (see `todo.md`).
 - **Metrics, health endpoints, ping loops.**
 
@@ -367,3 +368,47 @@ await kx.execute(kx.native('users').where({ id: 7 }).update({ name: 'Ada' })); /
 - `execute(query)` runs a query, a raw statement or a schema change on every type through the
   connection's `execute`, in the database's own placeholders, with the error classes of section 8.
   Errors of `await kx.native(...)` are the library's; `kx.database.mapError(e)` maps them.
+
+## 13. Migrations and seeds (`@leyyo/sql-migrate`, decided 2026-11-18, the user)
+
+Versioned schema and data changes of a connection, Flyway's model, in a package of their own on
+top of the connections (`workspaces/migrate`), never inside a driver.
+
+- **Steps.** SQL files in the application's assets, by driver type and connection name, so a
+  project with PostgreSQL and MySQL keeps them apart:
+  `src/assets/migrations/{tech}/{connection}/V{version}__{name}.sql`
+  (`migrations/postgres/main/V001__create_orders.sql`). TS steps are defined in code:
+  `migrations.define({ connection: 'main', version: 2, name: 'fill-totals', up: (db) => ... })`.
+  Both kinds run in one order, by version; a version given twice is a developer error.
+- **Forward only.** No down steps; a mistake is fixed by a new step.
+- **History.** A table `leyyo_migrations` on each connection: version, name, kind (`migration` or
+  `seed`), checksum (SHA-256 of a SQL file), applied at, duration. A SQL file whose checksum
+  changed after it ran is a developer error (Flyway's validate); a step in the history that no
+  longer exists is a warning.
+- **Transactions.** Each step runs in a transaction where the database can roll back its DDL
+  (PostgreSQL, SQL Server, SQLite); MySQL and Oracle commit DDL on their own, which the docs say.
+- **One pod.** When several pods start together, one runs the steps and the others wait: the
+  database's own lock, held while the steps run (PostgreSQL advisory lock, MySQL `GET_LOCK`,
+  SQL Server `sp_getapplock`, Oracle a table lock on `leyyo_migrations`, SQLite `BEGIN
+IMMEDIATE`). Not a general lock API (none is needed elsewhere, 2026-11-15).
+- **Running.** `leyyo run sql.migrate` and its shortcut `leyyo migrate`, which select
+  connections by driver type and name: `leyyo migrate --mysql reports` (the MySQL connection
+  `reports`), `leyyo migrate --mysql` (its connection `main`, the default name), `leyyo migrate`
+  (all of them); a type or a name that is not attached is a developer error. Without an area the
+  command is `sql`'s; other areas will be named first (`leyyo migrate document --mongodb`,
+  leyyo/common-mono todo [123]). At start only when
+  asked: `SQL_MIGRATE_ON_START` (off by default), which `leyyo start --migrate` sets; it runs all.
+  The steps run at bootstrap, before anything serves.
+- **Seeds.** The starting data of an environment, next to the migrations:
+  `src/assets/seeds/{tech}/{connection}/{environment}/S{version}__{name}.sql` and
+  `seeds.define({ connection, environments, version, name, run })`, in the same history
+  (kind `seed`), once each, after the migrations; `leyyo run sql.seed` / `leyyo seed` with the
+  same selection, and `SQL_SEED_ON_START` (`leyyo start --seed`). The environment is `DEPLOY_ENV`.
+- **Seeds of entity tables** go through leyyo/entity-mono's repository, never a SQL file: an
+  `INSERT` would skip the system fields (`_revision`, the times, isolation, the schema version),
+  the cache invalidation (an insert clears the negative cache, g:cas.1.4) and the outbox events.
+  Such a seed is a TS step that injects the repository and upserts records with fixed ids; SQL
+  seed files are for plain tables only (the user, 2026-11-18). TS seeds run once the container
+  and every connection are up, at the end of bootstrap, before anything serves; the package never
+  depends on entity-mono.
+- **Factories** of test records live in leyyo/test-mono (`defineFactory`), not here.

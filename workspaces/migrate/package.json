@@ -1,0 +1,68 @@
+{
+  "name": "@leyyo/sql-migrate",
+  "version": "2.0.0",
+  "description": "Versioned migrations and seeds of the SQL connections of the Leyyo SQL base",
+  "keywords": [
+    "leyyo",
+    "sql",
+    "database",
+    "migration",
+    "seed",
+    "typescript",
+    "x-be-component",
+    "x-mr-child"
+  ],
+  "homepage": "https://github.com/leyyonet/sql-mono#readme",
+  "bugs": {
+    "url": "https://github.com/leyyonet/sql-mono/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/leyyonet/sql-mono.git",
+    "directory": "workspaces/migrate"
+  },
+  "license": "ISC",
+  "author": {
+    "name": "Mustafa Yelmer"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "@leyyo/sql-mono": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
+    "test": "vitest run",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --check .",
+    "format:fix": "prettier --write .",
+    "test:fix": "vitest run --update",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "check": "npm run x:type && npm run lint && npm run format && npm run test",
+    "fix": "npm run format:fix && npm run lint:fix",
+    "clean": "rimraf dist",
+    "clean:all": "rimraf dist",
+    "x:type": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@leyyo/core": "^2.0.0",
+    "@leyyo/sql": "^2.0.8"
+  },
+  "devDependencies": {
+    "@leyyo/core": "^2.0.0",
+    "@leyyo/sql": "*",
+    "@leyyo/sql-postgres": "*",
+    "@leyyo/sql-sqlite": "*"
+  }
+}

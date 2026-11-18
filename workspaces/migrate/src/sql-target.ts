@@ -1,0 +1,352 @@
+import { DeveloperError } from '@leyyo/core';
+import { SqlTimeoutError, type SqlBase, type SqlExecutor, type SqlTransaction } from '@leyyo/sql';
+import type { MigrateHistoryRow, MigrateSession, MigrateTarget } from './engine.ts';
+import { sqlSplitter } from './splitter.ts';
+import type { MigrateStep, SqlMigrateKind } from './steps.ts';
+
+/** The history table on every connection. */
+const TABLE = 'leyyo_migrations';
+
+/** What differs between the databases: the history's DDL, the lock and the transaction of a step. */
+interface SqlMigrateDialect {
+  /**
+   * Whether the database rolls back DDL, so a step runs in a transaction of its own (a savepoint
+   * of the transaction that holds the lock).
+   */
+  readonly isTransactional: boolean;
+  /** Creates the history when it is missing. */
+  readonly history: string;
+  /** Counts the history tables (`n`), for a database without `IF NOT EXISTS`. */
+  readonly historyCount?: string;
+  /** Takes the lock; it waits while another process holds it. */
+  readonly lock: string;
+  /** Whether the lock statement's answer says the lock was taken. */
+  readonly isLocked?: (row: Readonly<Record<string, unknown>> | undefined) => boolean;
+  /** Gives the lock back before the transaction that holds it ends (a lock of the session). */
+  readonly unlock?: string;
+  /** Whether the lock is taken before the history is created (else after). */
+  readonly isLockFirst: boolean;
+  /** Whether the history is written through the transaction that holds the lock. */
+  readonly isHistoryLocked: boolean;
+  /** The savepoint statements of a step in a transactional database. */
+  readonly savepoint?: {
+    readonly save: string;
+    readonly rollback: string;
+    readonly release?: string;
+  };
+  /** Records a step: kind, version, name, checksum, applied at, duration in ms. */
+  readonly insert: string;
+  /** The time of `applied_at` as the library binds it. */
+  readonly timeOf?: (date: Date) => unknown;
+}
+
+const COLUMNS = 'kind, version, name, checksum, applied_at, duration_ms';
+const SAVEPOINT = {
+  save: 'SAVEPOINT leyyo_step',
+  rollback: 'ROLLBACK TO SAVEPOINT leyyo_step',
+  release: 'RELEASE SAVEPOINT leyyo_step',
+};
+const resultOf = (key: string) => (row: Readonly<Record<string, unknown>> | undefined) =>
+  Number(lowered(row ?? {})[key]);
+
+/** Column names as lowercase keys (Oracle answers in uppercase). */
+function lowered(row: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(row).map(([key, value]) => [key.toLowerCase(), value]));
+}
+
+const DIALECTS: Readonly<Record<string, SqlMigrateDialect>> = {
+  postgres: {
+    isTransactional: true,
+    history: `CREATE TABLE IF NOT EXISTS ${TABLE} (kind varchar(16) NOT NULL, version bigint NOT NULL, name varchar(255) NOT NULL, checksum char(64), applied_at timestamptz NOT NULL, duration_ms integer NOT NULL, PRIMARY KEY (kind, version))`,
+    // A lock of the transaction, given back when it ends.
+    lock: `SELECT pg_advisory_xact_lock(hashtext('${TABLE}'))`,
+    isLockFirst: true,
+    isHistoryLocked: false,
+    savepoint: SAVEPOINT,
+    insert: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6)`,
+  },
+  sqlite: {
+    isTransactional: true,
+    history: `CREATE TABLE IF NOT EXISTS ${TABLE} (kind text NOT NULL, version integer NOT NULL, name text NOT NULL, checksum text, applied_at text NOT NULL, duration_ms integer NOT NULL, PRIMARY KEY (kind, version))`,
+    // A write takes the file's write lock at once, as BEGIN IMMEDIATE would; another process
+    // waits for it (its busy timeout).
+    lock: `DELETE FROM ${TABLE} WHERE 1 = 0`,
+    isLockFirst: false,
+    isHistoryLocked: false,
+    savepoint: SAVEPOINT,
+    insert: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)`,
+    timeOf: (date) => date.toISOString(),
+  },
+  mssql: {
+    isTransactional: true,
+    history: `IF OBJECT_ID(N'${TABLE}', N'U') IS NULL CREATE TABLE ${TABLE} (kind nvarchar(16) NOT NULL, version bigint NOT NULL, name nvarchar(255) NOT NULL, checksum char(64) NULL, applied_at datetime2(3) NOT NULL, duration_ms int NOT NULL, CONSTRAINT pk_${TABLE} PRIMARY KEY (kind, version))`,
+    lock: `DECLARE @result int; EXEC @result = sp_getapplock @Resource = N'${TABLE}', @LockMode = N'Exclusive', @LockOwner = N'Transaction', @LockTimeout = -1; SELECT @result AS result`,
+    isLocked: (row) => resultOf('result')(row) >= 0,
+    isLockFirst: true,
+    isHistoryLocked: false,
+    savepoint: { save: 'SAVE TRANSACTION leyyo_step', rollback: 'ROLLBACK TRANSACTION leyyo_step' },
+    insert: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES (@p0, @p1, @p2, @p3, @p4, @p5)`,
+  },
+  mysql: {
+    isTransactional: false,
+    history: `CREATE TABLE IF NOT EXISTS ${TABLE} (kind varchar(16) NOT NULL, version bigint NOT NULL, name varchar(255) NOT NULL, checksum char(64) NULL, applied_at datetime(3) NOT NULL, duration_ms int NOT NULL, PRIMARY KEY (kind, version))`,
+    // GET_LOCK names are of the server, so the database is part of the name.
+    lock: `SELECT GET_LOCK(CONCAT('${TABLE}.', DATABASE()), -1) AS result`,
+    isLocked: (row) => resultOf('result')(row) === 1,
+    unlock: `SELECT RELEASE_LOCK(CONCAT('${TABLE}.', DATABASE()))`,
+    isLockFirst: true,
+    isHistoryLocked: false,
+    insert: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)`,
+  },
+  oracle: {
+    isTransactional: false,
+    history: `CREATE TABLE ${TABLE} (kind varchar2(16) NOT NULL, version number(19) NOT NULL, name varchar2(255) NOT NULL, checksum char(64), applied_at timestamp with time zone NOT NULL, duration_ms number(10) NOT NULL, CONSTRAINT pk_${TABLE} PRIMARY KEY (kind, version))`,
+    historyCount: `SELECT COUNT(*) AS n FROM user_tables WHERE table_name = UPPER('${TABLE}')`,
+    // The lock is on the history itself, so the history exists first, and it is written
+    // through the transaction that holds the lock (EXCLUSIVE mode keeps others from writing).
+    lock: `LOCK TABLE ${TABLE} IN EXCLUSIVE MODE`,
+    isLockFirst: false,
+    isHistoryLocked: true,
+    insert: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES (:1, :2, :3, :4, :5, :6)`,
+  },
+};
+
+/** A transaction held open by code outside it, until `end`. */
+interface HeldTransaction {
+  readonly tx: SqlTransaction;
+  /** Runs `last` in the transaction (when given) and commits it. */
+  end(last?: string): Promise<void>;
+}
+
+/**
+ * The SQL side of the engine: the history, the lock and the transaction of a step on one
+ * connection.
+ * @internal
+ */
+export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
+  readonly area = 'sql';
+  readonly tech: string;
+  readonly name: string;
+  private readonly _dialect: SqlMigrateDialect;
+
+  /** @throws {DeveloperError} `leyyo.sql.migrate.unsupported-tech` for a type it has no dialect of. */
+  constructor(private readonly _db: SqlBase) {
+    this.tech = _db.tech;
+    this.name = _db.name;
+    const dialect = DIALECTS[_db.tech];
+    if (dialect === undefined) {
+      throw new DeveloperError(
+        'leyyo.sql.migrate.unsupported-tech',
+        `Migrations do not support the ${_db.tech} connection ${_db.name}`,
+        {
+          tech: _db.tech,
+          connection: _db.name,
+          supported: Object.keys(DIALECTS),
+          hint: 'The history table and the lock are written for each database.',
+          fix: `Use a connection of ${Object.keys(DIALECTS).join(', ')}.`,
+        },
+      );
+    }
+    this._dialect = dialect;
+  }
+
+  /**
+   *
+   */
+  async locked<T>(work: (session: MigrateSession<SqlBase>) => Promise<T>): Promise<T> {
+    return this._dialect.isTransactional
+      ? this._lockedInTransaction(work)
+      : this._lockedBeside(work);
+  }
+
+  /**
+   * PostgreSQL, SQL Server, SQLite: one transaction holds the lock and every step runs in it, each
+   * in a savepoint; the steps applied before a failure are committed.
+   */
+  private async _lockedInTransaction<T>(
+    work: (session: MigrateSession<SqlBase>) => Promise<T>,
+  ): Promise<T> {
+    const db = this._db;
+    const dialect = this._dialect;
+    let failure: { readonly error: unknown } | undefined;
+    let result: T | undefined;
+    try {
+      // Inside the work every statement of the connection joins the transaction (`execute`, the
+      // `db` of a step in code), so the steps and the history run on its one connection.
+      await db.transaction(async () => {
+        if (dialect.isLockFirst) {
+          await this._lock(db);
+          await db.execute(dialect.history);
+        } else {
+          await db.execute(dialect.history);
+          await this._lock(db);
+        }
+        try {
+          result = await work(this._session(db));
+        } catch (e) {
+          failure = { error: e };
+        }
+      });
+    } catch (e) {
+      // A commit that fails after a failed step (a transaction the database doomed) reports the
+      // step's error, which says why.
+      throw failure === undefined ? e : failure.error;
+    }
+    if (failure !== undefined) {
+      throw failure.error;
+    }
+    return result as T;
+  }
+
+  /**
+   * MySQL, Oracle: DDL commits on its own, so a transaction on one connection only holds the lock
+   * while the steps run on the others of the pool, each committed as it ends.
+   */
+  private async _lockedBeside<T>(
+    work: (session: MigrateSession<SqlBase>) => Promise<T>,
+  ): Promise<T> {
+    const db = this._db;
+    const dialect = this._dialect;
+    if (!dialect.isLockFirst) {
+      await this._ensureHistory();
+    }
+    const held = await this._hold();
+    try {
+      if (dialect.isLockFirst) {
+        await this._ensureHistory();
+      }
+      return await work(this._session(dialect.isHistoryLocked ? held.tx : db));
+    } finally {
+      await held.end(dialect.unlock);
+    }
+  }
+
+  /** Creates the history; on a database without `IF NOT EXISTS`, one created meanwhile is fine. */
+  private async _ensureHistory(): Promise<void> {
+    const { history, historyCount } = this._dialect;
+    if (historyCount === undefined) {
+      await this._db.execute(history);
+      return;
+    }
+    const exists = async (): Promise<boolean> =>
+      Number(lowered((await this._db.execute(historyCount)).rows[0] ?? {})['n']) > 0;
+    if (await exists()) {
+      return;
+    }
+    try {
+      await this._db.execute(history);
+    } catch (e) {
+      // Another process created it between the count and the create.
+      if (!(await exists())) {
+        throw e;
+      }
+    }
+  }
+
+  /** Takes the lock on `executor`. */
+  private async _lock(executor: SqlExecutor): Promise<void> {
+    const answer = await executor.execute(this._dialect.lock);
+    if (this._dialect.isLocked !== undefined && !this._dialect.isLocked(answer.rows[0])) {
+      throw new SqlTimeoutError({ database: this.name, op: 'migrate-lock' });
+    }
+  }
+
+  /**
+   * Opens a transaction that takes the lock and stays open until `end`. The caller's code goes on
+   * outside it, so its statements run on other connections of the pool.
+   */
+  private async _hold(): Promise<HeldTransaction> {
+    let resolveReady!: (tx: SqlTransaction) => void;
+    let rejectReady!: (e: unknown) => void;
+    const ready = new Promise<SqlTransaction>((resolve, reject) => {
+      resolveReady = resolve;
+      rejectReady = reject;
+    });
+    let release!: (last: string | undefined) => void;
+    const ended = new Promise<string | undefined>((resolve) => {
+      release = resolve;
+    });
+    const running = this._db.transaction(async (tx) => {
+      await this._lock(tx);
+      resolveReady(tx);
+      const last = await ended;
+      if (last !== undefined) {
+        await tx.execute(last);
+      }
+    });
+    running.catch(rejectReady);
+    const tx = await ready;
+    return {
+      tx,
+      end: async (last) => {
+        release(last);
+        await running;
+      },
+    };
+  }
+
+  /** The history and the steps on `history` (the connection, or the transaction of the lock). */
+  private _session(history: SqlExecutor): MigrateSession<SqlBase> {
+    const db = this._db;
+    const dialect = this._dialect;
+    return {
+      applied: async (): Promise<readonly MigrateHistoryRow[]> => {
+        const { rows } = await history.execute(
+          `SELECT kind, version, name, checksum FROM ${TABLE}`,
+        );
+        return rows.map((r) => {
+          const row = lowered(r);
+          const checksum = row['checksum'];
+          return {
+            kind: String(row['kind']) as SqlMigrateKind,
+            version: Number(row['version']),
+            name: String(row['name']),
+            checksum: typeof checksum === 'string' ? checksum.trim() : null,
+          };
+        });
+      },
+      apply: async (step: MigrateStep<SqlBase>): Promise<number> => {
+        const savepoint = dialect.savepoint;
+        if (savepoint !== undefined) {
+          await db.execute(savepoint.save);
+        }
+        try {
+          const started = performance.now();
+          await this._run(step);
+          const durationMs = Math.round(performance.now() - started);
+          const appliedAt = new Date();
+          await history.execute(dialect.insert, [
+            step.kind,
+            step.version,
+            step.name,
+            step.checksum ?? null,
+            dialect.timeOf === undefined ? appliedAt : dialect.timeOf(appliedAt),
+            durationMs,
+          ]);
+          if (savepoint?.release !== undefined) {
+            await db.execute(savepoint.release);
+          }
+          return durationMs;
+        } catch (e) {
+          if (savepoint !== undefined) {
+            // A rollback that fails leaves the transaction to fail its commit; the step's error
+            // says why.
+            await db.execute(savepoint.rollback).catch(() => undefined);
+          }
+          throw e;
+        }
+      },
+    };
+  }
+
+  /** Runs the statements of a SQL step one by one, or the work of a step in code. */
+  private async _run(step: MigrateStep<SqlBase>): Promise<void> {
+    if (step.run !== undefined) {
+      await step.run(this._db);
+      return;
+    }
+    for (const statement of sqlSplitter.split(step.sql ?? '', this.tech)) {
+      await this._db.execute(statement);
+    }
+  }
+}

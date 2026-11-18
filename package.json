@@ -29,7 +29,8 @@
     "workspaces/mssql",
     "workspaces/oracle",
     "workspaces/knex",
-    "workspaces/kysely"
+    "workspaces/kysely",
+    "workspaces/migrate"
   ],
   "engines": {
     "node": ">=26"

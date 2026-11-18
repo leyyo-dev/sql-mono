@@ -147,6 +147,38 @@ SqlKysely.configure('postgres'); // `main`, reads SQL_POSTGRES_*
 - Other packages register their types (`sqlKnexTypes`), as leyyo/newsql-mono does for CockroachDB,
   YugabyteDB and TiDB.
 
+## Transactions on service methods: `@Transactional` (2026-11-18)
+
+**Situation.** A transfer debits one account and credits another; both must commit or neither.
+Passing a `tx` through every repository call clutters the code and is easy to forget once.
+
+**In NestJS.** `@nestjs-cls/transactional` gives this today, with an adapter per library; plain
+TypeORM or knex code passes the transaction by hand.
+
+**What Leyyo offers.** `@Transactional` runs a service method in a transaction of a connection,
+Spring's way. Inside it every `execute`, `stream` and `batch` of the same connection joins the
+transaction (an ambient transaction per connection), so repositories need no `tx`.
+
+```ts
+@Injectable()
+class TransferService {
+  @Transactional({ isolation: 'serializable' })
+  async transfer(from: string, to: string, amount: number): Promise<void> {
+    await this.accounts.debit(from, amount);
+    await this.accounts.credit(to, amount); // the same transaction
+  }
+}
+```
+
+**What it brings.**
+
+- Spring's propagations (`SqlPropagation`): `required`, `requires-new`, `supports`, `mandatory`,
+  `never`, `not-supported`, with `isolation`, `isReadOnly` and `retries` of `transaction(...)`.
+- Work that goes on after the transaction ended runs outside it, never in a closed one.
+- On SQLite, a statement that would wait for its own transaction forever is a developer error
+  instead of a hang.
+- Built on `defineMethodInterceptor` of `@leyyo/core`, like `@Retryable` and `@CircuitBreaker`.
+
 ## A shared suite every driver passes
 
 **Situation.** Five drivers written by hand drift: one maps a timeout differently, one closes its

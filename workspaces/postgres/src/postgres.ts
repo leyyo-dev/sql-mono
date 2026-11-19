@@ -25,6 +25,8 @@ import pg from 'pg';
 import type { Pool, PoolClient, PoolConfig } from 'pg';
 import { SqlPostgresConfig, type SqlPostgresOptions } from './config/postgres.config.ts';
 
+const log = logger.named('leyyo.sql.SqlPostgres');
+
 /**
  * The setup of `SqlPostgres`: `.configure(...)`, `.native(...)` with pg's pool options (`ssl`
  * details, `application_name`, ...), `.attach()`.
@@ -121,7 +123,7 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
       client.on('error', (e) => {
         if (!hasFailed) {
           hasFailed = true;
-          logger.named(this).warn('A PostgreSQL connection failed', this.mapError(e, 'connection'));
+          log.warn('A PostgreSQL connection failed', this.mapError(e, 'connection'));
         }
       });
     });
@@ -361,7 +363,7 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
       (k) => k !== 'ssl' && own[k as keyof PoolConfig] !== undefined,
     );
     if (overridden.length > 0) {
-      logger.named(this).warn('Options of .native(...) are overridden by the options', {
+      log.warn('Options of .native(...) are overridden by the options', {
         database: this.name,
         options: overridden,
       });

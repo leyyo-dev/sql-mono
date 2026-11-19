@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, Injectable, logger, packageGuard } from '@leyyo/core';
+import { config, Injectable, packageGuard, Logger } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SqlBase,
@@ -301,9 +301,9 @@ describe('[2.1] setup and the pool', () => {
     const broken = new SqlRaisedError({ database: 'knex-one', op: 'close' });
     vi.spyOn(one, 'close').mockRejectedValue(broken);
     const warn = vi.fn();
-    vi.spyOn(logger, 'named').mockReturnValue({ warn } as unknown as ReturnType<
-      typeof logger.named
-    >);
+    vi.spyOn(Logger.prototype as unknown as Record<'warn', unknown>, 'warn', 'get').mockReturnValue(
+      warn,
+    );
     try {
       await new SqlKnexHost().close();
     } finally {

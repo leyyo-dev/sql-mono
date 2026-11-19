@@ -1,6 +1,8 @@
 import { DeveloperError, logger } from '@leyyo/core';
 import type { MigrateStep, SqlMigrateKind } from './steps.ts';
 
+const log = logger.named('leyyo.sql.migrate.MigrateEngine');
+
 /**
  * A step in the history of a data source.
  * @internal
@@ -143,7 +145,6 @@ class MigrateEngineImpl implements MigrateEngine {
     kind: SqlMigrateKind,
     steps: readonly MigrateStep<D>[],
   ): Promise<SqlMigrateReport> {
-    const log = logger.named('leyyo.sql.migrate.SqlMigrate');
     const fields = { area: target.area, tech: target.tech, connection: target.name, kind };
     const applied: SqlMigrateApplied[] = [];
     await target.locked(async (session) => {

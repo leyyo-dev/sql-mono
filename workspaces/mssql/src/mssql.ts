@@ -27,6 +27,8 @@ import {
   type SqlMssqlOptions,
 } from './config/mssql.config.ts';
 
+const log = logger.named('leyyo.sql.SqlMssql');
+
 /** The isolation levels of mssql. */
 const ISOLATION: Readonly<Record<SqlIsolation, number>> = {
   'read-uncommitted': mssql.ISOLATION_LEVEL.READ_UNCOMMITTED,
@@ -157,7 +159,7 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
     // A connection of the pool that breaks emits on the pool; without a listener the process
     // would exit.
     pool.on('error', (e: unknown) => {
-      logger.named(this).warn('An MSSQL connection failed', this.mapError(e, 'idle'));
+      log.warn('An MSSQL connection failed', this.mapError(e, 'idle'));
     });
     try {
       await pool.connect();
@@ -464,7 +466,7 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
         : []),
     ];
     if (overridden.length > 0) {
-      logger.named(this).warn('Options of .native(...) are overridden by the options', {
+      log.warn('Options of .native(...) are overridden by the options', {
         database: this.name,
         options: overridden,
       });

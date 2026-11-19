@@ -12,6 +12,8 @@ import { sqls, type SqlPoolImpl } from './pool.ts';
 import { SQL_TIMEOUT_DEFAULTS } from './timeouts.ts';
 import type { SqlBase } from './base.ts';
 
+const log = logger.named('leyyo.sql.SqlHost');
+
 // The pool with the methods the package uses itself.
 const databasePool = sqls as SqlPoolImpl;
 
@@ -57,9 +59,7 @@ export class SqlHost {
     const results = await Promise.allSettled(list.map((d) => this._closeWithin(d, timeoutMs)));
     results.forEach((r, index) => {
       if (r.status === 'rejected') {
-        logger
-          .named(this)
-          .warn('A SQL connection failed to close', r.reason, { database: list[index]?.name });
+        log.warn('A SQL connection failed to close', r.reason, { database: list[index]?.name });
       }
     });
   }
@@ -88,7 +88,7 @@ export class SqlHost {
       if (!wait.isLate) {
         throw e;
       }
-      logger.named(this).warn('A SQL connection failed to close', e, fields);
+      log.warn('A SQL connection failed to close', e, fields);
     });
     try {
       await Promise.race([closed, late]);
@@ -96,12 +96,10 @@ export class SqlHost {
       clearTimeout(timer);
     }
     if (wait.isLate) {
-      logger
-        .named(this)
-        .warn('A SQL connection did not close in time; it goes on closing in the background', {
-          ...fields,
-          timeoutMs,
-        });
+      log.warn('A SQL connection did not close in time; it goes on closing in the background', {
+        ...fields,
+        timeoutMs,
+      });
     }
   }
 

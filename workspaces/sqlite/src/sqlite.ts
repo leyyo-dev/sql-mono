@@ -22,6 +22,8 @@ import {
 } from '@leyyo/sql';
 import { SqlSqliteConfig, type SqlSqliteOptions } from './config/sqlite.config.ts';
 
+const log = logger.named('leyyo.sql.SqlSqlite');
+
 /**
  * The setup of `SqlSqlite`: `.configure(...)`, `.native(...)` with the options of `node:sqlite`
  * (`timeout`, `enableForeignKeyConstraints`, ...; `readOnly` comes from `isReadOnly`), `.attach()`.
@@ -88,7 +90,7 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
     super('sqlite', name, settings, library);
     this._library = library ?? {};
     if (this._library.readOnly !== undefined) {
-      logger.named(this).warn('readOnly of .native(...) is overridden by isReadOnly', {
+      log.warn('readOnly of .native(...) is overridden by isReadOnly', {
         database: this.name,
       });
     }

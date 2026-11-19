@@ -1,6 +1,6 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { Injectable, logger } from '@leyyo/core';
+import { Injectable, Logger } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { SqlRaisedError, SqlTimeoutError, sqls, type SqlServerOptions } from '@leyyo/sql';
 import {
@@ -153,9 +153,9 @@ describe('[2.2] SQLite', () => {
     const broken = new SqlRaisedError({ database: 'kysely-one', op: 'close' });
     vi.spyOn(one, 'close').mockRejectedValue(broken);
     const warn = vi.fn();
-    vi.spyOn(logger, 'named').mockReturnValue({ warn } as unknown as ReturnType<
-      typeof logger.named
-    >);
+    vi.spyOn(Logger.prototype as unknown as Record<'warn', unknown>, 'warn', 'get').mockReturnValue(
+      warn,
+    );
     try {
       await host.close();
     } finally {

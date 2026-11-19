@@ -5,11 +5,11 @@ import {
   config,
   envSource,
   GatewayTimeoutError,
-  logger,
   networkErrors,
   registry,
   Sealed,
   TooManyRequestsError,
+  Logger,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
@@ -569,9 +569,9 @@ describe('[6.1] statements past the timeout', () => {
   test('[6.1.6] a kill that fails is logged as a warning and never reaches the caller; a thread already gone is no failure', async () => {
     const { db } = await open();
     const warn = vi.fn();
-    vi.spyOn(logger, 'named').mockReturnValue({ warn } as unknown as ReturnType<
-      typeof logger.named
-    >);
+    vi.spyOn(Logger.prototype as unknown as Record<'warn', unknown>, 'warn', 'get').mockReturnValue(
+      warn,
+    );
     const refused = Object.assign(new Error('Too many connections'), { errno: 1040 });
     killing.error = refused;
     await assert.rejects(db.execute('SELECT SLEEP(10)'), SqlTimeoutError);

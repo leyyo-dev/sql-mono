@@ -23,6 +23,8 @@ import oracledb from 'oracledb';
 import type { BindParameters, Connection, InitialiseOptions, Pool, PoolAttributes } from 'oracledb';
 import { SqlOracleConfig, type SqlOracleOptions } from './config/oracle.config.ts';
 
+const log = logger.named('leyyo.sql.SqlOracle');
+
 /** The isolation levels as Oracle runs them: the next stronger one it has. */
 const ISOLATION: Readonly<Record<SqlIsolation, string>> = {
   'read-uncommitted': 'READ COMMITTED',
@@ -483,7 +485,7 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
       (k) => k !== 'connectString' && own[k as keyof PoolAttributes] !== undefined,
     );
     if (overridden.length > 0) {
-      logger.named(this).warn('Options of .native(...) are overridden by the options', {
+      log.warn('Options of .native(...) are overridden by the options', {
         database: this.name,
         options: overridden,
       });

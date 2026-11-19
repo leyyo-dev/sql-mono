@@ -29,6 +29,8 @@ import {
   type SqlMysqlOptions,
 } from './config/mysql.config.ts';
 
+const log = logger.named('leyyo.sql.SqlMysql');
+
 /**
  * The setup of `SqlMysql`: `.configure(...)`, `.native(...)` with mysql2's pool options (`ssl`
  * details, `charset`, `timezone`, ...), `.attach()`.
@@ -370,7 +372,7 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
       });
     } catch (e) {
       if (this.fieldOf(e, 'errno') !== NO_SUCH_THREAD) {
-        logger.named(this).warn('A timed-out statement could not be stopped on the server', e, {
+        log.warn('A timed-out statement could not be stopped on the server', e, {
           database: this.name,
           threadId,
         });
@@ -434,7 +436,7 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
     };
     const overridden = Object.keys(leyyo).filter((k) => own[k as keyof PoolOptions] !== undefined);
     if (overridden.length > 0) {
-      logger.named(this).warn('Options of .native(...) are overridden by the options', {
+      log.warn('Options of .native(...) are overridden by the options', {
         database: this.name,
         options: overridden,
       });

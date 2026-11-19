@@ -7,11 +7,11 @@ import { dirname, join } from 'node:path';
 import {
   config,
   Injectable,
-  logger,
   OnBootstrap,
   packageAssets,
   tasks,
   type DeveloperError,
+  Logger,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { SqlHost, sqls, type SqlBase } from '@leyyo/sql';
@@ -62,9 +62,12 @@ function load(env: Record<string, string> = {}): void {
 function recordLogs(): { info: ReturnType<typeof vi.fn>; warn: ReturnType<typeof vi.fn> } {
   const info = vi.fn();
   const warn = vi.fn();
-  vi.spyOn(logger, 'named').mockReturnValue({ info, warn } as unknown as ReturnType<
-    typeof logger.named
-  >);
+  vi.spyOn(Logger.prototype as unknown as Record<'info', unknown>, 'info', 'get').mockReturnValue(
+    info,
+  );
+  vi.spyOn(Logger.prototype as unknown as Record<'warn', unknown>, 'warn', 'get').mockReturnValue(
+    warn,
+  );
   return { info, warn };
 }
 

@@ -4,6 +4,9 @@ import type { SqlBase } from './base.ts';
 import { sqls } from './pool.ts';
 import { sqlBuildScope } from './setup.ts';
 
+const connectionsLog = logger.named('leyyo.sql.SqlLayerConnections');
+const poolLog = logger.named('leyyo.sql.SqlLayerPool');
+
 /** The name of a layer item created without one. */
 const DEFAULT_NAME = 'main';
 
@@ -110,7 +113,7 @@ export class SqlLayerConnections {
     }
     const shared = matches[0];
     if (shared !== undefined) {
-      logger.named(this).info(`A ${label} shares a SQL connection`, {
+      connectionsLog.info(`A ${label} shares a SQL connection`, {
         [label]: name,
         connection: shared.name,
       });
@@ -268,7 +271,7 @@ export class SqlLayerPool<T extends SqlLayerItem> {
     const results = await Promise.allSettled(list.map((i) => i.close()));
     results.forEach((r, index) => {
       if (r.status === 'rejected') {
-        logger.named(this).warn('A connection of a layer failed to close', r.reason, {
+        poolLog.warn('A connection of a layer failed to close', r.reason, {
           layer: label,
           [label]: list[index]?.name,
         });

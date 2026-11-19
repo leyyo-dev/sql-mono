@@ -175,7 +175,7 @@ describe('[2.1] migrations', () => {
     write('migrations/sqlite/main/V1__one.sql', 'CREATE TABLE one (id integer, name text);');
     write('migrations/sqlite/main/V2__two.sql', 'CREATE TABLE two (id integer);');
     const error = (await testTool.rejectionOf(sqlMigrate.migrate())) as DeveloperError;
-    assert.equal(error.code, 'leyyo.sql.migrate.changed-checksum');
+    assert.equal(error.code, 'leyyo.migrate.changed-checksum');
     assert.equal(error.params['version'], 1);
     testMatch.same(await tablesOf(db), ['one']);
   });
@@ -211,7 +211,7 @@ describe('[2.1] migrations', () => {
     });
     assert.equal(
       await testTool.rejectionCodeOf(sqlMigrate.migrate()),
-      'leyyo.sql.migrate.duplicate-version',
+      'leyyo.migrate.duplicate-version',
     );
   });
 
@@ -237,26 +237,26 @@ describe('[2.1] migrations', () => {
     write('migrations/sqlite/main/create_orders.sql', 'SELECT 1;');
     assert.equal(
       await testTool.rejectionCodeOf(sqlMigrate.migrate()),
-      'leyyo.sql.migrate.invalid-file',
+      'leyyo.migrate.invalid-file',
     );
     const up = (): Promise<void> => Promise.resolve();
     assert.equal(
       testTool.codeOf(() => {
         migrations.define({ connection: 'Main', version: 1, name: 'x', up });
       }),
-      'leyyo.sql.migrate.invalid-step',
+      'leyyo.migrate.invalid-step',
     );
     assert.equal(
       testTool.codeOf(() => {
         migrations.define({ connection: 'main', version: 0, name: 'x', up });
       }),
-      'leyyo.sql.migrate.invalid-step',
+      'leyyo.migrate.invalid-step',
     );
     assert.equal(
       testTool.codeOf(() => {
         seeds.define({ connection: 'main', environments: [], version: 1, name: 'x', run: up });
       }),
-      'leyyo.sql.migrate.invalid-step',
+      'leyyo.migrate.invalid-step',
     );
   });
 });
@@ -341,15 +341,15 @@ describe('[2.3] tasks', () => {
     await sqlite();
     await sqlite('reports');
     const error = (await testTool.rejectionOf(sqlMigrate.migrate(['--mysql']))) as DeveloperError;
-    assert.equal(error.code, 'leyyo.sql.migrate.unknown-connection');
+    assert.equal(error.code, 'leyyo.migrate.unknown-connection');
     testMatch.same(error.params['attached'], ['sqlite/main', 'sqlite/reports']);
     assert.equal(
       await testTool.rejectionCodeOf(sqlMigrate.seed(['--sqlite', 'audit'])),
-      'leyyo.sql.migrate.unknown-connection',
+      'leyyo.migrate.unknown-connection',
     );
     assert.equal(
       await testTool.rejectionCodeOf(sqlMigrate.migrate(['main'])),
-      'leyyo.sql.migrate.invalid-args',
+      'leyyo.migrate.invalid-args',
     );
   });
 });

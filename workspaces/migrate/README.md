@@ -40,7 +40,10 @@
 Versioned schema changes (migrations) and starting data (seeds) of the SQL connections of
 `@leyyo/sql`, in Flyway's model: forward only, each step once, recorded in a history table on its
 connection. It works on every attached connection of `postgres`, `mysql`, `mssql`, `oracle` and
-`sqlite`; it never depends on a driver.
+`sqlite`; it never depends on a driver. It is the SQL area of `@leyyo/migrate` (leyyo/migrate-mono),
+the engine every data source area shares (its order, history, checksums, selection, tasks and
+`leyyo.migrate.*` errors); this package gives the SQL files, the history table, the locks and the
+transactions.
 
 ## Steps
 

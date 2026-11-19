@@ -1,8 +1,13 @@
 import { DeveloperError } from '@leyyo/core';
 import { SqlTimeoutError, type SqlBase, type SqlExecutor, type SqlTransaction } from '@leyyo/sql';
-import type { MigrateHistoryRow, MigrateSession, MigrateTarget } from './engine.ts';
+import type {
+  MigrateHistoryRow,
+  MigrateKind,
+  MigrateSession,
+  MigrateStep,
+  MigrateTarget,
+} from '@leyyo/migrate';
 import { sqlSplitter } from './splitter.ts';
-import type { MigrateStep, SqlMigrateKind } from './steps.ts';
 
 /** The history table on every connection. */
 const TABLE = 'leyyo_migrations';
@@ -298,7 +303,7 @@ export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
           const row = lowered(r);
           const checksum = row['checksum'];
           return {
-            kind: String(row['kind']) as SqlMigrateKind,
+            kind: String(row['kind']) as MigrateKind,
             version: Number(row['version']),
             name: String(row['name']),
             checksum: typeof checksum === 'string' ? checksum.trim() : null,
@@ -345,7 +350,7 @@ export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
       await step.run(this._db);
       return;
     }
-    for (const statement of sqlSplitter.split(step.sql ?? '', this.tech)) {
+    for (const statement of sqlSplitter.split(step.text ?? '', this.tech)) {
       await this._db.execute(statement);
     }
   }

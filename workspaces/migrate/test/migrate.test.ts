@@ -17,7 +17,6 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import { SqlHost, sqls, type SqlBase } from '@leyyo/sql';
 import { migrations, seeds, SqlMigrateHost, sqlMigrate, SqlSeedHost } from '@leyyo/sql-migrate';
 import { SqlSqlite } from '@leyyo/sql-sqlite';
-import { sqlSplitter } from '../src/splitter.ts';
 
 const FILE = { file: ':memory:' };
 
@@ -412,58 +411,5 @@ describe('[2.4] at start', () => {
     } finally {
       await lifecycle.stop();
     }
-  });
-});
-
-describe('[2.5] statements of a SQL file', () => {
-  test('[2.5.1] splits at the ends of statements, not inside quotes, comments or blocks', () => {
-    const text = [
-      '-- a comment; with a semicolon',
-      'INSERT INTO t VALUES (\'a;b\', "c;d"); /* e; f */',
-      'CREATE TRIGGER tr AFTER INSERT ON t BEGIN',
-      "  UPDATE t SET x = CASE WHEN y = 1 THEN 'p;' ELSE 'q' END;",
-      'END;',
-      'DO $body$ BEGIN PERFORM 1; END $body$;',
-      'SELECT $1;',
-      '',
-    ].join('\n');
-    testMatch.same(sqlSplitter.split(text, 'postgres'), [
-      '-- a comment; with a semicolon\nINSERT INTO t VALUES (\'a;b\', "c;d")',
-      "/* e; f */\nCREATE TRIGGER tr AFTER INSERT ON t BEGIN\n  UPDATE t SET x = CASE WHEN y = 1 THEN 'p;' ELSE 'q' END;\nEND",
-      'DO $body$ BEGIN PERFORM 1; END $body$',
-      'SELECT $1',
-    ]);
-    testMatch.same(sqlSplitter.split("SELECT 'a\\';b';\nSELECT 2;", 'mysql'), [
-      "SELECT 'a\\';b'",
-      'SELECT 2',
-    ]);
-  });
-
-  test('[2.5.2] a line of `/` ends a PL/SQL unit on Oracle and a line of GO a batch on SQL Server', () => {
-    const plsql = [
-      'CREATE TABLE t (id number);',
-      'CREATE OR REPLACE PROCEDURE p IS',
-      '  n number;',
-      'BEGIN',
-      '  SELECT 1 INTO n FROM dual;',
-      'END;',
-      '/',
-      'INSERT INTO t VALUES (1);',
-    ].join('\n');
-    testMatch.same(sqlSplitter.split(plsql, 'oracle'), [
-      'CREATE TABLE t (id number)',
-      'CREATE OR REPLACE PROCEDURE p IS\n  n number;\nBEGIN\n  SELECT 1 INTO n FROM dual;\nEND;',
-      'INSERT INTO t VALUES (1)',
-    ]);
-    testMatch.same(
-      sqlSplitter.split(
-        'CREATE TABLE [a;b] (id int)\nGO\nBEGIN TRY SELECT 1; END TRY\nBEGIN CATCH SELECT 2; END CATCH;',
-        'mssql',
-      ),
-      [
-        'CREATE TABLE [a;b] (id int)',
-        'BEGIN TRY SELECT 1; END TRY\nBEGIN CATCH SELECT 2; END CATCH',
-      ],
-    );
   });
 });

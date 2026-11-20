@@ -1,13 +1,13 @@
 import { DeveloperError } from '@leyyo/core';
 import { SqlTimeoutError, type SqlBase, type SqlExecutor, type SqlTransaction } from '@leyyo/sql';
-import type {
-  MigrateHistoryRow,
-  MigrateKind,
-  MigrateSession,
-  MigrateStep,
-  MigrateTarget,
+import {
+  sqlSplitter,
+  type MigrateHistoryRow,
+  type MigrateKind,
+  type MigrateSession,
+  type MigrateStep,
+  type MigrateTarget,
 } from '@leyyo/migrate';
-import { sqlSplitter } from './splitter.ts';
 
 /** The history table on every connection. */
 const TABLE = 'leyyo_migrations';
@@ -155,9 +155,7 @@ export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
     this._dialect = dialect;
   }
 
-  /**
-   *
-   */
+  /** Holds the lock of the connection while `work` runs, with the history created when it is missing. */
   async locked<T>(work: (session: MigrateSession<SqlBase>) => Promise<T>): Promise<T> {
     return this._dialect.isTransactional
       ? this._lockedInTransaction(work)

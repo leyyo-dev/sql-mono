@@ -1,6 +1,6 @@
 import { createStepBooks, stepFiles, type MigrateArea } from '@leyyo/migrate';
 import { sqls, type SqlBase } from '@leyyo/sql';
-import { SqlMigrateTarget } from './sql-target.ts';
+import { SqlMigrateTarget } from './migrate-target.ts';
 
 const books = createStepBooks<SqlBase>('sql');
 
@@ -25,17 +25,11 @@ export const sqlArea: MigrateArea<SqlBase, SqlBase> = {
   area: 'sql',
   migrations,
   seeds,
-  /**
-   *
-   */
+  /** The attached connections of the area. */
   connections: () => sqls.list(),
-  /**
-   *
-   */
+  /** The target of a connection: its lock, its history and how a step runs. */
   target: (db) => new SqlMigrateTarget(db),
-  /**
-   *
-   */
+  /** The file steps of a connection. */
   files: (kind, db, environment) =>
     stepFiles.read(
       kind,

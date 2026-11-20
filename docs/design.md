@@ -395,8 +395,7 @@ IMMEDIATE`). Not a general lock API (none is needed elsewhere, 2026-11-15).
   connections by driver type and name: `leyyo migrate --mysql reports` (the MySQL connection
   `reports`), `leyyo migrate --mysql` (its connection `main`, the default name), `leyyo migrate`
   (all of them); a type or a name that is not attached is a developer error. Without an area the
-  command is `sql`'s; other areas will be named first (`leyyo migrate document --mongodb`,
-  leyyo/common-mono todo [123]). At start only when
+  command is `sql`'s; other areas are named first (`leyyo migrate document --mongodb`). At start only when
   asked: `SQL_MIGRATE_ON_START` (off by default), which `leyyo start --migrate` sets; it runs all.
   The steps run at bootstrap, before anything serves.
 - **Seeds.** The starting data of an environment, next to the migrations:

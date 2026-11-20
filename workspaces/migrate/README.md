@@ -40,7 +40,8 @@
 Versioned schema changes (migrations) and starting data (seeds) of the SQL connections of
 `@leyyo/sql`, in Flyway's model: forward only, each step once, recorded in a history table on its
 connection. It works on every attached connection of `postgres`, `mysql`, `mssql`, `oracle` and
-`sqlite`; it never depends on a driver. It is the SQL area of `@leyyo/migrate` (leyyo/migrate-mono),
+`sqlite`, and of the NewSQL drivers of leyyo/newsql-mono, which join the same pool:
+`cockroachdb`, `yugabytedb`, `tidb` and `spanner`; it never depends on a driver. It is the SQL area of `@leyyo/migrate` (leyyo/migrate-mono),
 the engine every data source area shares (its order, history, checksums, selection, tasks and
 `leyyo.migrate.*` errors); this package gives the SQL files, the history table, the locks and the
 transactions.
@@ -79,7 +80,8 @@ migrations.define({
   runs; a step in the history that no longer exists is a warning. Fix a mistake with a new step.
 - **Transactions.** On PostgreSQL, SQL Server and SQLite every step runs in a transaction (a
   savepoint of the run's transaction), so a failing step leaves neither its DDL nor its history
-  row; the steps before it stay applied. MySQL and Oracle commit DDL on their own: a failing step
+  row; the steps before it stay applied. MySQL, Oracle and the NewSQL databases commit DDL on their own (or run
+  it outside transactions): a failing step
   there may leave part of its statements applied (not recorded), so keep one DDL statement per
   step.
 - **Statements.** A SQL file may hold several statements, split at the `;` that ends each, outside
@@ -94,6 +96,14 @@ PROCEDURE | FUNCTION | PACKAGE | TRIGGER | TYPE`) ends at a line of `/`. MySQL's
   most the connection's statement timeout (5 min by default). MySQL and Oracle hold the lock on
   one connection of the pool while the steps run on the others, so their pool needs at least two
   connections; on Oracle the history rows are committed when the run ends.
+- **NewSQL.** CockroachDB takes `pg_advisory_xact_lock` keyed by `fnv64a` of the database and the
+  table (it has no `hashtext()`, and its advisory locks are of the cluster), YugabyteDB
+  `pg_advisory_xact_lock` as PostgreSQL, TiDB `GET_LOCK` as MySQL; their steps run beside the lock,
+  each on its own, since DDL in a transaction is not atomic there. Spanner ends an idle transaction
+  after 10 seconds and runs schema changes outside transactions, so it holds a lease row instead
+  (`leyyo_migrations_lease`, `migrateLease` of `@leyyo/migrate`): each take, renewal and release is
+  a short read-write transaction, and a pod whose lease ran out runs no further step. Its history
+  insert binds by name (`@kind`, `@version`, ...).
 
 ## Seeds
 

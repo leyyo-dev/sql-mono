@@ -1,7 +1,16 @@
 import { DeveloperError } from '@leyyo/core';
-import { SqlTimeoutError, type SqlBase, type SqlExecutor, type SqlTransaction } from '@leyyo/sql';
 import {
+  SqlDeadlockError,
+  SqlTimeoutError,
+  type SqlBase,
+  type SqlExecutor,
+  type SqlParams,
+  type SqlTransaction,
+} from '@leyyo/sql';
+import {
+  migrateLease,
   sqlSplitter,
+  type LeaseStore,
   type MigrateHistoryRow,
   type MigrateKind,
   type MigrateSession,
@@ -11,6 +20,8 @@ import {
 
 /** The history table on every connection. */
 const TABLE = 'leyyo_migrations';
+/** The lease table of a database without a lock a transaction holds (Spanner). */
+const LEASE_TABLE = 'leyyo_migrations_lease';
 
 /** What differs between the databases: the history's DDL, the lock and the transaction of a step. */
 interface SqlMigrateDialect {
@@ -23,7 +34,7 @@ interface SqlMigrateDialect {
   readonly history: string;
   /** Counts the history tables (`n`), for a database without `IF NOT EXISTS`. */
   readonly historyCount?: string;
-  /** Takes the lock; it waits while another process holds it. */
+  /** Takes the lock; it waits while another process holds it. Unused with `lease`. */
   readonly lock: string;
   /** Whether the lock statement's answer says the lock was taken. */
   readonly isLocked?: (row: Readonly<Record<string, unknown>> | undefined) => boolean;
@@ -43,6 +54,30 @@ interface SqlMigrateDialect {
   readonly insert: string;
   /** The time of `applied_at` as the library binds it. */
   readonly timeOf?: (date: Date) => unknown;
+  /** The parameters of `insert` for a database that binds them by name (Spanner). */
+  readonly bind?: (values: readonly unknown[]) => SqlParams;
+  /**
+   * A lease row in place of the lock, for a database whose transactions cannot stay open while
+   * the steps run (Spanner ends an idle one after 10 seconds, and runs schema changes outside
+   * transactions): `migrateLease` of `@leyyo/migrate` over short read-write transactions.
+   */
+  readonly lease?: SqlLeaseDialect;
+}
+
+/** The statements of a lease row: one row (`id` `main`) with its holder and its time. */
+interface SqlLeaseDialect {
+  /** Creates the lease table when it is missing. */
+  readonly create: string;
+  /** Counts the lease tables (`n`). */
+  readonly count: string;
+  /** The holder (`owner`) and the time (`until`, epoch ms) of the row. */
+  readonly select: string;
+  /** Adds the row: `owner`, `until`. */
+  readonly insert: string;
+  /** Changes the row: `owner`, `until`. */
+  readonly update: string;
+  /** Removes the row. */
+  readonly remove: string;
 }
 
 const COLUMNS = 'kind, version, name, checksum, applied_at, duration_ms';
@@ -103,6 +138,63 @@ const DIALECTS: Readonly<Record<string, SqlMigrateDialect>> = {
     isHistoryLocked: false,
     insert: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)`,
   },
+  cockroachdb: {
+    // DDL in an explicit transaction is not atomic in CockroachDB (a schema change commits on its
+    // own, and mixing it with writes may fail), so the steps run beside the lock, each on its own.
+    isTransactional: false,
+    history: `CREATE TABLE IF NOT EXISTS ${TABLE} (kind varchar(16) NOT NULL, version bigint NOT NULL, name varchar(255) NOT NULL, checksum char(64), applied_at timestamptz NOT NULL, duration_ms integer NOT NULL, PRIMARY KEY (kind, version))`,
+    // CockroachDB has no hashtext(); the key is fnv64a of the database and the table, since its
+    // advisory locks are of the cluster, not of a database.
+    lock: `SELECT pg_advisory_xact_lock(fnv64a(current_database() || '.${TABLE}')::INT8)`,
+    isLockFirst: true,
+    isHistoryLocked: false,
+    insert: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6)`,
+  },
+  yugabytedb: {
+    // DDL inside a transaction block is a preview of YugabyteDB, so the steps run beside the lock.
+    isTransactional: false,
+    history: `CREATE TABLE IF NOT EXISTS ${TABLE} (kind varchar(16) NOT NULL, version bigint NOT NULL, name varchar(255) NOT NULL, checksum char(64), applied_at timestamptz NOT NULL, duration_ms integer NOT NULL, PRIMARY KEY (kind, version))`,
+    lock: `SELECT pg_advisory_xact_lock(hashtext('${TABLE}'))`,
+    isLockFirst: true,
+    isHistoryLocked: false,
+    insert: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6)`,
+  },
+  tidb: {
+    // TiDB is MySQL's: DDL commits on its own, GET_LOCK is of the server.
+    isTransactional: false,
+    history: `CREATE TABLE IF NOT EXISTS ${TABLE} (kind varchar(16) NOT NULL, version bigint NOT NULL, name varchar(255) NOT NULL, checksum char(64) NULL, applied_at datetime(3) NOT NULL, duration_ms int NOT NULL, PRIMARY KEY (kind, version))`,
+    lock: `SELECT GET_LOCK(CONCAT('${TABLE}.', DATABASE()), -1) AS result`,
+    isLocked: (row) => resultOf('result')(row) === 1,
+    unlock: `SELECT RELEASE_LOCK(CONCAT('${TABLE}.', DATABASE()))`,
+    isLockFirst: true,
+    isHistoryLocked: false,
+    insert: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)`,
+  },
+  spanner: {
+    isTransactional: false,
+    history: `CREATE TABLE IF NOT EXISTS ${TABLE} (kind STRING(16) NOT NULL, version INT64 NOT NULL, name STRING(255) NOT NULL, checksum STRING(64), applied_at TIMESTAMP NOT NULL, duration_ms INT64 NOT NULL) PRIMARY KEY (kind, version)`,
+    historyCount: `SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = '' AND table_name = '${TABLE}'`,
+    lock: '',
+    isLockFirst: false,
+    isHistoryLocked: false,
+    insert: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES (@kind, @version, @name, @checksum, @appliedAt, @durationMs)`,
+    bind: ([kind, version, name, checksum, appliedAt, durationMs]) => ({
+      kind,
+      version,
+      name,
+      checksum,
+      appliedAt,
+      durationMs,
+    }),
+    lease: {
+      create: `CREATE TABLE IF NOT EXISTS ${LEASE_TABLE} (id STRING(16) NOT NULL, owner STRING(255) NOT NULL, until INT64 NOT NULL) PRIMARY KEY (id)`,
+      count: `SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = '' AND table_name = '${LEASE_TABLE}'`,
+      select: `SELECT owner, until FROM ${LEASE_TABLE} WHERE id = 'main'`,
+      insert: `INSERT INTO ${LEASE_TABLE} (id, owner, until) VALUES ('main', @owner, @until)`,
+      update: `UPDATE ${LEASE_TABLE} SET owner = @owner, until = @until WHERE id = 'main'`,
+      remove: `DELETE FROM ${LEASE_TABLE} WHERE id = 'main'`,
+    },
+  },
   oracle: {
     isTransactional: false,
     history: `CREATE TABLE ${TABLE} (kind varchar2(16) NOT NULL, version number(19) NOT NULL, name varchar2(255) NOT NULL, checksum char(64), applied_at timestamp with time zone NOT NULL, duration_ms number(10) NOT NULL, CONSTRAINT pk_${TABLE} PRIMARY KEY (kind, version))`,
@@ -121,6 +213,66 @@ interface HeldTransaction {
   readonly tx: SqlTransaction;
   /** Runs `last` in the transaction (when given) and commits it. */
   end(last?: string): Promise<void>;
+}
+
+/**
+ * The lease of a database without a lock a transaction can hold (Spanner): one row, read and
+ * written in one short read-write transaction, so two processes never both take it; a transaction
+ * the database aborts for a conflict did not take it.
+ */
+class SqlLeaseStore implements LeaseStore {
+  constructor(
+    private readonly _db: SqlBase,
+    private readonly _lease: SqlLeaseDialect,
+  ) {}
+
+  take(owner: string, until: number): Promise<boolean> {
+    return this._change(
+      (row) => (row === undefined ? 'insert' : row.until <= Date.now() ? 'update' : undefined),
+      owner,
+      until,
+    );
+  }
+
+  renew(owner: string, until: number): Promise<boolean> {
+    return this._change((row) => (row?.owner === owner ? 'update' : undefined), owner, until);
+  }
+
+  async release(owner: string): Promise<void> {
+    await this._change((row) => (row?.owner === owner ? 'remove' : undefined), owner, 0);
+  }
+
+  /** Reads the row and writes what `decide` says, in one transaction. */
+  private async _change(
+    decide: (
+      row: { readonly owner: string; readonly until: number } | undefined,
+    ) => 'insert' | 'update' | 'remove' | undefined,
+    owner: string,
+    until: number,
+  ): Promise<boolean> {
+    try {
+      return await this._db.transaction(async (tx) => {
+        const { rows } = await tx.execute(this._lease.select);
+        const found = rows[0] === undefined ? undefined : lowered(rows[0]);
+        const action = decide(
+          found === undefined
+            ? undefined
+            : { owner: String(found['owner']), until: Number(found['until']) },
+        );
+        if (action === undefined) {
+          return false;
+        }
+        await tx.execute(this._lease[action], action === 'remove' ? undefined : { owner, until });
+        return true;
+      });
+    } catch (e) {
+      if (e instanceof SqlDeadlockError) {
+        // Another process wrote the row at the same time: the lease is not ours this round.
+        return false;
+      }
+      throw e;
+    }
+  }
 }
 
 /**
@@ -157,6 +309,9 @@ export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
 
   /** Holds the lock of the connection while `work` runs, with the history created when it is missing. */
   async locked<T>(work: (session: MigrateSession<SqlBase>) => Promise<T>): Promise<T> {
+    if (this._dialect.lease !== undefined) {
+      return this._lockedByLease(this._dialect.lease, work);
+    }
     return this._dialect.isTransactional
       ? this._lockedInTransaction(work)
       : this._lockedBeside(work);
@@ -224,9 +379,43 @@ export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
     }
   }
 
+  /**
+   * Spanner: a lease row (`migrateLease`) in place of a lock, each check a short read-write
+   * transaction; the steps run on the connection, each on its own.
+   */
+  private async _lockedByLease<T>(
+    lease: SqlLeaseDialect,
+    work: (session: MigrateSession<SqlBase>) => Promise<T>,
+  ): Promise<T> {
+    await this._ensureTable(this._dialect.history, this._dialect.historyCount);
+    await this._ensureTable(lease.create, lease.count);
+    return migrateLease.hold(
+      new SqlLeaseStore(this._db, lease),
+      (held) => {
+        const session = this._session(this._db);
+        return work({
+          applied: () => session.applied(),
+          apply: (step) => {
+            // Another process may hold the lease by now: no step runs without it.
+            held.check();
+            return session.apply(step);
+          },
+        });
+      },
+      { connection: `${this.tech}/${this.name}` },
+    );
+  }
+
   /** Creates the history; on a database without `IF NOT EXISTS`, one created meanwhile is fine. */
   private async _ensureHistory(): Promise<void> {
-    const { history, historyCount } = this._dialect;
+    await this._ensureTable(this._dialect.history, this._dialect.historyCount);
+  }
+
+  /**
+   * Creates a table; with a count, only when it is missing, and one created meanwhile by another
+   * process is fine (Oracle has no `IF NOT EXISTS`; on Spanner two schema changes at once may fail).
+   */
+  private async _ensureTable(history: string, historyCount: string | undefined): Promise<void> {
     if (historyCount === undefined) {
       await this._db.execute(history);
       return;
@@ -318,14 +507,18 @@ export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
           await this._run(step);
           const durationMs = Math.round(performance.now() - started);
           const appliedAt = new Date();
-          await history.execute(dialect.insert, [
+          const values = [
             step.kind,
             step.version,
             step.name,
             step.checksum ?? null,
             dialect.timeOf === undefined ? appliedAt : dialect.timeOf(appliedAt),
             durationMs,
-          ]);
+          ];
+          await history.execute(
+            dialect.insert,
+            dialect.bind === undefined ? values : dialect.bind(values),
+          );
           if (savepoint?.release !== undefined) {
             await db.execute(savepoint.release);
           }

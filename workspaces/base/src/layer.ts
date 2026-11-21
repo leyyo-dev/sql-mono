@@ -47,12 +47,11 @@ export interface SqlLayerConnectionRequest {
   /** The options of the driver, or the FQN of its config. */
   readonly source: object | string;
 }
-
 /**
  * Makes the connection of a virtual layer's item (`dsr.8.3`): an attached connection of the
  * driver with the same parameters is shared (`dsr.5.5`), otherwise one of its own is opened.
  */
-export class SqlLayerConnections {
+export interface SqlLayerConnections {
   /**
    * Builds a connection of the driver outside the pool and without opening it, for a layer that
    * talks to the database through its own library (an ORM): it reads the settings and maps the
@@ -68,6 +67,24 @@ export class SqlLayerConnections {
     },
     name: string,
     source: object | string,
+  ): B;
+  /**
+   * Shares or opens the connection of a layer item.
+   * @throws {DeveloperError} `leyyo.sql.ambiguous-share` when several attached connections match,
+   * the errors of the driver's config and of its connect.
+   */
+  resolve(driver: SqlLayerDriver, request: SqlLayerConnectionRequest): Promise<SqlLayerConnection>;
+}
+
+class SqlLayerConnectionsImpl implements SqlLayerConnections {
+  build<B>(
+    driver: {
+      create(name: string): {
+        configure(value: object | string): { readonly $leyyo: { build(): B } };
+      };
+    },
+    name: string,
+    source: object | string,
   ): B {
     return sqlBuildScope
       .run(() => driver.create(name))
@@ -75,11 +92,6 @@ export class SqlLayerConnections {
       .$leyyo.build();
   }
 
-  /**
-   * Shares or opens the connection of a layer item.
-   * @throws {DeveloperError} `leyyo.sql.ambiguous-share` when several attached connections match,
-   * the errors of the driver's config and of its connect.
-   */
   async resolve(
     driver: SqlLayerDriver,
     request: SqlLayerConnectionRequest,
@@ -131,7 +143,7 @@ export class SqlLayerConnections {
 }
 
 /** Makes the connections of the virtual layers' items. */
-export const sqlLayerConnections = new SqlLayerConnections();
+export const sqlLayerConnections: SqlLayerConnections = new SqlLayerConnectionsImpl();
 
 /**
  * Makes one developer error of a layer from the message and the params the base builds; the layer

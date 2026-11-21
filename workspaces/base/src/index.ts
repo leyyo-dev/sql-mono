@@ -33,7 +33,7 @@ export type { SqlHook } from './hooks.ts';
 export { SqlHost } from './host.ts';
 export { InjectSql } from './inject.ts';
 export {
-  SqlLayerConnections,
+  type SqlLayerConnections,
   sqlLayerConnections,
   SqlLayerItemBase,
   SqlLayerPool,

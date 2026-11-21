@@ -50,7 +50,7 @@ describe('[2.1] setup and the pool', () => {
     const setup = SqlKysely.create().native({});
     assert.equal(
       await testTool.rejectionCodeOf(() => setup.native({})),
-      'leyyo.sql.kysely.repeated-option',
+      'leyyo.core.setup.repeated-option',
     );
   });
 

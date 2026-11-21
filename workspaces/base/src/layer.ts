@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { attachGuard, DeveloperError, logger, type ErrorParams } from '@leyyo/core';
+import { attachGuard, DeveloperError, type ErrorParams, logger, setupChecks } from '@leyyo/core';
 import type { SqlBase } from './base.ts';
 import { sqls } from './pool.ts';
 import { sqlBuildScope } from './setup.ts';
@@ -149,10 +149,6 @@ export interface SqlLayerErrors {
   readonly duplicateType: SqlLayerErrorOf;
   /** `.unknown-type`: no database type of the name. */
   readonly unknownType: SqlLayerErrorOf;
-  /** `.repeated-option`: a step of the setup was given twice. */
-  readonly repeatedOption: SqlLayerErrorOf;
-  /** `.attached`: the setup was already attached. */
-  readonly attached: SqlLayerErrorOf;
   /** `.missing-options`: the setup was attached without `.configure(...)`. */
   readonly missingOptions: SqlLayerErrorOf;
   /** `.not-resolved`: the connection was asked for before bootstrap. */
@@ -423,7 +419,8 @@ export class SqlLayerSetup<
    * The database type and its options. Without options the driver's config is read at bootstrap
    * (`.configure('postgres')` reads `SQL_POSTGRES_*`, an item named `reports`
    * `SQL_POSTGRES_REPORTS_*`).
-   * @throws {DeveloperError} the layer's `unknown-type`, `repeated-option` and `attached` errors.
+   * @throws {DeveloperError} the layer's `unknown-type` error, `leyyo.core.setup.repeated-option`,
+   * `leyyo.core.setup.attached`.
    */
   configure<T extends Extract<keyof M, string>>(type: T, options?: M[T]): this {
     this._assertOpen();
@@ -444,7 +441,7 @@ export class SqlLayerSetup<
 
   /**
    * The layer's own config.
-   * @throws {DeveloperError} the layer's `repeated-option` and `attached` errors.
+   * @throws {DeveloperError} `leyyo.core.setup.repeated-option`, `leyyo.core.setup.attached`.
    */
   native(options: N): this {
     this._assertOpen();
@@ -491,32 +488,13 @@ export class SqlLayerSetup<
   }
 
   private _assertOnce(value: unknown, method: string): void {
-    if (value !== undefined) {
-      const { noun } = this._parts.spec;
-      throw this._parts.spec.errors.repeatedOption(
-        `.${method}() can be called once on a ${noun} setup`,
-        {
-          name: this._name,
-          method,
-          hint: `Each step of a ${noun} setup is given once; a second call would silently replace the first.`,
-          fix: `Call .${method}(...) once on the "${this._name}" setup, with everything in that one call; for a second ${noun} create another setup with another name.`,
-        },
-      );
-    }
+    const { label, className } = this._parts.spec;
+    setupChecks.once(value, method, { area: `sql-${label}`, name: this._name, className });
   }
 
   private _assertOpen(): void {
-    if (this._isUsed) {
-      const { noun, className } = this._parts.spec;
-      throw this._parts.spec.errors.attached(
-        `This ${noun} setup is already attached; create a new one`,
-        {
-          name: this._name,
-          hint: `A setup builds its ${noun} once, at .attach() or at bootstrap; changing it afterwards would not reach it.`,
-          fix: `Call .configure(...) and .native(...) before .attach() on the "${this._name}" setup; for another ${noun} create a new setup: ${className}.named('other-name').configure(...).`,
-        },
-      );
-    }
+    const { label, className } = this._parts.spec;
+    setupChecks.open(this._isUsed, { area: `sql-${label}`, name: this._name, className });
   }
 }
 

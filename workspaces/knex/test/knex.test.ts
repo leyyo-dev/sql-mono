@@ -231,11 +231,11 @@ describe('[2.1] setup and the pool', () => {
       await testTool.rejectionCodeOf(() =>
         SqlKnex.create('b').configure('sqlite', FILE).configure('sqlite', FILE),
       ),
-      'leyyo.sql.knex.repeated-option',
+      'leyyo.core.setup.repeated-option',
     );
     const setup = SqlKnex.create('c').configure('sqlite', FILE);
     setup.attach();
-    assert.equal(await testTool.rejectionCodeOf(() => setup.attach()), 'leyyo.sql.knex.attached');
+    assert.equal(await testTool.rejectionCodeOf(() => setup.attach()), 'leyyo.core.setup.attached');
     assert.equal(
       await testTool.rejectionCodeOf(() => SqlKnex.create('c').configure('sqlite', FILE).attach()),
       'leyyo.sql.knex.duplicate-name',

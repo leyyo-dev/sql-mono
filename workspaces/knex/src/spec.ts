@@ -29,14 +29,6 @@ export const KNEX_SPEC: SqlLayerSpec = {
     /**
      *
      */
-    repeatedOption: (m, p) => new DeveloperError('leyyo.sql.knex.repeated-option', m, p),
-    /**
-     *
-     */
-    attached: (m, p) => new DeveloperError('leyyo.sql.knex.attached', m, p),
-    /**
-     *
-     */
     missingOptions: (m, p) => new DeveloperError('leyyo.sql.knex.missing-options', m, p),
     /**
      *

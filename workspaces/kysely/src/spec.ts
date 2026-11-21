@@ -29,14 +29,6 @@ export const KYSELY_SPEC: SqlLayerSpec = {
     /**
      *
      */
-    repeatedOption: (m, p) => new DeveloperError('leyyo.sql.kysely.repeated-option', m, p),
-    /**
-     *
-     */
-    attached: (m, p) => new DeveloperError('leyyo.sql.kysely.attached', m, p),
-    /**
-     *
-     */
     missingOptions: (m, p) => new DeveloperError('leyyo.sql.kysely.missing-options', m, p),
     /**
      *

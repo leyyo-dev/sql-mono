@@ -1,13 +1,14 @@
 import {
   attachGuard,
+  type ConfigClass,
+  type ConfigRef,
   connections,
   DeveloperError,
   Field,
   HookSet,
-  sourceSettings,
-  type ConfigClass,
-  type ConfigRef,
   type HookTransport,
+  setupChecks,
+  sourceSettings,
   type TransportHookOptions,
 } from '@leyyo/core';
 import { SQL_DEFAULT_NAME, type SqlBase, type SqlSettings } from './base.ts';
@@ -116,7 +117,7 @@ export interface SqlSetupLeyyo<D extends SqlBase> {
    * Creates the connection without adding it to the pool, for a package that owns it (a knex):
    * no `attachGuard`, no name in `sqls`; the package opens and closes it.
    * @throws {DeveloperError} `leyyo.sql.missing-options`, `leyyo.sql.no-config`,
-   * `leyyo.sql.attached`.
+   * `leyyo.core.setup.attached`.
    */
   build(): D;
 }
@@ -199,22 +200,15 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
    * read at bootstrap from the environment and the config files: the FQN token
    * (`SQL_POSTGRES_CONFIG`), the config class, or an arrow returning it. A connection named
    * other than `main` reads `<PREFIX>_<NAME>_*` (`SQL_POSTGRES_REPORTS_HOST`).
-   * @throws {DeveloperError} `leyyo.sql.repeated-option`, `leyyo.sql.attached`.
+   * @throws {DeveloperError} `leyyo.core.setup.repeated-option`, `leyyo.core.setup.attached`.
    */
   configure(value: O | ConfigRef<C>): this {
     this._assertOpen();
-    if (this._given !== undefined) {
-      throw new DeveloperError(
-        'leyyo.sql.repeated-option',
-        '.configure() can be called once on a SQL setup',
-        {
-          name: this._name,
-          method: 'configure',
-          hint: 'A setup has one source of settings, options or a config; a second .configure(...) would silently replace the first.',
-          fix: `Call .configure(...) once on the "${this._name}" setup with the options or the config, e.g. .configure(SQL_POSTGRES_CONFIG); for a second connection create another setup with another name.`,
-        },
-      );
-    }
+    setupChecks.once(this._given, 'configure', {
+      area: 'sql',
+      name: this._name,
+      className: 'SqlPostgres',
+    });
     this._given = { value };
     return this;
   }
@@ -223,22 +217,15 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
    * The library's own options, which no environment variable carries (TLS objects, an
    * `application_name`). Where they set what the options set, the options win and a warning is
    * logged.
-   * @throws {DeveloperError} `leyyo.sql.repeated-option`, `leyyo.sql.attached`.
+   * @throws {DeveloperError} `leyyo.core.setup.repeated-option`, `leyyo.core.setup.attached`.
    */
   native(options: L): this {
     this._assertOpen();
-    if (this._native !== undefined) {
-      throw new DeveloperError(
-        'leyyo.sql.repeated-option',
-        '.native() can be called once on a SQL setup',
-        {
-          name: this._name,
-          method: 'native',
-          hint: "The library's own options are given at once; a second .native(...) would silently replace the first.",
-          fix: `Merge the options into one .native({ ... }) call on the "${this._name}" setup.`,
-        },
-      );
-    }
+    setupChecks.once(this._native, 'native', {
+      area: 'sql',
+      name: this._name,
+      className: 'SqlPostgres',
+    });
     this._native = { value: options };
     return this;
   }
@@ -247,22 +234,15 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
    * Makes the connection optional: the application starts without it. When it cannot open, it is
    * logged once as down and tried again in the background; its statements fail at once with
    * `SqlUnavailableError` until it is back. Every connection is required otherwise.
-   * @throws {DeveloperError} `leyyo.sql.repeated-option`, `leyyo.sql.attached`.
+   * @throws {DeveloperError} `leyyo.core.setup.repeated-option`, `leyyo.core.setup.attached`.
    */
   optional(): this {
     this._assertOpen();
-    if (this._isOptional) {
-      throw new DeveloperError(
-        'leyyo.sql.repeated-option',
-        '.optional() can be called once on a SQL setup',
-        {
-          name: this._name,
-          method: 'optional',
-          hint: 'A connection is optional or required; a second .optional() says nothing new and is likely a copy mistake.',
-          fix: `Call .optional() once on the "${this._name}" setup.`,
-        },
-      );
-    }
+    setupChecks.once(this._isOptional ? true : undefined, 'optional', {
+      area: 'sql',
+      name: this._name,
+      className: 'SqlPostgres',
+    });
     this._isOptional = true;
     connections.markOptional('sql', this._name);
     return this;
@@ -275,7 +255,7 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
    * own sends only to them, not to those of `sqls.hook(...)` or of every data source, unless one
    * of those was attached with `override` (`docs/hooks.md` of leyyo/common-mono, section 1.1).
    * With a `digestKey`, secrets of the config go out as digests. Only the application attaches.
-   * @throws {DeveloperError} `leyyo.sql.attached`, `leyyo.core.pool.attach-in-construction`,
+   * @throws {DeveloperError} `leyyo.core.setup.attached`, `leyyo.core.pool.attach-in-construction`,
    * `leyyo.core.pool.attach-from-package`.
    */
   hook(value: SqlHook | HookTransport, options?: TransportHookOptions): this {
@@ -290,7 +270,7 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
    * @throws {DeveloperError} `leyyo.core.pool.attach-in-construction`,
    * `leyyo.core.pool.attach-from-package` (`attachGuard`), `leyyo.sql.missing-options` without
    * `.configure(...)`, `leyyo.sql.no-config` for a config given to a driver without one,
-   * `leyyo.sql.attached`, `leyyo.sql.duplicate-name` and the checks of the connection.
+   * `leyyo.core.setup.attached`, `leyyo.sql.duplicate-name` and the checks of the connection.
    */
   attach(): D {
     this._assertOpen();
@@ -348,16 +328,6 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
   }
 
   private _assertOpen(): void {
-    if (this._isUsed) {
-      throw new DeveloperError(
-        'leyyo.sql.attached',
-        'This SQL setup is already attached; create a new one',
-        {
-          name: this._name,
-          hint: 'A setup builds its connection once, at .attach() or at bootstrap; changing it afterwards would not reach the connection.',
-          fix: `Call .configure(...), .native(...) and .hook(...) before .attach() on the "${this._name}" setup; for another connection create a new setup, e.g. SqlPostgres.named('other-name').configure(...).`,
-        },
-      );
-    }
+    setupChecks.open(this._isUsed, { area: 'sql', name: this._name, className: 'SqlPostgres' });
   }
 }

@@ -197,7 +197,7 @@ describe('[7.1] hooks', () => {
       .hook({ opened: (e) => void first.push(e.name) })
       .hook({ opened: (e) => void second.push(e.name) });
     const db = setup.attach();
-    assert.throws(() => setup.hook({}), testMatch.error({ code: 'leyyo.sql.attached' }));
+    assert.throws(() => setup.hook({}), testMatch.error({ code: 'leyyo.core.setup.attached' }));
     await db.connect();
     await testTool.settle();
     testMatch.same(first, ['reports']);

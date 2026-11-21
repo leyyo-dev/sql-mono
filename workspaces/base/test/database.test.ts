@@ -85,14 +85,14 @@ describe('[3.2] setup', () => {
     setup.attach();
     assert.equal(
       testTool.codeOf(() => setup.attach()),
-      'leyyo.sql.attached',
+      'leyyo.core.setup.attached',
     );
   });
 
   test('[3.2.2] .configure() is called once and is required', () => {
     assert.equal(
       testTool.codeOf(() => FakeDatabase.create('a').configure(FILE).configure(FILE)),
-      'leyyo.sql.repeated-option',
+      'leyyo.core.setup.repeated-option',
     );
     assert.equal(
       testTool.codeOf(() => FakeDatabase.create('b').attach()),
@@ -258,7 +258,7 @@ describe('[3.6] configure', () => {
     testMatch.same(db.library, { label: 'x' });
     assert.equal(
       testTool.codeOf(() => FakeDatabase.create('a').native({}).native({})),
-      'leyyo.sql.repeated-option',
+      'leyyo.core.setup.repeated-option',
     );
   });
 
@@ -336,7 +336,7 @@ describe('[3.7] attach() is optional', () => {
     await new SqlHost().connect();
     assert.equal(
       testTool.codeOf(() => setup.native(undefined as never)),
-      'leyyo.sql.attached',
+      'leyyo.core.setup.attached',
     );
   });
 });

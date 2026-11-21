@@ -301,13 +301,13 @@ The codes of the `DeveloperError`s the package throws: a mistake in the code or 
 
 | Code                                | Message                                                     |
 | ----------------------------------- | ----------------------------------------------------------- |
-| `leyyo.sql.attached`                | This SQL setup is already attached; create a new one        |
+| `leyyo.core.setup.attached`         | This SQL setup is already attached; create a new one        |
 | `leyyo.sql.duplicate-name`          | A SQL connection of this name is already attached           |
 | `leyyo.sql.invalid-name`            | A SQL connection name is kebab-case                         |
 | `leyyo.sql.missing-options`         | A SQL setup needs .configure(...) before .attach()          |
 | `leyyo.sql.not-found`               | No SQL connection of this name                              |
 | `leyyo.sql.not-open`                | The native client exists once the connection is open        |
-| `leyyo.sql.repeated-option`         | .configure() can be called once on a SQL setup              |
+| `leyyo.core.setup.repeated-option`  | .configure() can be called once on a SQL setup              |
 | `leyyo.sql.transaction-ended`       | A statement ran after the transaction ended                 |
 | `leyyo.sql.transaction-refused`     | A method of propagation never ran inside a transaction      |
 | `leyyo.sql.transaction-required`    | A method of propagation mandatory ran without a transaction |

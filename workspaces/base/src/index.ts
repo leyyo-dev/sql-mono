@@ -37,6 +37,7 @@ export {
   sqlLayerConnections,
   SqlLayerItemBase,
   SqlLayerPool,
+  type SqlLayerPoolLeyyo,
   SqlLayerSetup,
   SqlLayerTypeRegistry,
   type SqlLayerConnection,

@@ -4,6 +4,7 @@ import {
   SqlLayerPool,
   SqlLayerSetup,
   type SqlLayerGiven,
+  type SqlLayerPoolLeyyo,
   type SqlResult,
 } from '@leyyo/sql';
 import knex, { type Knex } from 'knex';
@@ -23,7 +24,7 @@ export type SqlKnexNative = Omit<Knex.Config, 'connection' | 'connectionPool' | 
 export type SqlKnexQuery = Knex.QueryBuilder | Knex.Raw | Knex.SchemaBuilder;
 
 /** The pool of the knexes, with the methods the package uses itself; not exported from the package. */
-export class SqlKnexPoolImpl extends SqlLayerPool<SqlKnex> implements SqlKnexPool {
+class SqlKnexPoolImpl extends SqlLayerPool<SqlKnex> implements SqlKnexPool {
   constructor() {
     super(KNEX_SPEC);
   }
@@ -42,6 +43,11 @@ export interface SqlKnexPool {
   list(): SqlKnex[];
   /** Only for tests: forgets every knex and setup. */
   $testReset(): void;
+  /**
+   * Members only leyyo packages use.
+   * @internal
+   */
+  readonly $leyyo: SqlLayerPoolLeyyo<SqlKnex>;
 }
 
 /** The knexes of the process: `knexes.get('reports')`. */
@@ -51,9 +57,6 @@ export const knexes: SqlKnexPool = new SqlKnexPoolImpl();
 testResets.register('leyyo.sql-knex.knexes', () => {
   knexes.$testReset();
 });
-
-// The pool with the methods the package uses itself.
-const knexPool = knexes as SqlKnexPoolImpl;
 
 /** What `.configure(...)` was given: the database type and its options, if any. */
 type SqlKnexGiven = SqlLayerGiven<SqlKnexTypeEntry>;
@@ -77,7 +80,7 @@ export class SqlKnexSetup extends SqlLayerSetup<
   constructor(name: string | undefined) {
     super(name, {
       spec: KNEX_SPEC,
-      pool: knexPool,
+      pool: knexes,
       types: sqlKnexTypes,
       create: (itemName, given, native) => new SqlKnex(itemName, given, native ?? {}),
     });

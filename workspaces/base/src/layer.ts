@@ -180,11 +180,33 @@ export interface SqlLayerSpec {
 }
 
 /**
+ * The members of `SqlLayerPool` only leyyo packages use: its `$leyyo` view.
+ * @internal
+ */
+export interface SqlLayerPoolLeyyo<T extends SqlLayerItem> {
+  /** Remembers a setup until it is attached. */
+  track(setup: object): void;
+  /**
+   * Adds an attached item.
+   * @throws {DeveloperError} the layer's `duplicate-name` error.
+   */
+  add(setup: object, item: T): void;
+  /**
+   * Attaches every setup left without `.attach()`, then opens or shares the connection of every
+   * item.
+   */
+  verify(): Promise<void>;
+  /** Closes the connections the items own; a failure is logged, never thrown. */
+  close(): Promise<void>;
+}
+
+/**
  * The pool of the items of a virtual layer (`dsr.8.1`), by name: what the layers share. A layer
  * extends it with its item type and its spec.
  */
 export class SqlLayerPool<T extends SqlLayerItem> {
   private readonly _items = new Map<string, T>();
+  private _view: SqlLayerPoolLeyyo<T> | undefined;
   private readonly _pending = new Set<object>();
   private readonly _spec: SqlLayerSpec;
 
@@ -227,8 +249,26 @@ export class SqlLayerPool<T extends SqlLayerItem> {
     this._pending.clear();
   }
 
+  /**
+   * Members only leyyo packages use: the setups and the host of a layer.
+   * @internal
+   */
+  get $leyyo(): SqlLayerPoolLeyyo<T> {
+    this._view ??= {
+      track: (setup) => {
+        this._track(setup);
+      },
+      add: (setup, item) => {
+        this._add(setup, item);
+      },
+      verify: () => this._verify(),
+      close: () => this._close(),
+    };
+    return this._view;
+  }
+
   /** Remembers a setup until it is attached. */
-  track(setup: object): void {
+  private _track(setup: object): void {
     this._pending.add(setup);
   }
 
@@ -236,7 +276,7 @@ export class SqlLayerPool<T extends SqlLayerItem> {
    * Adds an attached item.
    * @throws {DeveloperError} the layer's `duplicate-name` error.
    */
-  add(setup: object, item: T): void {
+  private _add(setup: object, item: T): void {
     this._pending.delete(setup);
     if (this._items.has(item.name)) {
       const { noun, className, errors } = this._spec;
@@ -254,7 +294,7 @@ export class SqlLayerPool<T extends SqlLayerItem> {
    * item.
    * @throws {DeveloperError} the errors of `attach()` and of the items' `resolve`.
    */
-  async verify(): Promise<void> {
+  private async _verify(): Promise<void> {
     for (const setup of [...this._pending]) {
       (setup as { attach(): unknown }).attach();
     }
@@ -265,7 +305,7 @@ export class SqlLayerPool<T extends SqlLayerItem> {
    * Closes the connections the items own; one that fails does not keep the others open, and its
    * error is logged as a warning.
    */
-  async close(): Promise<void> {
+  private async _close(): Promise<void> {
     const label = this._spec.label;
     const list = [...this._items.values()];
     const results = await Promise.allSettled(list.map((i) => i.close()));
@@ -345,8 +385,8 @@ export interface SqlLayerGiven<E extends SqlLayerTypeEntry> {
 export interface SqlLayerParts<E extends SqlLayerTypeEntry, N, I extends SqlLayerItem> {
   /** The names and errors of the layer. */
   readonly spec: SqlLayerSpec;
-  /** The pool of the layer. */
-  readonly pool: SqlLayerPool<I>;
+  /** The pool of the layer, by its `$leyyo` view. */
+  readonly pool: { readonly $leyyo: SqlLayerPoolLeyyo<I> };
   /** The database types of the layer. */
   readonly types: SqlLayerTypeRegistry<E>;
   /** Creates an item at `.attach()`. */
@@ -376,7 +416,7 @@ export class SqlLayerSetup<
     this._name = name ?? DEFAULT_NAME;
     this._parts = parts;
     this._checkAttach();
-    parts.pool.track(this);
+    parts.pool.$leyyo.track(this);
   }
 
   /**
@@ -437,7 +477,7 @@ export class SqlLayerSetup<
     }
     this._isUsed = true;
     const item = this._parts.create(this._name, given, this._native);
-    this._parts.pool.add(this, item);
+    this._parts.pool.$leyyo.add(this, item);
     return item;
   }
 

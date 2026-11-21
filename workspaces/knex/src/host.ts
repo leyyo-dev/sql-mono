@@ -1,8 +1,7 @@
 import { Injectable, OnBootstrap, OnShutdown } from '@leyyo/core';
-import { knexes, type SqlKnexPoolImpl } from './knex.ts';
+import { knexes } from './knex.ts';
 
 // The pool with the methods the package uses itself.
-const knexPool = knexes as SqlKnexPoolImpl;
 
 /**
  * Makes the connection of every knex at bootstrap and closes the ones the knexes own at
@@ -17,12 +16,12 @@ export class SqlKnexHost {
    */
   @OnBootstrap()
   async resolve(): Promise<void> {
-    await knexPool.verify();
+    await knexes.$leyyo.verify();
   }
 
   /** Closes the connections the knexes own; shared ones close with their own lifecycle. */
   @OnShutdown()
   async close(): Promise<void> {
-    await knexPool.close();
+    await knexes.$leyyo.close();
   }
 }

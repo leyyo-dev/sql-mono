@@ -1,5 +1,11 @@
 import { testResets } from '@leyyo/core';
-import { SqlLayerItemBase, SqlLayerPool, SqlLayerSetup, type SqlLayerGiven } from '@leyyo/sql';
+import {
+  SqlLayerItemBase,
+  SqlLayerPool,
+  SqlLayerSetup,
+  type SqlLayerGiven,
+  type SqlLayerPoolLeyyo,
+} from '@leyyo/sql';
 import { Kysely, type KyselyConfig } from 'kysely';
 import {
   sqlKyselyTypes,
@@ -16,7 +22,7 @@ export type SqlKyselyNative = Omit<KyselyConfig, 'dialect'>;
 export type SqlKyselyDatabase = object;
 
 /** The pool of the kyselies, with the methods the package uses itself; not exported from the package. */
-export class SqlKyselyPoolImpl extends SqlLayerPool<SqlKysely> implements SqlKyselyPool {
+class SqlKyselyPoolImpl extends SqlLayerPool<SqlKysely> implements SqlKyselyPool {
   constructor() {
     super(KYSELY_SPEC);
   }
@@ -35,6 +41,11 @@ export interface SqlKyselyPool {
   list(): SqlKysely[];
   /** Only for tests: forgets every Kysely instance and setup. */
   $testReset(): void;
+  /**
+   * Members only leyyo packages use.
+   * @internal
+   */
+  readonly $leyyo: SqlLayerPoolLeyyo<SqlKysely>;
 }
 
 /** The kyselies of the process: `kyselies.get('reports')`. */
@@ -44,9 +55,6 @@ export const kyselies: SqlKyselyPool = new SqlKyselyPoolImpl();
 testResets.register('leyyo.sql-kysely.kyselies', () => {
   kyselies.$testReset();
 });
-
-// The pool with the methods the package uses itself.
-const kyselyPool = kyselies as SqlKyselyPoolImpl;
 
 /** What `.configure(...)` was given: the database type and its options, if any. */
 type SqlKyselyGiven = SqlLayerGiven<SqlKyselyTypeEntry>;
@@ -70,7 +78,7 @@ export class SqlKyselySetup extends SqlLayerSetup<
   constructor(name: string | undefined) {
     super(name, {
       spec: KYSELY_SPEC,
-      pool: kyselyPool,
+      pool: kyselies,
       types: sqlKyselyTypes,
       create: (itemName, given, native) => new SqlKysely(itemName, given, native ?? {}),
     });

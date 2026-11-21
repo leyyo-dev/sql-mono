@@ -1,8 +1,7 @@
 import { Injectable, OnBootstrap, OnShutdown } from '@leyyo/core';
-import { kyselies, type SqlKyselyPoolImpl } from './kysely.ts';
+import { kyselies } from './kysely.ts';
 
 // The pool with the methods the package uses itself.
-const kyselyPool = kyselies as SqlKyselyPoolImpl;
 
 /**
  * Makes the connection of every Kysely instance at bootstrap and closes the ones the Kysely instances own at
@@ -17,12 +16,12 @@ export class SqlKyselyHost {
    */
   @OnBootstrap()
   async resolve(): Promise<void> {
-    await kyselyPool.verify();
+    await kyselies.$leyyo.verify();
   }
 
   /** Closes the connections the Kysely instances own; shared ones close with their own lifecycle. */
   @OnShutdown()
   async close(): Promise<void> {
-    await kyselyPool.close();
+    await kyselies.$leyyo.close();
   }
 }

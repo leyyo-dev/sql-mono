@@ -8,14 +8,13 @@ import {
   OnShutdown,
 } from '@leyyo/core';
 import { SqlUnavailableError } from './errors/sql-unavailable.error.ts';
-import { sqls, type SqlPoolImpl } from './pool.ts';
+import { sqls } from './pool.ts';
 import { SQL_TIMEOUT_DEFAULTS } from './timeouts.ts';
 import type { SqlBase } from './base.ts';
 
 const log = logger.named('leyyo.sql.SqlHost');
 
 // The pool with the methods the package uses itself.
-const databasePool = sqls as SqlPoolImpl;
 
 /**
  * Puts the SQL connections into the lifecycle: they open at bootstrap and close at shutdown.
@@ -31,9 +30,9 @@ export class SqlHost {
    */
   @OnBootstrap()
   async connect(): Promise<void> {
-    databasePool.verify();
+    sqls.$leyyo.verify();
     await Promise.all(
-      databasePool.list().map((d) =>
+      sqls.list().map((d) =>
         connections.open({
           area: 'sql',
           name: d.name,
@@ -55,7 +54,7 @@ export class SqlHost {
   @OnShutdown()
   async close(timeoutMs: number = SQL_TIMEOUT_DEFAULTS.closeMs): Promise<void> {
     connections.stop('sql');
-    const list = databasePool.list();
+    const list = sqls.list();
     const results = await Promise.allSettled(list.map((d) => this._closeWithin(d, timeoutMs)));
     results.forEach((r, index) => {
       if (r.status === 'rejected') {
@@ -105,7 +104,7 @@ export class SqlHost {
 
   /** A non-critical check per connection, `sql-<name>`, registered once per process. */
   private _registerChecks(): void {
-    for (const connection of databasePool.list()) {
+    for (const connection of sqls.list()) {
       const name = `sql-${connection.name}`;
       if (!healthChecks.has(name)) {
         healthChecks.register({

@@ -12,10 +12,9 @@ import {
 } from '@leyyo/core';
 import { SQL_DEFAULT_NAME, type SqlBase, type SqlSettings } from './base.ts';
 import type { SqlHook } from './hooks.ts';
-import { sqls, type SqlPoolImpl } from './pool.ts';
+import { sqls } from './pool.ts';
 
 // The pool with the methods the package uses itself.
-const databasePool = sqls as SqlPoolImpl;
 
 /** The pool of a server database; the driver's defaults when missing. */
 export interface SqlPoolOptions {
@@ -192,7 +191,7 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
         skipCreator: true,
       });
     }
-    databasePool.track(this);
+    sqls.$leyyo.track(this);
   }
 
   /**
@@ -297,7 +296,7 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
     this._assertOpen();
     attachGuard.check({ kind: 'SQL connection', name: this._name, owner: '@leyyo/sql' });
     const database = this._build();
-    databasePool.add(this, database);
+    sqls.$leyyo.add(this, database);
     return database;
   }
 
@@ -310,7 +309,7 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
       build: () => {
         this._assertOpen();
         const database = this._build();
-        databasePool.untrack(this);
+        sqls.$leyyo.untrack(this);
         return database;
       },
     };

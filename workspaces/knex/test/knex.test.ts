@@ -189,8 +189,8 @@ afterEach(async () => {
   config.$testReset();
 });
 
-describe('[2.1] setup and the pool', () => {
-  test('[2.1.1] opens a connection of the type, or shares an attached one with its parameters', async () => {
+describe('setup and the pool', () => {
+  test('[sql-t107] opens a connection of the type, or shares an attached one with its parameters', async () => {
     const own = SqlKnex.create('own')
       .configure('sqlite', { file: ':memory:', isReadOnly: false })
       .attach();
@@ -206,7 +206,7 @@ describe('[2.1] setup and the pool', () => {
     testMatch.same(knexes.list(), [own, shared]);
   });
 
-  test('[2.1.2] an unknown type stops the setup; a driver that is not installed stops the start', async () => {
+  test('[sql-t108] an unknown type stops the setup; a driver that is not installed stops the start', async () => {
     assert.equal(
       await testTool.rejectionCodeOf(() =>
         SqlKnex.create().configure('nothing' as SqlKnexType, FILE),
@@ -222,7 +222,7 @@ describe('[2.1] setup and the pool', () => {
     );
   });
 
-  test('[2.1.3] .configure() is required and called once; a setup is attached once', async () => {
+  test('[sql-t109] .configure() is required and called once; a setup is attached once', async () => {
     assert.equal(
       await testTool.rejectionCodeOf(() => SqlKnex.create('a').attach()),
       'leyyo.sql.knex.missing-options',
@@ -242,7 +242,7 @@ describe('[2.1] setup and the pool', () => {
     );
   });
 
-  test('[2.1.4] a setup left without attach() and its options stops the start', async () => {
+  test('[sql-t110] a setup left without attach() and its options stops the start', async () => {
     SqlKnex.create('lost');
     assert.equal(
       await testTool.rejectionCodeOf(() => new SqlKnexHost().resolve()),
@@ -250,7 +250,7 @@ describe('[2.1] setup and the pool', () => {
     );
   });
 
-  test('[2.1.5] injects a knex by its name, `main` without one', () => {
+  test('[sql-t111] injects a knex by its name, `main` without one', () => {
     @Injectable()
     class ReportService {
       @InjectKnex() accessor main!: SqlKnex;
@@ -264,7 +264,7 @@ describe('[2.1] setup and the pool', () => {
     assert.equal(service.reports, reports);
   });
 
-  test("[2.1.6] without options it reads the driver's config under its own name", async () => {
+  test("[sql-t112] without options it reads the driver's config under its own name", async () => {
     const reports = SqlKnex.create('reports').configure('sqlite').attach();
     config.load({ sources: [testTool.source({ SQL_SQLITE_REPORTS_FILE: ':memory:' }, 'env')] });
     await new SqlKnexHost().resolve();
@@ -273,7 +273,7 @@ describe('[2.1] setup and the pool', () => {
     testMatch.same(result.rows, [{ one: 1 }]);
   });
 
-  test('[2.1.7] two attached connections with its parameters stop the start', async () => {
+  test('[sql-t113] two attached connections with its parameters stop the start', async () => {
     SqlSqlite.create('one').configure(FILE).attach();
     SqlSqlite.create('two').configure(FILE).attach();
     SqlKnex.create().configure('sqlite', FILE).attach();
@@ -283,7 +283,7 @@ describe('[2.1] setup and the pool', () => {
     );
   });
 
-  test('[2.1.8] a connection of its own has a name of its own, never an attached one', async () => {
+  test('[sql-t114] a connection of its own has a name of its own, never an attached one', async () => {
     const main = SqlSqlite.create().configure(FILE).attach();
     const own = SqlKnex.create()
       .configure('sqlite', { file: ':memory:', isReadOnly: false })
@@ -294,7 +294,7 @@ describe('[2.1] setup and the pool', () => {
     assert.equal(main.name, 'main');
   });
 
-  test('[2.1.9] a connection that fails to close is logged; the others still close', async () => {
+  test('[sql-t115] a connection that fails to close is logged; the others still close', async () => {
     const one = SqlKnex.create('one').configure('sqlite', FILE).attach();
     const two = SqlKnex.create('two').configure('sqlite', FILE).attach();
     await new SqlKnexHost().resolve();
@@ -327,8 +327,8 @@ describe('[2.1] setup and the pool', () => {
   });
 });
 
-describe('[2.2] execute on SQLite', () => {
-  test('[2.2.1] runs queries and schema changes through the connection', async () => {
+describe('execute on SQLite', () => {
+  test('[sql-t116] runs queries and schema changes through the connection', async () => {
     const kx = SqlKnex.create().configure('sqlite', FILE).attach();
     await new SqlKnexHost().resolve();
     const k = kx.native;
@@ -346,7 +346,7 @@ describe('[2.2] execute on SQLite', () => {
     testMatch.same(result.rows, [{ id: 2, name: 'two' }]);
   });
 
-  test('[2.2.2] errors are the error classes of the connection', async () => {
+  test('[sql-t117] errors are the error classes of the connection', async () => {
     const kx = SqlKnex.create().configure('sqlite', FILE).attach();
     await new SqlKnexHost().resolve();
     await kx.execute(kx.native.raw('CREATE TABLE t (id INTEGER PRIMARY KEY)'));
@@ -355,8 +355,8 @@ describe('[2.2] execute on SQLite', () => {
   });
 });
 
-describe('[2.3] placeholders of each type', () => {
-  test('[2.3.1] a query reaches the connection in its own placeholders', async () => {
+describe('placeholders of each type', () => {
+  test('[sql-t118] a query reaches the connection in its own placeholders', async () => {
     const cases: [SqlKnexType, string][] = [
       ['test-mssql', 'select [id] from [users] where [id] = @p0 and [name] = @p1'],
       ['test-sqlite', 'select `id` from `users` where `id` = ? and `name` = ?'],
@@ -370,7 +370,7 @@ describe('[2.3] placeholders of each type', () => {
     }
   });
 
-  test('[2.3.2] the client of .native() wins over the type', async () => {
+  test('[sql-t119] the client of .native() wins over the type', async () => {
     const kx = SqlKnex.create().configure('test-sqlite', FILE).native({ client: 'pg' }).attach();
     await new SqlKnexHost().resolve();
     const knexConfig = (kx.native.client as { config: Knex.Config }).config;
@@ -378,7 +378,7 @@ describe('[2.3] placeholders of each type', () => {
   });
 });
 
-describe('[2.4] types of leyyo/newsql-mono, registered by their packages', () => {
+describe('types of leyyo/newsql-mono, registered by their packages', () => {
   const CASES: [SqlKnexType, SqlKnexType, string, string, string][] = [
     [
       'test-cockroachdb',
@@ -403,7 +403,7 @@ describe('[2.4] types of leyyo/newsql-mono, registered by their packages', () =>
     ],
   ];
 
-  test('[2.4.1] each type gets its knex client and its placeholders', async () => {
+  test('[sql-t120] each type gets its knex client and its placeholders', async () => {
     for (const [type, , client, , sql] of CASES) {
       const kx = SqlKnex.create(type).configure(type, FILE).attach();
       await new SqlKnexHost().resolve();
@@ -415,7 +415,7 @@ describe('[2.4] types of leyyo/newsql-mono, registered by their packages', () =>
     }
   });
 
-  test("[2.4.2] knex runs on the connection's own pool", async () => {
+  test("[sql-t121] knex runs on the connection's own pool", async () => {
     for (const [, type, , method] of CASES) {
       const kx = SqlKnex.create(type).configure(type, FILE).attach();
       await new SqlKnexHost().resolve();
@@ -480,14 +480,14 @@ const setupOf = (server: LiveServer, name?: string): SqlKnexSetup =>
     : SqlKnex.create(name).configure(server.type, server.options);
 
 for (const server of SERVERS) {
-  describe.skipIf(!server.isSet)(`[${server.id}] knex on the pool of ${server.title}`, () => {
+  describe.skipIf(!server.isSet)(`knex on the pool of ${server.title}`, () => {
     // afterEach forgets the config, so every test loads it again; from a copy, since the load
     // takes the secrets out of the values it is given too.
     beforeEach(() => {
       config.load({ sources: [testTool.source({ ...LIVE_ENV }, 'env')] });
     });
 
-    test(`[${server.id}.1] awaits queries and transactions on the connection pool`, async () => {
+    test(`[sql-t122] awaits queries and transactions on the connection pool`, async () => {
       const kx = setupOf(server).attach();
       await new SqlKnexHost().resolve();
       const k = kx.native;
@@ -518,7 +518,7 @@ for (const server of SERVERS) {
       }
     });
 
-    test(`[${server.id}.2] a failed transaction rolls back; a stream reads the rows (not on PostgreSQL)`, async () => {
+    test(`[sql-t123] a failed transaction rolls back; a stream reads the rows (not on PostgreSQL)`, async () => {
       const kx = setupOf(server).attach();
       await new SqlKnexHost().resolve();
       const k = kx.native;
@@ -556,8 +556,8 @@ for (const server of SERVERS) {
   });
 }
 
-describe('[2.5] configure and named', () => {
-  test('[2.5.1] the static configure and named start a setup that is attached at the start', async () => {
+describe('configure and named', () => {
+  test('[sql-t124] the static configure and named start a setup that is attached at the start', async () => {
     SqlKnex.configure('sqlite', { file: ':memory:' });
     SqlKnex.named('cache').configure('sqlite', { file: ':memory:' });
     await new SqlKnexHost().resolve();
@@ -568,8 +568,8 @@ describe('[2.5] configure and named', () => {
   });
 });
 
-describe('[2.6] await on SQLite', () => {
-  test('[2.6.1] a knex transaction holds the connection; its statements wait for it', async () => {
+describe('await on SQLite', () => {
+  test('[sql-t125] a knex transaction holds the connection; its statements wait for it', async () => {
     const kx = SqlKnex.create().configure('sqlite', FILE).attach();
     await new SqlKnexHost().resolve();
     const k = kx.native;
@@ -591,7 +591,7 @@ describe('[2.6] await on SQLite', () => {
     testMatch.same(await k('t').select('id', 'name'), [{ id: 2, name: 'two' }]);
   });
 
-  test('[2.6.2] inserts give the row id, updates the changes; dates and booleans are numbers', async () => {
+  test('[sql-t126] inserts give the row id, updates the changes; dates and booleans are numbers', async () => {
     const kx = SqlKnex.create().configure('sqlite', FILE).attach();
     await new SqlKnexHost().resolve();
     const k = kx.native;
@@ -613,12 +613,12 @@ describe('[2.6] await on SQLite', () => {
   });
 });
 
-describe('[2.7] only the application attaches (prv.6.5, prv.6.6)', () => {
+describe('only the application attaches (prv.6.5, prv.6.6)', () => {
   afterEach(() => {
     packageGuard.$testReset('@test/knex-attacher');
   });
 
-  test('[2.7.1] a knex created or attached by the code of another package is refused; the application may', () => {
+  test('[sql-t127] a knex created or attached by the code of another package is refused; the application may', () => {
     packageGuard.register(
       '@test/knex-attacher',
       new URL('./fixtures/attacher.ts', import.meta.url).href,
@@ -758,7 +758,7 @@ for (const [type, client, tech] of [
   });
 }
 
-describe('[2.8] time limits on the pool of the connection (dsr.10.3)', () => {
+describe('time limits on the pool of the connection (dsr.10.3)', () => {
   /** A knex of `type` over a `BoundedPool` with the options given. */
   const open = async (
     type: 'test-bounded-mysql' | 'test-bounded-oracle',
@@ -771,7 +771,7 @@ describe('[2.8] time limits on the pool of the connection (dsr.10.3)', () => {
     return { kx, pool: kx.database.native as BoundedPool };
   };
 
-  test('[2.8.1] on mysql2, a knex waits for a connection at most the acquire timeout; a late one goes back', async () => {
+  test('[sql-t128] on mysql2, a knex waits for a connection at most the acquire timeout; a late one goes back', async () => {
     const { kx, pool } = await open('test-bounded-mysql', { pool: { acquireTimeoutMs: 50 } });
     const error = await testTool.rejectionOf(kx.native.raw('select 1'));
     assert.ok(error instanceof SqlTimeoutError);
@@ -782,7 +782,7 @@ describe('[2.8] time limits on the pool of the connection (dsr.10.3)', () => {
     assert.equal(late.isReleased, true);
   });
 
-  test('[2.8.2] on mysql2, a statement gets the statement timeout; one that timed out ends its connection', async () => {
+  test('[sql-t129] on mysql2, a statement gets the statement timeout; one that timed out ends its connection', async () => {
     const { kx, pool } = await open('test-bounded-mysql', { statementTimeoutMs: 1234 });
     pool.isFree = true;
     await assert.rejects(kx.native.raw('select sleep(10)'));
@@ -792,7 +792,7 @@ describe('[2.8] time limits on the pool of the connection (dsr.10.3)', () => {
     assert.equal(connection.isReleased, false);
   });
 
-  test('[2.8.3] on oracledb, each connection gets the statement timeout as its callTimeout', async () => {
+  test('[sql-t130] on oracledb, each connection gets the statement timeout as its callTimeout', async () => {
     const { kx, pool } = await open('test-bounded-oracle', { statementTimeoutMs: 4321 });
     pool.isFree = true;
     const client = kx.native.client as { acquireConnection(): Promise<BoundedConnection> };
@@ -801,7 +801,7 @@ describe('[2.8] time limits on the pool of the connection (dsr.10.3)', () => {
     assert.equal(pool.connections[0], connection);
   });
 
-  test('[2.8.4] on mysql2, a statement that timed out is stopped on the server with killQuery of the connection', async () => {
+  test('[sql-t131] on mysql2, a statement that timed out is stopped on the server with killQuery of the connection', async () => {
     const { kx, pool } = await open('test-bounded-mysql', { statementTimeoutMs: 1234 });
     pool.isFree = true;
     await assert.rejects(kx.native.raw('select sleep(10)'));

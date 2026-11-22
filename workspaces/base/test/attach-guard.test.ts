@@ -11,8 +11,8 @@ afterEach(() => {
   packageGuard.$testReset('@test/attacher');
 });
 
-describe('[4.1] only the application attaches (prv.6.5, prv.6.6)', () => {
-  test('[4.1.1] an attach while the container creates an instance is refused', () => {
+describe('only the application attaches (prv.6.5, prv.6.6)', () => {
+  test('[sql-t39] an attach while the container creates an instance is refused', () => {
     @Injectable()
     class Opener {
       readonly opened = FakeDatabase.create('in-ctor').configure({ file: ':memory:' }).attach();
@@ -23,7 +23,7 @@ describe('[4.1] only the application attaches (prv.6.5, prv.6.6)', () => {
     );
   });
 
-  test('[4.1.2] an attach from the code of another package is refused', () => {
+  test('[sql-t40] an attach from the code of another package is refused', () => {
     packageGuard.register(
       '@test/attacher',
       new URL('./fixtures/attacher.ts', import.meta.url).href,
@@ -34,7 +34,7 @@ describe('[4.1] only the application attaches (prv.6.5, prv.6.6)', () => {
     );
   });
 
-  test('[4.1.3] another package builds a connection it owns through sqlLayerConnections.build: no attach, not in the pool', () => {
+  test('[sql-t41] another package builds a connection it owns through sqlLayerConnections.build: no attach, not in the pool', () => {
     packageGuard.register(
       '@test/attacher',
       new URL('./fixtures/attacher.ts', import.meta.url).href,

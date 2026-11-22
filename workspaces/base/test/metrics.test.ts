@@ -27,8 +27,8 @@ afterEach(async () => {
   await testResets.$testRun();
 });
 
-describe('[6.1] metrics', () => {
-  test('[6.1.1] statements are counted by how they ended and timed; ping is not measured', async () => {
+describe('metrics', () => {
+  test('[sql-t101] statements are counted by how they ended and timed; ping is not measured', async () => {
     config.load({ sources: [testTool.source()] });
     const infra = testTool.infra();
     const db = FakeDatabase.create('main').configure({ file: ':memory:' }).attach();
@@ -46,7 +46,7 @@ describe('[6.1] metrics', () => {
     await db.close();
   });
 
-  test('[6.1.2] a stream is one statement, also when read in part; a batch is one, sent at once or not', async () => {
+  test('[sql-t102] a stream is one statement, also when read in part; a batch is one, sent at once or not', async () => {
     config.load({ sources: [testTool.source()] });
     const infra = testTool.infra();
     const db = FakeDatabase.create('main').configure({ file: ':memory:' }).attach();

@@ -4,8 +4,8 @@ import { packageGuard, type DeveloperError } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import '@leyyo/sql-mssql';
 
-describe('[1.1] one copy per process', () => {
-  test('[1.1.1] the key is set on globalThis under the shared symbol', () => {
+describe('one copy per process', () => {
+  test('[sql-t167] the key is set on globalThis under the shared symbol', () => {
     assert.equal(
       (globalThis as Record<symbol, unknown>)[Symbol.for('@leyyo/sql-mssql/registry')],
       true,
@@ -13,7 +13,7 @@ describe('[1.1] one copy per process', () => {
     assert.equal(packageGuard.has('@leyyo/sql-mssql'), true);
   });
 
-  test('[1.1.2] importing the package again throws a duplicate-package error with its name', async () => {
+  test('[sql-t168] importing the package again throws a duplicate-package error with its name', async () => {
     vi.resetModules();
     packageGuard.$testReset('@leyyo/core');
     const error = await testTool.rejectionOf(import('@leyyo/sql-mssql'));

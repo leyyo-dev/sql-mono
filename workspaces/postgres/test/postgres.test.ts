@@ -40,7 +40,7 @@ const SQL: SqlServerOptions = { host: 'localhost', database: 'x', user: 'x', pas
 // environment, so a later load of a suite would miss it.
 const SERVER = testTool.envOf('SQL_POSTGRES');
 
-describe.skipIf(!isSet)('[2] PostgreSQL server', () => {
+describe.skipIf(!isSet)('PostgreSQL server', () => {
   beforeAll(() => {
     config.load({ sources: [envSource()] });
   });
@@ -60,7 +60,7 @@ describe.skipIf(!isSet)('[2] PostgreSQL server', () => {
   });
 });
 
-describe('[3.1] error mapping', () => {
+describe('error mapping', () => {
   afterEach(() => {
     sqls.$testReset();
   });
@@ -69,7 +69,7 @@ describe('[3.1] error mapping', () => {
   const pgError = (fields: Record<string, string>): Error =>
     Object.assign(new Error('pg failed'), fields);
 
-  test('[3.1.1] maps SQLSTATE codes and their classes', () => {
+  test('[sql-t239] maps SQLSTATE codes and their classes', () => {
     const db = SqlPostgres.create().configure(SQL).attach();
     const cases: [string, abstract new (...args: never[]) => object][] = [
       ['23505', SqlDuplicateError],
@@ -90,7 +90,7 @@ describe('[3.1] error mapping', () => {
     }
   });
 
-  test('[3.1.2] RAISE EXCEPTION keeps its message; a constraint keeps its name', () => {
+  test('[sql-t240] RAISE EXCEPTION keeps its message; a constraint keeps its name', () => {
     const db = SqlPostgres.create().configure(SQL).attach();
     const raised = db.mapError(
       Object.assign(new Error('stock is too low'), { code: 'P0001' }),
@@ -102,7 +102,7 @@ describe('[3.1] error mapping', () => {
     testMatch.like(constraint.params, { constraint: 'uq_name', op: 'execute' });
   });
 
-  test('[3.1.3] socket errors and broken connections are SqlUnavailableError', () => {
+  test('[sql-t241] socket errors and broken connections are SqlUnavailableError', () => {
     const db = SqlPostgres.create().configure(SQL).attach();
     assert.ok(db.mapError(pgError({ code: 'ECONNREFUSED' })) instanceof SqlUnavailableError);
     assert.ok(
@@ -110,7 +110,7 @@ describe('[3.1] error mapping', () => {
     );
   });
 
-  test('[3.1.4] a server that cannot be reached stops connect', async () => {
+  test('[sql-t242] a server that cannot be reached stops connect', async () => {
     const db = SqlPostgres.create()
       .configure({ ...SQL, host: '127.0.0.1', port: 1, connectTimeoutMs: 1000 })
       .attach();
@@ -118,7 +118,7 @@ describe('[3.1] error mapping', () => {
     assert.equal(db.isConnected, false);
   });
 
-  test('[3.1.5] a taken key is SqlDuplicateError (409); the other constraints are SqlIntegrityError (422)', () => {
+  test('[sql-t243] a taken key is SqlDuplicateError (409); the other constraints are SqlIntegrityError (422)', () => {
     const db = SqlPostgres.create().configure(SQL).attach();
     for (const code of ['23505', '23P01']) {
       assert.ok(db.mapError(pgError({ code })) instanceof SqlDuplicateError, code);
@@ -128,7 +128,7 @@ describe('[3.1] error mapping', () => {
     }
   });
 
-  test('[3.1.6] the connection fields are sealed (dsr.9.1); the tuning ones are not', () => {
+  test('[sql-t244] the connection fields are sealed (dsr.9.1); the tuning ones are not', () => {
     const isSealed = (field: string): boolean =>
       registry
         .decoratorsOf(SqlPostgresConfig, { member: field })
@@ -139,7 +139,7 @@ describe('[3.1] error mapping', () => {
     assert.equal(isSealed('connectTimeoutMs'), false);
   });
 
-  test('[3.1.7] a server out of resources is SqlQuotaError (429) and never marks the connection down (dsr.10.1)', () => {
+  test('[sql-t245] a server out of resources is SqlQuotaError (429) and never marks the connection down (dsr.10.1)', () => {
     const db = SqlPostgres.create().configure(SQL).attach();
     // too_many_connections, out_of_memory, disk_full, insufficient_resources
     for (const code of ['53300', '53200', '53100', '53000']) {
@@ -151,7 +151,7 @@ describe('[3.1] error mapping', () => {
   });
 });
 
-describe.skipIf(!isSet)('[5] PostgreSQL commits and streams', () => {
+describe.skipIf(!isSet)('PostgreSQL commits and streams', () => {
   const TABLE = 'leyyo_pg_commit_test';
   let db: SqlPostgres;
 
@@ -170,8 +170,8 @@ describe.skipIf(!isSet)('[5] PostgreSQL commits and streams', () => {
     config.$testReset();
   });
 
-  describe('[5.1] commit', () => {
-    test('[5.1.1] a COMMIT answered with ROLLBACK throws; nothing was written', async () => {
+  describe('commit', () => {
+    test('[sql-t246] a COMMIT answered with ROLLBACK throws; nothing was written', async () => {
       const done = db.transaction(async (tx) => {
         await tx.execute(`INSERT INTO ${TABLE} (id) VALUES (1)`);
         // The work swallows a failed statement; PostgreSQL has aborted the transaction.
@@ -184,7 +184,7 @@ describe.skipIf(!isSet)('[5] PostgreSQL commits and streams', () => {
     });
   });
 
-  describe('[5.2] streams', () => {
+  describe('streams', () => {
     /** The statements the clients of the pool run until `stop()`. */
     const watch = (): { seen: string[]; stop: () => void } => {
       const seen: string[] = [];
@@ -214,7 +214,7 @@ describe.skipIf(!isSet)('[5] PostgreSQL commits and streams', () => {
       };
     };
 
-    test('[5.2.1] a stream read to its end commits and runs no ROLLBACK', async () => {
+    test('[sql-t247] a stream read to its end commits and runs no ROLLBACK', async () => {
       const watched = watch();
       const { seen } = watched;
       const rows: unknown[] = [];
@@ -230,7 +230,7 @@ describe.skipIf(!isSet)('[5] PostgreSQL commits and streams', () => {
       assert.ok(!seen.includes('ROLLBACK'));
     });
 
-    test('[5.2.2] a developer error after BEGIN gives a healthy client back to the pool', async () => {
+    test('[sql-t248] a developer error after BEGIN gives a healthy client back to the pool', async () => {
       const pool = db.native;
       await db.execute('SELECT 1');
       const before = pool.totalCount;
@@ -244,14 +244,14 @@ describe.skipIf(!isSet)('[5] PostgreSQL commits and streams', () => {
     });
   });
 
-  describe('[5.3] broken connections', () => {
+  describe('broken connections', () => {
     /** Ends the server session of `pid` from another connection and waits for its message. */
     const terminate = async (pid: number): Promise<void> => {
       await db.execute('SELECT pg_terminate_backend($1)', [pid]);
       await new Promise((resolve) => setTimeout(resolve, 200));
     };
 
-    test('[5.3.1] a transaction whose session is ended fails; the process lives on', async () => {
+    test('[sql-t249] a transaction whose session is ended fails; the process lives on', async () => {
       const done = db.transaction(async (tx) => {
         const { rows } = await tx.execute<{ pid: number }>('SELECT pg_backend_pid() AS pid');
         await terminate(rows[0]?.pid ?? 0);
@@ -262,7 +262,7 @@ describe.skipIf(!isSet)('[5] PostgreSQL commits and streams', () => {
       testMatch.same(rows, [{ n: 1 }]);
     });
 
-    test('[5.3.2] a stream whose session is ended fails; the process lives on', async () => {
+    test('[sql-t250] a stream whose session is ended fails; the process lives on', async () => {
       const read = async (): Promise<void> => {
         let isFirst = true;
         for await (const row of db.stream<{ pid: number }>(
@@ -281,12 +281,12 @@ describe.skipIf(!isSet)('[5] PostgreSQL commits and streams', () => {
   });
 });
 
-describe('[3.2] timeouts', () => {
+describe('timeouts', () => {
   afterEach(() => {
     config.$testReset();
   });
 
-  test('[3.2.1] the config gives generous defaults: connect and acquire 10 s, statements 5 min, an idle stream 60 s', () => {
+  test('[sql-t251] the config gives generous defaults: connect and acquire 10 s, statements 5 min, an idle stream 60 s', () => {
     config.load({
       sources: [
         testTool.source(
@@ -310,7 +310,7 @@ describe('[3.2] timeouts', () => {
     });
   });
 
-  test('[3.2.2] a pool with no free client in time is SqlTimeoutError (504), not a database that is down', () => {
+  test('[sql-t252] a pool with no free client in time is SqlTimeoutError (504), not a database that is down', () => {
     const db = SqlPostgres.create().configure(SQL).attach();
     const busy = new Error('timeout exceeded when trying to connect');
     assert.ok(db.mapError(busy) instanceof SqlTimeoutError);
@@ -319,7 +319,7 @@ describe('[3.2] timeouts', () => {
   });
 });
 
-describe.skipIf(!isSet)('[6] PostgreSQL timeouts', () => {
+describe.skipIf(!isSet)('PostgreSQL timeouts', () => {
   afterEach(() => {
     sqls.$testReset();
   });
@@ -340,8 +340,8 @@ describe.skipIf(!isSet)('[6] PostgreSQL timeouts', () => {
     return db;
   };
 
-  describe('[6.1] a busy pool', () => {
-    test('[6.1.1] with its only client held, a statement and a transaction fail within the acquire timeout', async () => {
+  describe('a busy pool', () => {
+    test('[sql-t253] with its only client held, a statement and a transaction fail within the acquire timeout', async () => {
       const db = await open({ pool: { max: 1, acquireTimeoutMs: 200 } });
       try {
         const held = await db.native.connect();
@@ -364,7 +364,7 @@ describe.skipIf(!isSet)('[6] PostgreSQL timeouts', () => {
       }
     });
 
-    test('[6.1.2] the pool gets the defaults: keepalive on, connect 10 s, statements 5 min', async () => {
+    test('[sql-t254] the pool gets the defaults: keepalive on, connect 10 s, statements 5 min', async () => {
       const db = await open({});
       try {
         testMatch.like(db.native.options, {
@@ -380,8 +380,8 @@ describe.skipIf(!isSet)('[6] PostgreSQL timeouts', () => {
     });
   });
 
-  describe('[6.2] streams', () => {
-    test('[6.2.1] a stream nobody reads gives its client back after the idle timeout', async () => {
+  describe('streams', () => {
+    test('[sql-t255] a stream nobody reads gives its client back after the idle timeout', async () => {
       const db = await open({ pool: { max: 1, acquireTimeoutMs: 5000 }, streamIdleTimeoutMs: 100 });
       try {
         const rows = db
@@ -399,8 +399,8 @@ describe.skipIf(!isSet)('[6] PostgreSQL timeouts', () => {
     });
   });
 
-  describe('[6.3] a statement past its timeout', () => {
-    test('[6.3.1] is stopped by the server itself (statement_timeout), alone, in a transaction and in a stream', async () => {
+  describe('a statement past its timeout', () => {
+    test('[sql-t256] is stopped by the server itself (statement_timeout), alone, in a transaction and in a stream', async () => {
       const db = await open({ statementTimeoutMs: 500, pool: { max: 2, acquireTimeoutMs: 5000 } });
       try {
         const marker = `leyyo-cancel-${String(Date.now())}`;
@@ -429,13 +429,13 @@ describe.skipIf(!isSet)('[6] PostgreSQL timeouts', () => {
   });
 });
 
-describe('[3.3] settings out of range', () => {
+describe('settings out of range', () => {
   afterEach(() => {
     sqls.$testReset();
     config.$testReset();
   });
 
-  test('[3.3.1] a time outside 0..2147483647 ms, a fraction or a negative count is refused in the options and at the config load', () => {
+  test('[sql-t257] a time outside 0..2147483647 ms, a fraction or a negative count is refused in the options and at the config load', () => {
     for (const options of [
       { statementTimeoutMs: -1 },
       { statementTimeoutMs: 2_147_483_648 },

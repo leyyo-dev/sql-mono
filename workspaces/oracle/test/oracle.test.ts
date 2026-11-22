@@ -39,7 +39,7 @@ const SQL: SqlOracleOptions = { host: 'localhost', database: 'xe', user: 'x', pa
 // environment, so a later load of a suite would miss it.
 const SERVER = testTool.envOf('SQL_ORACLE');
 
-describe.skipIf(!isSet)('[2] Oracle server', () => {
+describe.skipIf(!isSet)('Oracle server', () => {
   beforeAll(() => {
     config.load({ sources: [envSource()] });
   });
@@ -60,7 +60,7 @@ describe.skipIf(!isSet)('[2] Oracle server', () => {
   });
 });
 
-describe('[3.1] error mapping', () => {
+describe('error mapping', () => {
   afterEach(() => {
     sqls.$testReset();
   });
@@ -69,7 +69,7 @@ describe('[3.1] error mapping', () => {
   const oracleError = (fields: Record<string, unknown>, message = 'oracle failed'): Error =>
     Object.assign(new Error(message), fields);
 
-  test('[3.1.1] maps the error numbers of Oracle', () => {
+  test('[sql-t217] maps the error numbers of Oracle', () => {
     const db = SqlOracle.create().configure(SQL).attach();
     const cases: [number, abstract new (...args: never[]) => object][] = [
       [1, SqlDuplicateError],
@@ -94,7 +94,7 @@ describe('[3.1] error mapping', () => {
     }
   });
 
-  test('[3.1.2] RAISE_APPLICATION_ERROR keeps its own message; a constraint keeps its name', () => {
+  test('[sql-t218] RAISE_APPLICATION_ERROR keeps its own message; a constraint keeps its name', () => {
     const db = SqlOracle.create().configure(SQL).attach();
     const raised = db.mapError(
       oracleError({ errorNum: 20001 }, 'ORA-20001: stock is too low\nORA-06512: at line 1'),
@@ -108,7 +108,7 @@ describe('[3.1] error mapping', () => {
     testMatch.like(unique.params, { constraint: 'UQ_NAME' });
   });
 
-  test('[3.1.3] errors of oracledb itself, by their code', () => {
+  test('[sql-t219] errors of oracledb itself, by their code', () => {
     const db = SqlOracle.create().configure(SQL).attach();
     assert.ok(db.mapError(oracleError({ code: 'NJS-503' })) instanceof SqlUnavailableError);
     assert.ok(db.mapError(oracleError({ code: 'NJS-500' })) instanceof SqlUnavailableError);
@@ -120,7 +120,7 @@ describe('[3.1] error mapping', () => {
     );
   });
 
-  test('[3.1.4] needs a host and a service, or a connect string', async () => {
+  test('[sql-t220] needs a host and a service, or a connect string', async () => {
     const missing = SqlOracle.create().configure({ user: 'x', password: 'x' }).attach();
     await assert.rejects(missing.connect(), DeveloperError);
     sqls.$testReset();
@@ -133,7 +133,7 @@ describe('[3.1] error mapping', () => {
     assert.ok(!(error instanceof DeveloperError));
   });
 
-  test('[3.1.5] a server that cannot be reached stops connect', async () => {
+  test('[sql-t221] a server that cannot be reached stops connect', async () => {
     const db = SqlOracle.create()
       .configure({ ...SQL, host: '127.0.0.1', port: 1, connectTimeoutMs: 1000 })
       .attach();
@@ -141,7 +141,7 @@ describe('[3.1] error mapping', () => {
     assert.equal(db.isConnected, false);
   });
 
-  test('[3.1.6] a unique index the rows already break is a constraint error without a name', () => {
+  test('[sql-t222] a unique index the rows already break is a constraint error without a name', () => {
     const db = SqlOracle.create().configure(SQL).attach();
     const duplicate = db.mapError(
       oracleError(
@@ -154,7 +154,7 @@ describe('[3.1] error mapping', () => {
     assert.equal(duplicate.params['constraint'], undefined);
   });
 
-  test('[3.1.7] thick mode: a lost contact, and a code with an unknown number, are unavailable', () => {
+  test('[sql-t223] thick mode: a lost contact, and a code with an unknown number, are unavailable', () => {
     const db = SqlOracle.create().configure(SQL).attach();
     const lost = oracleError(
       { errorNum: 12547, code: 'NJS-500' },
@@ -166,7 +166,7 @@ describe('[3.1] error mapping', () => {
     );
   });
 
-  test('[3.1.8] a taken key is SqlDuplicateError (409); the other constraints are SqlIntegrityError (422)', () => {
+  test('[sql-t224] a taken key is SqlDuplicateError (409); the other constraints are SqlIntegrityError (422)', () => {
     const db = SqlOracle.create().configure(SQL).attach();
     for (const errorNum of [1, 1452]) {
       assert.ok(
@@ -182,7 +182,7 @@ describe('[3.1] error mapping', () => {
     }
   });
 
-  test('[3.1.9] the connection fields are sealed (dsr.9.1); the tuning ones are not', () => {
+  test('[sql-t225] the connection fields are sealed (dsr.9.1); the tuning ones are not', () => {
     const isSealed = (field: string): boolean =>
       registry
         .decoratorsOf(SqlOracleConfig, { member: field })
@@ -202,7 +202,7 @@ describe('[3.1] error mapping', () => {
     assert.equal(isSealed('statementTimeoutMs'), false);
   });
 
-  test('[3.1.10] a connection whose rollback failed is dropped, not given back to the pool', async () => {
+  test('[sql-t226] a connection whose rollback failed is dropped, not given back to the pool', async () => {
     const db = SqlOracle.create().configure(SQL).attach();
     const closes: unknown[] = [];
     const broken = Object.assign(new Error('rollback failed'), { code: 'NJS-500' });
@@ -227,7 +227,7 @@ describe('[3.1] error mapping', () => {
     testMatch.same(closes, [{ drop: true }]);
   });
 
-  test('[3.1.11] the NJS codes oracledb really gives: a call timeout is 504, a broken or refused connection 503', () => {
+  test('[sql-t227] the NJS codes oracledb really gives: a call timeout is 504, a broken or refused connection 503', () => {
     const db = SqlOracle.create().configure(SQL).attach();
     // oracledb rewrites DPI-1067 to NJS-123 in thick mode; thin mode gives NJS-123 itself
     const timeout = db.mapError(
@@ -259,7 +259,7 @@ describe('[3.1] error mapping', () => {
     }
   });
 
-  test('[3.1.12] a statement or a stream that failed keeps its own error when its connection cannot be given back', async () => {
+  test('[sql-t228] a statement or a stream that failed keeps its own error when its connection cannot be given back', async () => {
     const db = SqlOracle.create().configure(SQL).attach();
     const failed = Object.assign(new Error('NJS-123: call timeout of 500 ms exceeded'), {
       code: 'NJS-123',
@@ -301,13 +301,13 @@ describe('[3.1] error mapping', () => {
   });
 });
 
-describe('[3.2] timeouts', () => {
+describe('timeouts', () => {
   afterEach(() => {
     sqls.$testReset();
     config.$testReset();
   });
 
-  test('[3.2.1] the config gives generous defaults: connect and acquire 10 s, statements 5 min, an idle stream 60 s', () => {
+  test('[sql-t229] the config gives generous defaults: connect and acquire 10 s, statements 5 min, an idle stream 60 s', () => {
     config.load({
       sources: [testTool.source({ SQL_ORACLE_HOST: 'db', SQL_ORACLE_USER: 'x' }, 'env')],
     });
@@ -320,7 +320,7 @@ describe('[3.2] timeouts', () => {
     assert.equal(given.pool.acquireTimeoutMs, SQL_TIMEOUT_DEFAULTS.acquireMs);
   });
 
-  test('[3.2.2] the pool queue timing out (NJS-040) is SqlTimeoutError (504), not a database that is down', () => {
+  test('[sql-t230] the pool queue timing out (NJS-040) is SqlTimeoutError (504), not a database that is down', () => {
     const db = SqlOracle.create().configure(SQL).attach();
     const busy = Object.assign(new Error('NJS-040: connection request timeout'), {
       code: 'NJS-040',
@@ -329,7 +329,7 @@ describe('[3.2] timeouts', () => {
   });
 });
 
-describe.skipIf(!isSet)('[5.1] Oracle timeouts', () => {
+describe.skipIf(!isSet)('Oracle timeouts', () => {
   afterEach(() => {
     sqls.$testReset();
   });
@@ -356,7 +356,7 @@ describe.skipIf(!isSet)('[5.1] Oracle timeouts', () => {
     return db;
   };
 
-  test('[5.1.1] with its only connection held, a statement fails within the acquire timeout', async () => {
+  test('[sql-t231] with its only connection held, a statement fails within the acquire timeout', async () => {
     const db = await open({ pool: { max: 1, acquireTimeoutMs: 200 } });
     try {
       const held = await db.native.getConnection();
@@ -372,7 +372,7 @@ describe.skipIf(!isSet)('[5.1] Oracle timeouts', () => {
     }
   });
 
-  test('[5.1.2] a stream nobody reads gives its connection back after the idle timeout', async () => {
+  test('[sql-t232] a stream nobody reads gives its connection back after the idle timeout', async () => {
     const db = await open({ streamIdleTimeoutMs: 100 });
     try {
       const rows = db
@@ -388,7 +388,7 @@ describe.skipIf(!isSet)('[5.1] Oracle timeouts', () => {
     }
   });
 
-  test('[5.1.3] a statement past its callTimeout is stopped on the server (a break), and its one connection answers at once', async () => {
+  test('[sql-t233] a statement past its callTimeout is stopped on the server (a break), and its one connection answers at once', async () => {
     const db = await open({ statementTimeoutMs: 500 });
     // Minutes of work for the server. A PL/SQL sleep (DBMS_SESSION.SLEEP) would not do: it
     // ignores a break until it wakes.
@@ -411,13 +411,13 @@ describe.skipIf(!isSet)('[5.1] Oracle timeouts', () => {
   }, 30_000);
 });
 
-describe('[3.3] settings out of range', () => {
+describe('settings out of range', () => {
   afterEach(() => {
     sqls.$testReset();
     config.$testReset();
   });
 
-  test('[3.3.1] a time outside 0..2147483647 ms, a fraction or a negative count is refused in the options and at the config load', () => {
+  test('[sql-t234] a time outside 0..2147483647 ms, a fraction or a negative count is refused in the options and at the config load', () => {
     for (const options of [
       { statementTimeoutMs: -1 },
       { statementTimeoutMs: 2_147_483_648 },

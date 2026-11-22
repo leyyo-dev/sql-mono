@@ -26,8 +26,8 @@ afterEach(() => {
   sqls.$testReset();
 });
 
-describe('[2.1] setup and the pool', () => {
-  test('[2.1.1] attaches an instance by name, main by default', () => {
+describe('setup and the pool', () => {
+  test('[sql-t134] attaches an instance by name, main by default', () => {
     const main = SqlKysely.create().configure('sqlite', { file: ':memory:' }).attach();
     const other = SqlKysely.create('other').configure('sqlite', { file: ':memory:' }).attach();
     assert.equal(kyselies.get(), main);
@@ -36,7 +36,7 @@ describe('[2.1] setup and the pool', () => {
     testMatch.same(sqlKyselyTypes.list(), ['postgres', 'mysql', 'sqlite']);
   });
 
-  test('[2.1.2] refuses an unknown type, a missing configure and a repeated option', async () => {
+  test('[sql-t135] refuses an unknown type, a missing configure and a repeated option', async () => {
     assert.equal(
       await testTool.rejectionCodeOf(() => SqlKysely.create().configure('nope' as SqlKyselyType)),
       'leyyo.sql.kysely.unknown-type',
@@ -54,7 +54,7 @@ describe('[2.1] setup and the pool', () => {
     );
   });
 
-  test('[2.1.3] the connection is known only after bootstrap; a setup left without attach() is attached then', async () => {
+  test('[sql-t136] the connection is known only after bootstrap; a setup left without attach() is attached then', async () => {
     const item = SqlKysely.create().configure('sqlite', { file: ':memory:' }).attach();
     assert.equal(
       await testTool.rejectionCodeOf(() => item.native),
@@ -66,7 +66,7 @@ describe('[2.1] setup and the pool', () => {
     assert.equal(kyselies.get().name, 'main');
   });
 
-  test('[2.1.4] @InjectKysely reads the pool on every access', () => {
+  test('[sql-t137] @InjectKysely reads the pool on every access', () => {
     @Injectable()
     class Notes {
       @InjectKysely('notes') accessor kx!: SqlKysely<Database>;
@@ -99,8 +99,8 @@ async function roundTrip(item: SqlKysely<Database>): Promise<string[]> {
   return rows.map((r) => r.title);
 }
 
-describe('[2.2] SQLite', () => {
-  test('[2.2.1] runs on a database of its own and closes it', async () => {
+describe('SQLite', () => {
+  test('[sql-t138] runs on a database of its own and closes it', async () => {
     const item = SqlKysely.create()
       .configure('sqlite', { file: ':memory:' })
       .attach() as SqlKysely<Database>;
@@ -113,7 +113,7 @@ describe('[2.2] SQLite', () => {
     await assert.rejects(database.ping());
   });
 
-  test('[2.2.2] shares an attached database with the same parameters and leaves it open', async () => {
+  test('[sql-t139] shares an attached database with the same parameters and leaves it open', async () => {
     const database = SqlSqlite.create().configure({ file: ':memory:' }).attach();
     await database.connect();
     try {
@@ -132,7 +132,7 @@ describe('[2.2] SQLite', () => {
     }
   });
 
-  test('[2.2.3] a database of its own has a name of its own, never an attached one', async () => {
+  test('[sql-t140] a database of its own has a name of its own, never an attached one', async () => {
     const database = SqlSqlite.create().configure({ file: ':memory:' }).attach();
     const item = SqlKysely.create()
       .configure('sqlite', { file: ':memory:', isReadOnly: false })
@@ -145,7 +145,7 @@ describe('[2.2] SQLite', () => {
     await host.close();
   });
 
-  test('[2.2.4] a database that fails to close is logged; the others still close', async () => {
+  test('[sql-t141] a database that fails to close is logged; the others still close', async () => {
     const one = SqlKysely.create('one').configure('sqlite', { file: ':memory:' }).attach();
     const two = SqlKysely.create('two').configure('sqlite', { file: ':memory:' }).attach();
     const host = new SqlKyselyHost();
@@ -179,7 +179,7 @@ describe('[2.2] SQLite', () => {
     await one.close();
   });
 
-  test('[2.2.5] a rolled-back transaction never takes a write of the shared connection with it', async () => {
+  test('[sql-t142] a rolled-back transaction never takes a write of the shared connection with it', async () => {
     const database = SqlSqlite.create().configure({ file: ':memory:' }).attach();
     await database.connect();
     try {
@@ -216,7 +216,7 @@ describe('[2.2] SQLite', () => {
     }
   });
 
-  test('[2.2.6] a transaction of the driver and one of Kysely on the shared connection both commit', async () => {
+  test('[sql-t143] a transaction of the driver and one of Kysely on the shared connection both commit', async () => {
     const database = SqlSqlite.create().configure({ file: ':memory:' }).attach();
     await database.connect();
     try {
@@ -284,13 +284,13 @@ const server = (prefix: string) => ({
   password: env[`${prefix}_PASSWORD`],
 });
 
-describe.skipIf(env['SQL_POSTGRES_HOST'] === undefined)('[2.3] PostgreSQL server', () => {
-  test('[2.3.1] shares an attached pool and never ends it', async () => {
+describe.skipIf(env['SQL_POSTGRES_HOST'] === undefined)('PostgreSQL server', () => {
+  test('[sql-t144] shares an attached pool and never ends it', async () => {
     const options = server('SQL_POSTGRES');
     await shared(() => SqlPostgres.create().configure(options).attach(), 'postgres', options);
   });
 
-  test('[2.3.2] a Kysely transaction whose session is ended fails; the process lives on', async () => {
+  test('[sql-t145] a Kysely transaction whose session is ended fails; the process lives on', async () => {
     const options = server('SQL_POSTGRES');
     const database = SqlPostgres.create().configure(options).attach();
     await database.connect();
@@ -316,15 +316,15 @@ describe.skipIf(env['SQL_POSTGRES_HOST'] === undefined)('[2.3] PostgreSQL server
   });
 });
 
-describe.skipIf(env['SQL_MYSQL_HOST'] === undefined)('[2.4] MySQL server', () => {
-  test('[2.4.1] shares an attached pool and never ends it', async () => {
+describe.skipIf(env['SQL_MYSQL_HOST'] === undefined)('MySQL server', () => {
+  test('[sql-t146] shares an attached pool and never ends it', async () => {
     const options = server('SQL_MYSQL');
     await shared(() => SqlMysql.create().configure(options).attach(), 'mysql', options);
   });
 });
 
-describe('[2.5] configure and named', () => {
-  test('[2.5.1] the static configure and named start a setup that is attached at the start', async () => {
+describe('configure and named', () => {
+  test('[sql-t147] the static configure and named start a setup that is attached at the start', async () => {
     SqlKysely.configure('sqlite', { file: ':memory:' });
     SqlKysely.named('cache').configure('sqlite', { file: ':memory:' });
     await new SqlKyselyHost().resolve();
@@ -336,7 +336,7 @@ describe('[2.5] configure and named', () => {
   });
 });
 
-describe('[2.6] time limits on a MySQL pool (dsr.10.3)', () => {
+describe('time limits on a MySQL pool (dsr.10.3)', () => {
   /** A connection of the fake pool; like mysql2, a statement past its `timeout` only rejects. */
   class FakeConnection {
     readonly config = {};
@@ -430,7 +430,7 @@ describe('[2.6] time limits on a MySQL pool (dsr.10.3)', () => {
     vi.restoreAllMocks();
   });
 
-  test('[2.6.1] a statement waits for a connection at most the acquire timeout; a late one goes back', async () => {
+  test('[sql-t148] a statement waits for a connection at most the acquire timeout; a late one goes back', async () => {
     const { item, fake } = await open({ pool: { acquireTimeoutMs: 50 } });
     const error = await testTool.rejectionOf(
       item.native.selectFrom('kysely_note').selectAll().execute(),
@@ -443,7 +443,7 @@ describe('[2.6] time limits on a MySQL pool (dsr.10.3)', () => {
     assert.equal(late.isReleased, true);
   });
 
-  test('[2.6.2] a statement gets the statement timeout; one that timed out ends its connection', async () => {
+  test('[sql-t149] a statement gets the statement timeout; one that timed out ends its connection', async () => {
     const { item, fake } = await open({ statementTimeoutMs: 1234 });
     fake.free();
     await assert.rejects(item.native.selectFrom('kysely_note').selectAll().execute());
@@ -452,7 +452,7 @@ describe('[2.6] time limits on a MySQL pool (dsr.10.3)', () => {
     assert.equal(connection?.isDestroyed, true);
   });
 
-  test('[2.6.3] a statement that timed out is stopped on the server with killQuery of the connection', async () => {
+  test('[sql-t150] a statement that timed out is stopped on the server with killQuery of the connection', async () => {
     const killQuery = vi.spyOn(SqlMysql.prototype, 'killQuery').mockResolvedValue(undefined);
     const { item, fake } = await open({ statementTimeoutMs: 1234 });
     fake.free();

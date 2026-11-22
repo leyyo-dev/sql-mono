@@ -46,7 +46,7 @@ const SQL: SqlServerOptions = { host: 'localhost', database: 'x', user: 'x', pas
 // environment, so a later load of a suite would miss it.
 const SERVER = testTool.envOf('SQL_MYSQL');
 
-describe.skipIf(!isSet)('[2] MySQL server', () => {
+describe.skipIf(!isSet)('MySQL server', () => {
   beforeAll(() => {
     config.load({ sources: [envSource()] });
   });
@@ -66,7 +66,7 @@ describe.skipIf(!isSet)('[2] MySQL server', () => {
   });
 });
 
-describe('[3.1] error mapping', () => {
+describe('error mapping', () => {
   afterEach(() => {
     sqls.$testReset();
   });
@@ -75,7 +75,7 @@ describe('[3.1] error mapping', () => {
   const mysqlError = (fields: Record<string, unknown>, message = 'mysql failed'): Error =>
     Object.assign(new Error(message), fields);
 
-  test('[3.1.1] maps the error numbers of the server', () => {
+  test('[sql-t189] maps the error numbers of the server', () => {
     const db = SqlMysql.create().configure(SQL).attach();
     const cases: [number, abstract new (...args: never[]) => object][] = [
       [1062, SqlDuplicateError],
@@ -96,7 +96,7 @@ describe('[3.1] error mapping', () => {
     }
   });
 
-  test('[3.1.2] SIGNAL keeps its message; a constraint keeps its name', () => {
+  test('[sql-t190] SIGNAL keeps its message; a constraint keeps its name', () => {
     const db = SqlMysql.create().configure(SQL).attach();
     const raised = db.mapError(mysqlError({ errno: 1644 }, 'stock is too low'), 'order');
     assert.ok(raised instanceof SqlRaisedError);
@@ -114,7 +114,7 @@ describe('[3.1] error mapping', () => {
     testMatch.like(foreign.params, { constraint: 'fk_user' });
   });
 
-  test('[3.1.3] socket errors and lost connections are SqlUnavailableError', () => {
+  test('[sql-t191] socket errors and lost connections are SqlUnavailableError', () => {
     const db = SqlMysql.create().configure(SQL).attach();
     assert.ok(db.mapError(mysqlError({ code: 'ECONNREFUSED' })) instanceof SqlUnavailableError);
     assert.ok(
@@ -122,7 +122,7 @@ describe('[3.1] error mapping', () => {
     );
   });
 
-  test('[3.1.4] a server that cannot be reached stops connect', async () => {
+  test('[sql-t192] a server that cannot be reached stops connect', async () => {
     const db = SqlMysql.create()
       .configure({ ...SQL, host: '127.0.0.1', port: 1, connectTimeoutMs: 1000 })
       .attach();
@@ -130,7 +130,7 @@ describe('[3.1] error mapping', () => {
     assert.equal(db.isConnected, false);
   });
 
-  test('[3.1.5] a taken key is SqlDuplicateError (409); the other constraints are SqlIntegrityError (422)', () => {
+  test('[sql-t193] a taken key is SqlDuplicateError (409); the other constraints are SqlIntegrityError (422)', () => {
     const db = SqlMysql.create().configure(SQL).attach();
     for (const errno of [1022, 1062, 1586]) {
       assert.ok(db.mapError(mysqlError({ errno })) instanceof SqlDuplicateError, String(errno));
@@ -140,7 +140,7 @@ describe('[3.1] error mapping', () => {
     }
   });
 
-  test('[3.1.6] the connection fields are sealed (dsr.9.1); the tuning ones are not', () => {
+  test('[sql-t194] the connection fields are sealed (dsr.9.1); the tuning ones are not', () => {
     const isSealed = (field: string): boolean =>
       registry
         .decoratorsOf(SqlMysqlConfig, { member: field })
@@ -151,7 +151,7 @@ describe('[3.1] error mapping', () => {
     assert.equal(isSealed('connectTimeoutMs'), false);
   });
 
-  test('[3.1.7] a busy server is SqlQuotaError (429), an interrupted statement SqlTimeoutError (504); neither marks the connection down (dsr.10.1)', () => {
+  test('[sql-t195] a busy server is SqlQuotaError (429), an interrupted statement SqlTimeoutError (504); neither marks the connection down (dsr.10.1)', () => {
     const db = SqlMysql.create().configure(SQL).attach();
     // ER_CON_COUNT_ERROR, ER_TOO_MANY_USER_CONNECTIONS, ER_USER_LIMIT_REACHED
     for (const errno of [1040, 1203, 1226]) {
@@ -166,7 +166,7 @@ describe('[3.1] error mapping', () => {
     assert.ok(interrupted instanceof GatewayTimeoutError);
   });
 
-  test('[3.1.8] every code of the network table of @leyyo/core is SqlUnavailableError', () => {
+  test('[sql-t196] every code of the network table of @leyyo/core is SqlUnavailableError', () => {
     const db = SqlMysql.create().configure(SQL).attach();
     for (const code of networkErrors.codes) {
       assert.ok(db.mapError(mysqlError({ code })) instanceof SqlUnavailableError, code);
@@ -175,7 +175,7 @@ describe('[3.1] error mapping', () => {
   });
 });
 
-describe.skipIf(!isSet)('[4.1] stream timeout', () => {
+describe.skipIf(!isSet)('stream timeout', () => {
   beforeAll(() => {
     config.load({ sources: [envSource()] });
   });
@@ -201,7 +201,7 @@ describe.skipIf(!isSet)('[4.1] stream timeout', () => {
     return db;
   };
 
-  test('[4.1.1] the timeout never counts the time the reader takes', async () => {
+  test('[sql-t197] the timeout never counts the time the reader takes', async () => {
     const db = await open(200);
     try {
       // More rows than the stream buffers, so the statement waits for the reader.
@@ -221,7 +221,7 @@ describe.skipIf(!isSet)('[4.1] stream timeout', () => {
     }
   });
 
-  test('[4.1.2] a statement slower than the timeout fails with SqlTimeoutError', async () => {
+  test('[sql-t198] a statement slower than the timeout fails with SqlTimeoutError', async () => {
     const db = await open(200);
     try {
       const read = async (): Promise<void> => {
@@ -236,12 +236,12 @@ describe.skipIf(!isSet)('[4.1] stream timeout', () => {
   });
 });
 
-describe('[3.2] timeouts', () => {
+describe('timeouts', () => {
   afterEach(() => {
     config.$testReset();
   });
 
-  test('[3.2.1] the config gives generous defaults: connect and acquire 10 s, statements 5 min, an idle stream 60 s', () => {
+  test('[sql-t199] the config gives generous defaults: connect and acquire 10 s, statements 5 min, an idle stream 60 s', () => {
     config.load({
       sources: [
         testTool.source(
@@ -259,7 +259,7 @@ describe('[3.2] timeouts', () => {
     assert.equal(given.pool.acquireTimeoutMs, SQL_TIMEOUT_DEFAULTS.acquireMs);
   });
 
-  test('[3.2.2] stopping a timed-out statement takes 5 s by default, SQL_MYSQL_KILL_TIMEOUT_MS otherwise; a tuning field, never sealed', () => {
+  test('[sql-t200] stopping a timed-out statement takes 5 s by default, SQL_MYSQL_KILL_TIMEOUT_MS otherwise; a tuning field, never sealed', () => {
     const keys = { SQL_MYSQL_HOST: 'db', SQL_MYSQL_DATABASE: 'x', SQL_MYSQL_USER: 'x' };
     config.load({ sources: [testTool.source(keys, 'env')] });
     assert.equal(config.get(SqlMysqlConfig).killTimeoutMs, SQL_MYSQL_KILL_TIMEOUT_DEFAULT_MS);
@@ -276,7 +276,7 @@ describe('[3.2] timeouts', () => {
   });
 });
 
-describe.skipIf(!isSet)('[5] MySQL timeouts', () => {
+describe.skipIf(!isSet)('MySQL timeouts', () => {
   afterEach(() => {
     sqls.$testReset();
   });
@@ -302,8 +302,8 @@ describe.skipIf(!isSet)('[5] MySQL timeouts', () => {
     readonly config: { readonly connectionConfig: Record<string, unknown> };
   }
 
-  describe('[5.1] a busy pool', () => {
-    test('[5.1.1] with its only connection held, a statement and a transaction fail within the acquire timeout', async () => {
+  describe('a busy pool', () => {
+    test('[sql-t201] with its only connection held, a statement and a transaction fail within the acquire timeout', async () => {
       const db = await open({ pool: { max: 1, acquireTimeoutMs: 200 } });
       try {
         const held = await db.native.getConnection();
@@ -325,7 +325,7 @@ describe.skipIf(!isSet)('[5] MySQL timeouts', () => {
       }
     });
 
-    test('[5.1.2] the pool gets the defaults: keepalive on, connect 10 s', async () => {
+    test('[sql-t202] the pool gets the defaults: keepalive on, connect 10 s', async () => {
       const db = await open({});
       try {
         const core = (db.native as unknown as { readonly pool: CorePool }).pool;
@@ -339,8 +339,8 @@ describe.skipIf(!isSet)('[5] MySQL timeouts', () => {
     });
   });
 
-  describe('[5.2] streams', () => {
-    test('[5.2.1] a stream nobody reads gives its connection back after the idle timeout', async () => {
+  describe('streams', () => {
+    test('[sql-t203] a stream nobody reads gives its connection back after the idle timeout', async () => {
       const db = await open({ pool: { max: 1, acquireTimeoutMs: 5000 }, streamIdleTimeoutMs: 100 });
       try {
         const sql =
@@ -358,8 +358,8 @@ describe.skipIf(!isSet)('[5] MySQL timeouts', () => {
     });
   });
 
-  describe('[5.3] a statement past the timeout', () => {
-    test('[5.3.1] is stopped on the server, not only given up by the client', async () => {
+  describe('a statement past the timeout', () => {
+    test('[sql-t204] is stopped on the server, not only given up by the client', async () => {
       const db = await open({ statementTimeoutMs: 200 });
       const marker = `SELECT SLEEP(30) AS leyyo_kill_${String(Date.now())}`;
       try {
@@ -384,7 +384,7 @@ describe.skipIf(!isSet)('[5] MySQL timeouts', () => {
   });
 });
 
-describe('[6.1] statements past the timeout', () => {
+describe('statements past the timeout', () => {
   /**
    * A connection of a fake mysql2 pool. Like mysql2, a statement past its `timeout` only rejects
    * the call: it keeps running, and every later command of the connection waits behind it.
@@ -505,7 +505,7 @@ describe('[6.1] statements past the timeout', () => {
     delete killing.error;
   });
 
-  test('[6.1.1] a statement that timed out ends its connection; it never goes back to the pool', async () => {
+  test('[sql-t205] a statement that timed out ends its connection; it never goes back to the pool', async () => {
     const { db, connections } = await open();
     await assert.rejects(db.execute('SELECT SLEEP(10)'), SqlTimeoutError);
     const [stuck] = connections;
@@ -517,7 +517,7 @@ describe('[6.1] statements past the timeout', () => {
     assert.equal(connections[1]?.isReleased, true);
   });
 
-  test('[6.1.2] a transaction whose statement timed out fails at once; its rollback never waits', async () => {
+  test('[sql-t206] a transaction whose statement timed out fails at once; its rollback never waits', async () => {
     const { db, connections } = await open();
     await assert.rejects(
       within(db.transaction((tx) => tx.execute('SELECT SLEEP(10)'))),
@@ -528,7 +528,7 @@ describe('[6.1] statements past the timeout', () => {
     assert.equal(stuck.isReleased, false);
   });
 
-  test('[6.1.3] another error gives the connection back to the pool', async () => {
+  test('[sql-t207] another error gives the connection back to the pool', async () => {
     const { db, connections } = await open();
     vi.spyOn(FakeConnection.prototype, 'query').mockRejectedValueOnce(
       Object.assign(new Error('syntax'), { errno: 1064 }),
@@ -538,7 +538,7 @@ describe('[6.1] statements past the timeout', () => {
     assert.equal(connections[0].isDestroyed, false);
   });
 
-  test('[6.1.4] a statement that timed out is stopped on the server, from a connection of its own, without the caller waiting', async () => {
+  test('[sql-t208] a statement that timed out is stopped on the server, from a connection of its own, without the caller waiting', async () => {
     const { db, connections } = await open();
     await assert.rejects(db.execute('SELECT SLEEP(10)'), SqlTimeoutError);
     const [stuck] = connections;
@@ -554,7 +554,7 @@ describe('[6.1] statements past the timeout', () => {
     assert.equal(connections.length, 1);
   });
 
-  test('[6.1.5] a transaction whose statement timed out stops it on the server too', async () => {
+  test('[sql-t209] a transaction whose statement timed out stops it on the server too', async () => {
     const { db, connections } = await open();
     await assert.rejects(
       within(db.transaction((tx) => tx.execute('SELECT SLEEP(10)'))),
@@ -566,7 +566,7 @@ describe('[6.1] statements past the timeout', () => {
     ]);
   });
 
-  test('[6.1.6] a kill that fails is logged as a warning and never reaches the caller; a thread already gone is no failure', async () => {
+  test('[sql-t210] a kill that fails is logged as a warning and never reaches the caller; a thread already gone is no failure', async () => {
     const { db } = await open();
     const warn = vi.fn();
     vi.spyOn(Logger.prototype as unknown as Record<'warn', unknown>, 'warn', 'get').mockReturnValue(
@@ -590,7 +590,7 @@ describe('[6.1] statements past the timeout', () => {
     assert.equal(warn.mock.calls.length, 0);
   });
 
-  test('[6.1.7] an id that is no thread, or a connection never opened, runs no kill', async () => {
+  test('[sql-t211] an id that is no thread, or a connection never opened, runs no kill', async () => {
     const { db } = await open();
     await db.killQuery(0);
     await db.killQuery(Number.NaN);
@@ -599,7 +599,7 @@ describe('[6.1] statements past the timeout', () => {
     assert.equal(killers.length, 0);
   });
 
-  test('[6.1.8] killTimeoutMs bounds the connect and the KILL QUERY; 0 sets no limit', async () => {
+  test('[sql-t212] killTimeoutMs bounds the connect and the KILL QUERY; 0 sets no limit', async () => {
     const { db } = await open({ killTimeoutMs: 1234 });
     await db.killQuery(7);
     testMatch.like(killers[0]?.config, { connectTimeout: 1234 });
@@ -611,7 +611,7 @@ describe('[6.1] statements past the timeout', () => {
     testMatch.same(killers[1]?.statements, [{ sql: 'KILL QUERY 8' }]);
   });
 
-  test('[6.1.9] the connection a kill opens listens to its errors, so a socket that breaks never ends the process', async () => {
+  test('[sql-t213] the connection a kill opens listens to its errors, so a socket that breaks never ends the process', async () => {
     const { db } = await open();
     await db.killQuery(7);
     const [killer] = killers;
@@ -621,13 +621,13 @@ describe('[6.1] statements past the timeout', () => {
   });
 });
 
-describe('[3.3] settings out of range', () => {
+describe('settings out of range', () => {
   afterEach(() => {
     sqls.$testReset();
     config.$testReset();
   });
 
-  test('[3.3.1] a time outside 0..2147483647 ms, a fraction or a negative count is refused in the options and at the config load', () => {
+  test('[sql-t214] a time outside 0..2147483647 ms, a fraction or a negative count is refused in the options and at the config load', () => {
     for (const options of [
       { statementTimeoutMs: -1 },
       { statementTimeoutMs: 2_147_483_648 },

@@ -13,8 +13,8 @@ afterEach(() => {
   config.$testReset();
 });
 
-describe('[7.1] hooks', () => {
-  test('[7.1.1] a hook object and a transport get opened and closed', async () => {
+describe('hooks', () => {
+  test('[sql-t91] a hook object and a transport get opened and closed', async () => {
     const opened: SourceOpened[] = [];
     const closed: SourceClosed[] = [];
     const sent: { channel: string; data: object }[] = [];
@@ -50,7 +50,7 @@ describe('[7.1] hooks', () => {
     testMatch.same(sent[0]?.data, opened[0]);
   });
 
-  test('[7.1.2] a config names its section; a driver without a config emits too', async () => {
+  test('[sql-t92] a config names its section; a driver without a config emits too', async () => {
     config.load({ sources: [testTool.source({ SQLT_FAKE_FILE: 'a.db' }, 'env')] });
     const opened: SourceOpened[] = [];
     sqls.hook({ opened: (e) => void opened.push(e) });
@@ -67,7 +67,7 @@ describe('[7.1] hooks', () => {
     testMatch.like(opened[1], { name: 'bare', driver: 'BareDatabase', given: 'options' });
   });
 
-  test('[7.1.3] without a hook nothing is built', async () => {
+  test('[sql-t93] without a hook nothing is built', async () => {
     const db = FakeDatabase.create().configure(FILE).attach();
     let read = 0;
     // Only building an event reads the driver's class.
@@ -83,7 +83,7 @@ describe('[7.1] hooks', () => {
     assert.equal(read, 0);
   });
 
-  test('[7.1.4] a failing hook fails neither connect nor close', async () => {
+  test('[sql-t94] a failing hook fails neither connect nor close', async () => {
     const opened: SourceOpened[] = [];
     sqls.hook({
       opened: () => Promise.reject(new Error('down')),
@@ -99,7 +99,7 @@ describe('[7.1] hooks', () => {
     assert.equal(opened.length, 1);
   });
 
-  test('[7.1.5] a connection that fails to open sends nothing', async () => {
+  test('[sql-t95] a connection that fails to open sends nothing', async () => {
     const opened: SourceOpened[] = [];
     sqls.hook({ opened: (e) => void opened.push(e) });
     const db = FakeDatabase.create().configure(FILE).attach();
@@ -109,7 +109,7 @@ describe('[7.1] hooks', () => {
     assert.equal(opened.length, 0);
   });
 
-  test('[7.1.6] a connection with hooks of its own sends only to them', async () => {
+  test('[sql-t96] a connection with hooks of its own sends only to them', async () => {
     const area: string[] = [];
     const own: string[] = [];
     const sent: { channel: string; data: object }[] = [];
@@ -130,7 +130,7 @@ describe('[7.1] hooks', () => {
     testMatch.same(area, []);
   });
 
-  test('[7.1.7] a connection without hooks of its own still sends to the area', async () => {
+  test('[sql-t97] a connection without hooks of its own still sends to the area', async () => {
     const area: string[] = [];
     const own: string[] = [];
     sqls.hook({ opened: (e) => void area.push(e.name) });
@@ -146,7 +146,7 @@ describe('[7.1] hooks', () => {
     testMatch.same(area, ['other']);
   });
 
-  test('[7.1.8] an area hook with override replaces the hooks of a connection', async () => {
+  test('[sql-t98] an area hook with override replaces the hooks of a connection', async () => {
     const area: string[] = [];
     const plain: string[] = [];
     const own: string[] = [];
@@ -165,7 +165,7 @@ describe('[7.1] hooks', () => {
     testMatch.same(own, []);
   });
 
-  test('[7.1.9] a hook of every data source reaches a SQL connection', async () => {
+  test('[sql-t99] a hook of every data source reaches a SQL connection', async () => {
     const opened: SourceOpened[] = [];
     const closed: SourceClosed[] = [];
     const sent: { channel: string; data: object }[] = [];
@@ -189,7 +189,7 @@ describe('[7.1] hooks', () => {
     );
   });
 
-  test('[7.1.10] .hook(...) adds on every call and is refused once attached', async () => {
+  test('[sql-t100] .hook(...) adds on every call and is refused once attached', async () => {
     const first: string[] = [];
     const second: string[] = [];
     const setup = FakeDatabase.create('reports')

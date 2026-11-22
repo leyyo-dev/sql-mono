@@ -28,7 +28,7 @@ async function connection(name: string): Promise<SqlBase> {
   return db;
 }
 
-describe.skipIf(env['host'] === undefined)('[3.1] PostgreSQL', () => {
+describe.skipIf(env['host'] === undefined)('PostgreSQL', () => {
   afterEach(async () => {
     const db = sqls.find('pod-a');
     await db?.execute(`DROP TABLE IF EXISTS ${TABLE}`);
@@ -39,7 +39,7 @@ describe.skipIf(env['host'] === undefined)('[3.1] PostgreSQL', () => {
     config.$testReset();
   });
 
-  test('[3.1.1] of two runs at once one applies the steps; the other waits and applies none', async () => {
+  test('[sql-t166] of two runs at once one applies the steps; the other waits and applies none', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'leyyo-migrate-'));
     packageAssets.useAppDir(dir);
     try {

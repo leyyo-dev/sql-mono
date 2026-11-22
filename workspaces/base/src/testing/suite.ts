@@ -47,8 +47,7 @@ export interface SqlSuiteTarget {
  * The behaviour every SQL driver must have: `sqlSuite(2, { attach, dialect })`. The suite opens
  * the connection, works on a table of its own, drops it and closes the connection at the end.
  */
-export function sqlSuite(file: number, target: SqlSuiteTarget): void {
-  const n = String(file);
+export function sqlSuite(_file: number, target: SqlSuiteTarget): void {
   const suffix = `${String(process.pid)}-${String(Date.now())}`;
   const table = `leyyo_suite_${suffix.replace('-', '_')}`;
   const { dialect } = target;
@@ -67,13 +66,13 @@ export function sqlSuite(file: number, target: SqlSuiteTarget): void {
     }
   });
 
-  describe(`[${n}.1] execute`, () => {
-    test(`[${n}.1.1] inserts rows and tells how many`, async () => {
+  describe(`execute`, () => {
+    test(`[sql-t25] inserts rows and tells how many`, async () => {
       assert.equal((await db.execute(dialect.insert(table), dialect.params(1, 'one'))).affected, 1);
       assert.equal((await db.execute(dialect.insert(table), dialect.params(2, 'two'))).affected, 1);
     });
 
-    test(`[${n}.1.2] selects rows`, async () => {
+    test(`[sql-t26] selects rows`, async () => {
       const result = await db.execute<{ id: number | bigint; name: string }>(
         dialect.selectAll(table),
       );
@@ -87,27 +86,27 @@ export function sqlSuite(file: number, target: SqlSuiteTarget): void {
       assert.equal(result.affected, 0);
     });
 
-    test(`[${n}.1.3] updates a row`, async () => {
+    test(`[sql-t27] updates a row`, async () => {
       const result = await db.execute(dialect.rename(table), dialect.params(2, 'second'));
       assert.equal(result.affected, 1);
       testMatch.same(result.rows, []);
     });
   });
 
-  describe(`[${n}.2] errors`, () => {
-    test(`[${n}.2.1] a duplicate key is SqlDuplicateError (409)`, async () => {
+  describe(`errors`, () => {
+    test(`[sql-t28] a duplicate key is SqlDuplicateError (409)`, async () => {
       await assert.rejects(
         db.execute(dialect.insert(table), dialect.params(1, 'again')),
         SqlDuplicateError,
       );
     });
 
-    test(`[${n}.2.2] a wrong statement is SqlQueryError`, async () => {
+    test(`[sql-t29] a wrong statement is SqlQueryError`, async () => {
       await assert.rejects(db.execute(`SELEC id FROM ${table}`), SqlQueryError);
       await assert.rejects(db.execute(`SELECT nope FROM ${table}`), SqlQueryError);
     });
 
-    test(`[${n}.2.3] the error names the connection and the operation`, async () => {
+    test(`[sql-t30] the error names the connection and the operation`, async () => {
       const error = await db.execute(`SELEC 1`).then(
         () => undefined,
         (e: unknown) => e,
@@ -116,7 +115,7 @@ export function sqlSuite(file: number, target: SqlSuiteTarget): void {
       testMatch.like(error.params, { database: db.name, op: 'execute' });
     });
 
-    test(`[${n}.2.4] a NULL into a NOT NULL column is SqlIntegrityError (422), not a duplicate`, async () => {
+    test(`[sql-t31] a NULL into a NOT NULL column is SqlIntegrityError (422), not a duplicate`, async () => {
       // `name` is NOT NULL; the dialect's params pass the value through as it is.
       const error = await db
         .execute(dialect.insert(table), dialect.params(90, null as unknown as string))
@@ -127,13 +126,13 @@ export function sqlSuite(file: number, target: SqlSuiteTarget): void {
     });
   });
 
-  describe(`[${n}.3] connection`, () => {
-    test(`[${n}.3.1] gives the native client while open`, () => {
+  describe(`connection`, () => {
+    test(`[sql-t32] gives the native client while open`, () => {
       assert.equal(db.isConnected, true);
       assert.notEqual(db.native, undefined);
     });
 
-    test(`[${n}.3.2] a closed connection runs nothing and has no native client`, async () => {
+    test(`[sql-t33] a closed connection runs nothing and has no native client`, async () => {
       const other = target.attach(`suite-${suffix}-closed`);
       await other.connect();
       await other.close();
@@ -143,13 +142,13 @@ export function sqlSuite(file: number, target: SqlSuiteTarget): void {
     });
   });
 
-  describe(`[${n}.4] transactions, batches and streams`, () => {
+  describe(`transactions, batches and streams`, () => {
     const ids = async (): Promise<number[]> =>
       (await db.execute<{ id: number | bigint }>(dialect.selectAll(table))).rows.map((r) =>
         Number(r.id),
       );
 
-    test(`[${n}.4.1] a transaction commits its statements together`, async () => {
+    test(`[sql-t34] a transaction commits its statements together`, async () => {
       const result = await db.transaction(
         async (tx) => {
           await tx.execute(dialect.insert(table), dialect.params(10, 'ten'));
@@ -162,7 +161,7 @@ export function sqlSuite(file: number, target: SqlSuiteTarget): void {
       testMatch.same(await ids(), testMatch.someOf([10, 11]));
     });
 
-    test(`[${n}.4.2] a work that throws rolls back its statements`, async () => {
+    test(`[sql-t35] a work that throws rolls back its statements`, async () => {
       const failure = await db
         .transaction(async (tx) => {
           await tx.execute(dialect.insert(table), dialect.params(12, 'twelve'));
@@ -173,7 +172,7 @@ export function sqlSuite(file: number, target: SqlSuiteTarget): void {
       assert.ok(!(await ids()).includes(12));
     });
 
-    test(`[${n}.4.3] a batch inserts every set, or none when one fails`, async () => {
+    test(`[sql-t36] a batch inserts every set, or none when one fails`, async () => {
       const sets = [20, 21, 22, 23, 24].map((id) => dialect.params(id, `n${String(id)}`));
       assert.equal((await db.batch(dialect.insert(table), sets)).affected, 5);
       const broken = [30, 31, 30].map((id) => dialect.params(id, `b${String(id)}`));
@@ -182,7 +181,7 @@ export function sqlSuite(file: number, target: SqlSuiteTarget): void {
       assert.ok(!(await ids()).includes(30));
     });
 
-    test(`[${n}.4.4] a stream gives the rows as they come; breaking off frees the connection`, async () => {
+    test(`[sql-t37] a stream gives the rows as they come; breaking off frees the connection`, async () => {
       const streamed: number[] = [];
       for await (const row of db.stream<{ id: number | bigint }>(dialect.selectAll(table))) {
         streamed.push(Number(row.id));
@@ -205,7 +204,7 @@ export function sqlSuite(file: number, target: SqlSuiteTarget): void {
       assert.equal((await db.execute(dialect.selectAll(table))).rows.length, streamed.length);
     });
 
-    test(`[${n}.4.5] a read-only transaction refuses writes, or the driver refuses the option`, async () => {
+    test(`[sql-t38] a read-only transaction refuses writes, or the driver refuses the option`, async () => {
       const failure = await db
         .transaction((tx) => tx.execute(dialect.insert(table), dialect.params(40, 'forty')), {
           isReadOnly: true,

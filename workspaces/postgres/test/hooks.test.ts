@@ -49,8 +49,8 @@ afterEach(() => {
   sqls.$testReset();
 });
 
-describe('[4.1] hooks', () => {
-  test('[4.1.1] the password of the config arrives as a digest, never in clear', async () => {
+describe('hooks', () => {
+  test('[sql-t237] the password of the config arrives as a digest, never in clear', async () => {
     const got: SourceOpened[] = [];
     sqls.hook({ opened: (e) => void got.push(e) }, { digestKey: KEY });
     const db = OfflinePostgres.create().configure(SQL).native({ application_name: 'x' }).attach();
@@ -70,7 +70,7 @@ describe('[4.1] hooks', () => {
     await db.close();
   });
 
-  test('[4.1.2] without a digest key the password is left out', async () => {
+  test('[sql-t238] without a digest key the password is left out', async () => {
     const got: SourceOpened[] = [];
     sqls.hook({ opened: (e) => void got.push(e) });
     const db = OfflinePostgres.create().configure(SQL).attach();

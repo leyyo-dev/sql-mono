@@ -42,8 +42,8 @@ afterEach(() => {
   config.$testReset();
 });
 
-describe('[3.1] pool', () => {
-  test('[3.1.1] finds an attached connection by its name, `main` without one', () => {
+describe('pool', () => {
+  test('[sql-t42] finds an attached connection by its name, `main` without one', () => {
     const main = FakeDatabase.create().configure(FILE).attach();
     const reports = FakeDatabase.create('reports').configure(FILE).attach();
     assert.equal(main.name, 'main');
@@ -54,14 +54,14 @@ describe('[3.1] pool', () => {
     testMatch.same(sqls.list(), [main, reports]);
   });
 
-  test('[3.1.2] get throws for a missing name', () => {
+  test('[sql-t43] get throws for a missing name', () => {
     assert.equal(
       testTool.codeOf(() => sqls.get('other')),
       'leyyo.sql.not-found',
     );
   });
 
-  test('[3.1.3] gets a connection typed by its class, and checks the class', () => {
+  test('[sql-t44] gets a connection typed by its class, and checks the class', () => {
     const main = FakeDatabase.create('main').configure(FILE).attach();
     assert.equal(sqls.get(FakeDatabase, 'main'), main);
     assert.equal(
@@ -70,7 +70,7 @@ describe('[3.1] pool', () => {
     );
   });
 
-  test('[3.1.4] refuses a second connection of the same name', () => {
+  test('[sql-t45] refuses a second connection of the same name', () => {
     FakeDatabase.create('main').configure(FILE).attach();
     assert.equal(
       testTool.codeOf(() => FakeDatabase.create('main').configure(FILE).attach()),
@@ -79,8 +79,8 @@ describe('[3.1] pool', () => {
   });
 });
 
-describe('[3.2] setup', () => {
-  test('[3.2.1] a setup is attached once', () => {
+describe('setup', () => {
+  test('[sql-t46] a setup is attached once', () => {
     const setup = FakeDatabase.create('a').configure(FILE);
     setup.attach();
     assert.equal(
@@ -89,7 +89,7 @@ describe('[3.2] setup', () => {
     );
   });
 
-  test('[3.2.2] .configure() is called once and is required', () => {
+  test('[sql-t47] .configure() is called once and is required', () => {
     assert.equal(
       testTool.codeOf(() => FakeDatabase.create('a').configure(FILE).configure(FILE)),
       'leyyo.core.setup.repeated-option',
@@ -100,7 +100,7 @@ describe('[3.2] setup', () => {
     );
   });
 
-  test('[3.2.3] a name is kebab-case', () => {
+  test('[sql-t48] a name is kebab-case', () => {
     assert.equal(
       testTool.codeOf(() => FakeDatabase.create('Main').configure(FILE).attach()),
       'leyyo.sql.invalid-name',
@@ -108,8 +108,8 @@ describe('[3.2] setup', () => {
   });
 });
 
-describe('[3.3] host', () => {
-  test('[3.3.1] opens every connection at bootstrap and closes them at shutdown', async () => {
+describe('host', () => {
+  test('[sql-t49] opens every connection at bootstrap and closes them at shutdown', async () => {
     const one = FakeDatabase.create('one').configure(FILE).attach();
     const two = FakeDatabase.create('two').configure(FILE).attach();
     const host = new SqlHost();
@@ -121,12 +121,12 @@ describe('[3.3] host', () => {
     assert.equal(native.isClosed, true);
   });
 
-  test('[3.3.2] a setup left without attach() and its options stops the bootstrap', async () => {
+  test('[sql-t50] a setup left without attach() and its options stops the bootstrap', async () => {
     FakeDatabase.create('lost');
     await assert.rejects(new SqlHost().connect(), DeveloperError);
   });
 
-  test('[3.3.3] a connection that cannot open stops the bootstrap with a mapped error', async () => {
+  test('[sql-t51] a connection that cannot open stops the bootstrap with a mapped error', async () => {
     const db = FakeDatabase.create('broken').configure(FILE).attach();
     db.failOpen = fakeLibraryError('other', 'refused');
     const error = await testTool.rejectionOf(new SqlHost().connect());
@@ -134,7 +134,7 @@ describe('[3.3] host', () => {
     testMatch.like(error.params, { database: 'broken', op: 'connect' });
   });
 
-  test('[3.3.4] a connection that fails to close is logged; the others still close', async () => {
+  test('[sql-t52] a connection that fails to close is logged; the others still close', async () => {
     const one = FakeDatabase.create('one').configure(FILE).attach();
     const two = FakeDatabase.create('two').configure(FILE).attach();
     const host = new SqlHost();
@@ -166,8 +166,8 @@ describe('[3.3] host', () => {
   });
 });
 
-describe('[3.4] execute and errors', () => {
-  test('[3.4.1] passes the statement and its parameters to the driver', async () => {
+describe('execute and errors', () => {
+  test('[sql-t53] passes the statement and its parameters to the driver', async () => {
     const db = FakeDatabase.create().configure(FILE).attach();
     await db.connect();
     db.native.next = { rows: [{ id: 1 }], affected: 0 };
@@ -176,7 +176,7 @@ describe('[3.4] execute and errors', () => {
     testMatch.same(db.native.calls, [{ sql: 'SELECT id FROM t WHERE id = ?', params: [1] }]);
   });
 
-  test('[3.4.2] runs nothing before connect', async () => {
+  test('[sql-t54] runs nothing before connect', async () => {
     const db = FakeDatabase.create().configure(FILE).attach();
     await assert.rejects(db.execute('SELECT 1'), SqlUnavailableError);
     assert.equal(
@@ -185,7 +185,7 @@ describe('[3.4] execute and errors', () => {
     );
   });
 
-  test('[3.4.3] maps the errors of the library, the original as the cause', async () => {
+  test('[sql-t55] maps the errors of the library, the original as the cause', async () => {
     const db = FakeDatabase.create().configure(FILE).attach();
     await db.connect();
     const original = fakeLibraryError('duplicate', 'duplicate key', 'uq_name');
@@ -200,7 +200,7 @@ describe('[3.4] execute and errors', () => {
     assert.ok(error.$causes.includes(original));
   });
 
-  test('[3.4.4] a raised error keeps the message of the database', () => {
+  test('[sql-t56] a raised error keeps the message of the database', () => {
     const db = FakeDatabase.create().configure(FILE).attach();
     const error = db.mapError(fakeLibraryError('raised', 'stock is too low'), 'order');
     assert.ok(error instanceof SqlRaisedError);
@@ -208,14 +208,14 @@ describe('[3.4] execute and errors', () => {
     testMatch.like(error.params, { op: 'order' });
   });
 
-  test('[3.4.5] an unknown error is SqlDatabaseError; an error of the platform stays', () => {
+  test('[sql-t57] an unknown error is SqlDatabaseError; an error of the platform stays', () => {
     const db = FakeDatabase.create().configure(FILE).attach();
     assert.ok(db.mapError(fakeLibraryError('other')) instanceof SqlDatabaseError);
     const own = new SqlUnavailableError({ database: 'x', op: 'y' });
     assert.equal(db.mapError(own), own);
   });
 
-  test('[3.4.6] a taken key is a conflict (409); a foreign key, check or not-null failure is 422', () => {
+  test('[sql-t58] a taken key is a conflict (409); a foreign key, check or not-null failure is 422', () => {
     const db = FakeDatabase.create().configure(FILE).attach();
     const taken = db.mapError(fakeLibraryError('duplicate', 'duplicate key', 'uq_name'));
     const broken = db.mapError(fakeLibraryError('integrity', 'fk failed', 'fk_owner'));
@@ -228,8 +228,8 @@ describe('[3.4] execute and errors', () => {
   });
 });
 
-describe('[3.5] injection', () => {
-  test('[3.5.1] injects a connection by its name and by its class', () => {
+describe('injection', () => {
+  test('[sql-t59] injects a connection by its name and by its class', () => {
     @Injectable()
     class ReportService {
       @InjectSql() accessor main!: SqlBase;
@@ -250,8 +250,8 @@ describe('[3.5] injection', () => {
   });
 });
 
-describe('[3.6] configure', () => {
-  test('[3.6.1] options go to the driver as they are; .native() once', async () => {
+describe('configure', () => {
+  test('[sql-t60] options go to the driver as they are; .native() once', async () => {
     const db = FakeDatabase.create().configure(FILE).native({ label: 'x' }).attach();
     await db.connect();
     testMatch.same(db.opened, FILE);
@@ -262,7 +262,7 @@ describe('[3.6] configure', () => {
     );
   });
 
-  test('[3.6.2] a token, the class or an arrow is read at bootstrap, after the load', async () => {
+  test('[sql-t61] a token, the class or an arrow is read at bootstrap, after the load', async () => {
     const byToken = FakeDatabase.create().configure(FAKE_CONFIG).attach();
     const byClass = FakeDatabase.create('by-class').configure(FakeConfig).attach();
     const byArrow = FakeDatabase.create('by-arrow')
@@ -287,7 +287,7 @@ describe('[3.6] configure', () => {
     );
   });
 
-  test('[3.6.3] another config is refused at bootstrap; a driver without one refuses any', async () => {
+  test('[sql-t62] another config is refused at bootstrap; a driver without one refuses any', async () => {
     const db = FakeDatabase.create().configure(OtherConfig).attach();
     config.load({ sources: [testTool.source({ SQLT_OTHER_FILE: 'x.db' }, 'env')] });
     const error = await testTool.rejectionOf(db.connect());
@@ -299,13 +299,13 @@ describe('[3.6] configure', () => {
     );
   });
 
-  test('[3.6.4] a missing value of a named connection stops the bootstrap', async () => {
+  test('[sql-t63] a missing value of a named connection stops the bootstrap', async () => {
     FakeDatabase.create('reports').configure(FAKE_CONFIG).attach();
     config.load({ sources: [testTool.source({ SQLT_FAKE_FILE: 'main.db' }, 'env')] });
     await assert.rejects(new SqlHost().connect(), ConfigLoadError);
   });
 
-  test('[3.6.5] create() and create("main") are the same name', () => {
+  test('[sql-t64] create() and create("main") are the same name', () => {
     FakeDatabase.create().configure(FILE).attach();
     assert.equal(
       testTool.codeOf(() => FakeDatabase.create('main').configure(FILE).attach()),
@@ -314,8 +314,8 @@ describe('[3.6] configure', () => {
   });
 });
 
-describe('[3.7] attach() is optional', () => {
-  test('[3.7.1] configure(...) alone is attached when the host starts, in creation order', async () => {
+describe('attach() is optional', () => {
+  test('[sql-t65] configure(...) alone is attached when the host starts, in creation order', async () => {
     FakeDatabase.configure(FILE);
     FakeDatabase.named('reports').configure(FILE);
     assert.equal(sqls.find(), undefined);
@@ -326,12 +326,12 @@ describe('[3.7] attach() is optional', () => {
     );
   });
 
-  test('[3.7.2] attach() builds the connection on its line and returns it', () => {
+  test('[sql-t66] attach() builds the connection on its line and returns it', () => {
     const reports = FakeDatabase.named('reports').configure(FILE).attach();
     assert.equal(sqls.get('reports'), reports);
   });
 
-  test('[3.7.3] a step after the connection is built is refused', async () => {
+  test('[sql-t67] a step after the connection is built is refused', async () => {
     const setup = FakeDatabase.configure(FILE);
     await new SqlHost().connect();
     assert.equal(
@@ -341,8 +341,8 @@ describe('[3.7] attach() is optional', () => {
   });
 });
 
-describe('[3.8] transactions, streams and batches', () => {
-  test('[3.8.1] commits the work, or rolls it back and throws its error again', async () => {
+describe('transactions, streams and batches', () => {
+  test('[sql-t68] commits the work, or rolls it back and throws its error again', async () => {
     const db = FakeDatabase.create().configure(FILE).attach();
     await db.connect();
     const done = await db.transaction(
@@ -369,7 +369,7 @@ describe('[3.8] transactions, streams and batches', () => {
     );
   });
 
-  test('[3.8.2] a statement after the work ended is a developer error', async () => {
+  test('[sql-t69] a statement after the work ended is a developer error', async () => {
     const db = FakeDatabase.create().configure(FILE).attach();
     await db.connect();
     let kept: { execute(sql: string): Promise<unknown> } | undefined;
@@ -381,7 +381,7 @@ describe('[3.8] transactions, streams and batches', () => {
     assert.equal((error as DeveloperError).code, 'leyyo.sql.transaction-ended');
   });
 
-  test('[3.8.3] a conflict runs the whole work again, as many times as retries says', async () => {
+  test('[sql-t70] a conflict runs the whole work again, as many times as retries says', async () => {
     const db = FakeDatabase.create().configure(FILE).attach();
     await db.connect();
     let runs = 0;
@@ -399,7 +399,7 @@ describe('[3.8] transactions, streams and batches', () => {
     assert.equal(runs, 1);
   });
 
-  test('[3.8.6] the waits between runs are 50, 100, 200 ... ms, at most 1 s, through retryTool', async () => {
+  test('[sql-t71] the waits between runs are 50, 100, 200 ... ms, at most 1 s, through retryTool', async () => {
     const db = FakeDatabase.create().configure(FILE).attach();
     await db.connect();
     const run = vi.spyOn(retryTool, 'run');
@@ -420,7 +420,7 @@ describe('[3.8] transactions, streams and batches', () => {
     }
   });
 
-  test('[3.8.7] the signal of the options ends the waits with the last conflict', async () => {
+  test('[sql-t72] the signal of the options ends the waits with the last conflict', async () => {
     const db = FakeDatabase.create().configure(FILE).attach();
     await db.connect();
     let runs = 0;
@@ -443,7 +443,7 @@ describe('[3.8] transactions, streams and batches', () => {
     assert.equal(runs, 0);
   });
 
-  test('[3.8.4] a batch runs every set in one transaction; a stream gives the rows', async () => {
+  test('[sql-t73] a batch runs every set in one transaction; a stream gives the rows', async () => {
     const db = FakeDatabase.create().configure(FILE).attach();
     await db.connect();
     testMatch.same(await db.batch('INSERT ?', [[1], [2], [3]]), { affected: 0 });
@@ -460,7 +460,7 @@ describe('[3.8] transactions, streams and batches', () => {
     testMatch.same(rows, [{ id: 1 }, { id: 2 }]);
   });
 
-  test('[3.8.5] an error of the own code of the work is thrown as it is, never mapped', async () => {
+  test('[sql-t74] an error of the own code of the work is thrown as it is, never mapped', async () => {
     const db = FakeDatabase.create().configure(FILE).attach();
     await db.connect();
     const own = new TypeError('a bug of the work');
@@ -479,7 +479,7 @@ describe('[3.8] transactions, streams and batches', () => {
   });
 });
 
-describe('[3.9] streams whose reader stops', () => {
+describe('streams whose reader stops', () => {
   /** A connection whose streams give three rows, with the idle timeout of `streamIdleTimeoutMs`. */
   const open = async (streamIdleTimeoutMs?: number): Promise<FakeDatabase> => {
     const db = FakeDatabase.create()
@@ -490,7 +490,7 @@ describe('[3.9] streams whose reader stops', () => {
     return db;
   };
 
-  test('[3.9.1] a stream nobody reads gives its client back after the idle timeout; the next read throws', async () => {
+  test('[sql-t75] a stream nobody reads gives its client back after the idle timeout; the next read throws', async () => {
     const db = await open(20);
     const rows = db.stream('SELECT id')[Symbol.asyncIterator]();
     testMatch.same((await rows.next()).value, { id: 1 });
@@ -506,7 +506,7 @@ describe('[3.9] streams whose reader stops', () => {
     });
   });
 
-  test('[3.9.2] a reader that takes every row within the idle timeout is never cut short', async () => {
+  test('[sql-t76] a reader that takes every row within the idle timeout is never cut short', async () => {
     const db = await open(60);
     const rows: unknown[] = [];
     for await (const row of db.stream('SELECT id')) {
@@ -518,7 +518,7 @@ describe('[3.9] streams whose reader stops', () => {
     assert.equal(db.held, 0);
   });
 
-  test('[3.9.3] 0 turns it off; breaking off still ends the stream at once', async () => {
+  test('[sql-t77] 0 turns it off; breaking off still ends the stream at once', async () => {
     const db = await open(0);
     const rows = db.stream('SELECT id')[Symbol.asyncIterator]();
     await rows.next();
@@ -533,7 +533,7 @@ describe('[3.9] streams whose reader stops', () => {
     assert.equal(db.held, 0);
   });
 
-  test('[3.9.4] the default idle timeout is 60 s', async () => {
+  test('[sql-t78] the default idle timeout is 60 s', async () => {
     vi.useFakeTimers();
     try {
       const db = await open();
@@ -551,7 +551,7 @@ describe('[3.9] streams whose reader stops', () => {
   });
 });
 
-describe('[3.10] connect in flight', () => {
+describe('connect in flight', () => {
   /** A connection whose `open` waits until `release` is called. */
   const gated = (): { db: FakeDatabase; release: () => void } => {
     const db = FakeDatabase.create().configure(FILE).attach();
@@ -562,7 +562,7 @@ describe('[3.10] connect in flight', () => {
     return { db, release };
   };
 
-  test('[3.10.1] a second connect while one runs waits for it and opens no second client', async () => {
+  test('[sql-t79] a second connect while one runs waits for it and opens no second client', async () => {
     const { db, release } = gated();
     const first = db.connect();
     const second = db.connect();
@@ -572,7 +572,7 @@ describe('[3.10] connect in flight', () => {
     assert.equal(db.native, db.clients[0]);
   });
 
-  test('[3.10.2] a close during a connect closes the client that connect opened', async () => {
+  test('[sql-t80] a close during a connect closes the client that connect opened', async () => {
     const { db, release } = gated();
     const connecting = db.connect();
     const closing = db.close();

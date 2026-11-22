@@ -31,13 +31,13 @@ sqlSuite(2, {
   },
 });
 
-describe('[3.1] SQLite', () => {
+describe('SQLite', () => {
   afterEach(() => {
     sqls.$testReset();
     config.$testReset();
   });
 
-  test('[3.1.1] takes named parameters', async () => {
+  test('[sql-t260] takes named parameters', async () => {
     const db = SqlSqlite.create('named').configure({ file: ':memory:' }).attach();
     await db.connect();
     const result = await db.execute<{ total: number }>('SELECT :a + :b AS total', { a: 1, b: 2 });
@@ -45,7 +45,7 @@ describe('[3.1] SQLite', () => {
     await db.close();
   });
 
-  test('[3.1.2] RAISE in a trigger is SqlRaisedError with its message', async () => {
+  test('[sql-t261] RAISE in a trigger is SqlRaisedError with its message', async () => {
     const db = SqlSqlite.create('raised').configure({ file: ':memory:' }).attach();
     await db.connect();
     await db.execute('CREATE TABLE t (n INTEGER)');
@@ -58,7 +58,7 @@ describe('[3.1] SQLite', () => {
     await db.close();
   });
 
-  test('[3.1.3] reads SQL_SQLITE_* through its config at bootstrap', async () => {
+  test('[sql-t262] reads SQL_SQLITE_* through its config at bootstrap', async () => {
     const db = SqlSqlite.create().configure(SQL_SQLITE_CONFIG).attach();
     const reports = SqlSqlite.create('reports').configure(SQL_SQLITE_CONFIG).attach();
     const values: Record<string, string> = {
@@ -76,7 +76,7 @@ describe('[3.1] SQLite', () => {
     await host.close();
   });
 
-  test('[3.1.4] a statement outside waits for the transaction holding the connection', async () => {
+  test('[sql-t263] a statement outside waits for the transaction holding the connection', async () => {
     const db = SqlSqlite.create().configure({ file: ':memory:' }).attach();
     await db.connect();
     await db.execute('CREATE TABLE t (id INTEGER PRIMARY KEY)');
@@ -94,7 +94,7 @@ describe('[3.1] SQLite', () => {
     await db.close();
   });
 
-  test('[3.1.5] a lease holds the connection until it is released, once', async () => {
+  test('[sql-t264] a lease holds the connection until it is released, once', async () => {
     const db = SqlSqlite.create().configure({ file: ':memory:' }).attach();
     await db.connect();
     await db.execute('CREATE TABLE t (id INTEGER PRIMARY KEY)');
@@ -112,7 +112,7 @@ describe('[3.1] SQLite', () => {
     await assert.rejects(db.lease(), testMatch.error({ code: 'leyyo.sql.not-open' }));
   });
 
-  test('[3.1.6] a statement of the connection inside its own transaction joins it; one outside it is a developer error', async () => {
+  test('[sql-t265] a statement of the connection inside its own transaction joins it; one outside it is a developer error', async () => {
     const db = SqlSqlite.create().configure({ file: ':memory:' }).attach();
     await db.connect();
     await db.execute('CREATE TABLE t (id INTEGER PRIMARY KEY)');
@@ -136,7 +136,7 @@ describe('[3.1] SQLite', () => {
     await db.close();
   });
 
-  test('[3.1.7] a busy or locked database is a timeout of the statement, not a lost connection', () => {
+  test('[sql-t266] a busy or locked database is a timeout of the statement, not a lost connection', () => {
     const db = SqlSqlite.create('busy').configure({ file: ':memory:' }).attach();
     const sqliteError = (errcode: number): Error =>
       Object.assign(new Error('database is locked'), { errcode });
@@ -145,7 +145,7 @@ describe('[3.1] SQLite', () => {
     assert.ok(db.mapError(sqliteError(14)) instanceof SqlUnavailableError);
   });
 
-  test('[3.1.8] a taken key is SqlDuplicateError (409); a foreign key, check or NOT NULL is SqlIntegrityError (422)', async () => {
+  test('[sql-t267] a taken key is SqlDuplicateError (409); a foreign key, check or NOT NULL is SqlIntegrityError (422)', async () => {
     const db = SqlSqlite.create('keys').configure({ file: ':memory:' }).attach();
     await db.connect();
     await db.execute('CREATE TABLE p (id INTEGER PRIMARY KEY)');
@@ -170,7 +170,7 @@ describe('[3.1] SQLite', () => {
     await db.close();
   });
 
-  test('[3.1.9] the connection fields are sealed (dsr.9.1)', () => {
+  test('[sql-t268] the connection fields are sealed (dsr.9.1)', () => {
     const isSealed = (field: string): boolean =>
       registry
         .decoratorsOf(SqlSqliteConfig, { member: field })
@@ -180,7 +180,7 @@ describe('[3.1] SQLite', () => {
     }
   });
 
-  test('[3.1.10] a connection created or attached by the code of another package is refused; the application may', () => {
+  test('[sql-t269] a connection created or attached by the code of another package is refused; the application may', () => {
     packageGuard.register(
       '@test/sql-attacher',
       new URL('./fixtures/attacher.ts', import.meta.url).href,
@@ -202,7 +202,7 @@ describe('[3.1] SQLite', () => {
     }
   });
 
-  test('[3.1.11] a statement behind a lease that never ends fails within acquireTimeoutMs; the queue goes on', async () => {
+  test('[sql-t270] a statement behind a lease that never ends fails within acquireTimeoutMs; the queue goes on', async () => {
     const db = SqlSqlite.create().configure({ file: ':memory:', acquireTimeoutMs: 50 }).attach();
     await db.connect();
     const lease = await db.lease();
@@ -221,7 +221,7 @@ describe('[3.1] SQLite', () => {
     await db.close();
   });
 
-  test('[3.1.12] a stream nobody reads frees the connection after streamIdleTimeoutMs', async () => {
+  test('[sql-t271] a stream nobody reads frees the connection after streamIdleTimeoutMs', async () => {
     const db = SqlSqlite.create().configure({ file: ':memory:', streamIdleTimeoutMs: 30 }).attach();
     await db.connect();
     const rows = db.stream('SELECT 1 AS id UNION ALL SELECT 2')[Symbol.asyncIterator]();
@@ -232,7 +232,7 @@ describe('[3.1] SQLite', () => {
     await db.close();
   });
 
-  test('[3.1.13] the config gives the default timeouts: 60 s for the connection and for a stream', async () => {
+  test('[sql-t272] the config gives the default timeouts: 60 s for the connection and for a stream', async () => {
     const db = SqlSqlite.create().configure(SQL_SQLITE_CONFIG).attach();
     config.load({ sources: [testTool.source({ SQL_SQLITE_FILE: ':memory:' }, 'env')] });
     testMatch.like(config.get(SqlSqliteConfig), {
@@ -245,7 +245,7 @@ describe('[3.1] SQLite', () => {
     await host.close();
   });
 
-  test('[3.1.14] a COMMIT SQLite refuses keeps the connection until the rollback, so a statement waiting behind it is never lost with it', async () => {
+  test('[sql-t273] a COMMIT SQLite refuses keeps the connection until the rollback, so a statement waiting behind it is never lost with it', async () => {
     const db = SqlSqlite.create().configure({ file: ':memory:' }).attach();
     await db.connect();
     await db.execute('PRAGMA foreign_keys = ON');
@@ -286,13 +286,13 @@ describe('[3.1] SQLite', () => {
   });
 });
 
-describe('[3.3] settings out of range', () => {
+describe('settings out of range', () => {
   afterEach(() => {
     sqls.$testReset();
     config.$testReset();
   });
 
-  test('[3.3.1] a time outside 0..2147483647 ms, a fraction or a negative count is refused in the options and at the config load', () => {
+  test('[sql-t274] a time outside 0..2147483647 ms, a fraction or a negative count is refused in the options and at the config load', () => {
     for (const options of [
       { acquireTimeoutMs: -1 },
       { acquireTimeoutMs: 2_147_483_648 },
@@ -329,7 +329,7 @@ describe('[3.3] settings out of range', () => {
   });
 });
 
-describe('[3.4] @Transactional', () => {
+describe('@Transactional', () => {
   afterEach(() => {
     sqls.$testReset();
   });
@@ -378,7 +378,7 @@ describe('[3.4] @Transactional', () => {
       (r) => r.id,
     );
 
-  test('[3.4.1] the statements of the repositories join the method’s transaction; an inner one joins it too', async () => {
+  test('[sql-t275] the statements of the repositories join the method’s transaction; an inner one joins it too', async () => {
     const db = SqlSqlite.create().configure({ file: ':memory:' }).attach();
     await db.connect();
     await db.execute('CREATE TABLE t (id INTEGER PRIMARY KEY)');
@@ -390,7 +390,7 @@ describe('[3.4] @Transactional', () => {
     await db.close();
   });
 
-  test('[3.4.2] mandatory needs an open transaction, never refuses one, supports takes either', async () => {
+  test('[sql-t276] mandatory needs an open transaction, never refuses one, supports takes either', async () => {
     const db = SqlSqlite.create().configure({ file: ':memory:' }).attach();
     await db.connect();
     await db.execute('CREATE TABLE t (id INTEGER PRIMARY KEY)');

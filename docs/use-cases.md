@@ -41,6 +41,8 @@ try {
   down; only `SqlUnavailableError` does.
 - `mapError(e)` maps errors of the library's own client too, when the application wants them.
 
+**sql-u12**
+
 ## Named connections with one setup for every database (2026-11-01, `dsr` 2026-11-08)
 
 **Situation.** A service talks to its main PostgreSQL, a reporting replica and a local SQLite
@@ -72,6 +74,8 @@ class ReportService {
   the process.
 - The driver is the only package that installs its library, so one copy runs per process.
 
+**sql-u13**
+
 ## Statements in the database's own dialect, the client for the rest (2026-11-01)
 
 **Situation.** A team copies a statement from its database tool and wants it to run as it is, but
@@ -101,6 +105,8 @@ await db.transaction(
 - Deadlock and serialization retries with backoff, in one option.
 - Rows come back as the library gives them; only the envelope (`rows`, `affected`) is shared.
 
+**sql-u14**
+
 ## Timeouts that stop waiting forever, and stop the server too (2026-11-15, 2026-11-16)
 
 **Situation.** A slow statement holds a connection; the caller gives up, but the statement keeps
@@ -120,6 +126,8 @@ attention, Oracle's `callTimeout`, and on MySQL a `KILL QUERY` on a separate con
 - A caller gets `SqlTimeoutError` at once; the server does not keep the work running behind it.
 - knex and Kysely over the same pools behave the same.
 - Time and size settings are range-checked at `.attach()` (`leyyo.sql.invalid-options`).
+
+**sql-u15**
 
 ## knex and Kysely on the same connection (2026-11-07, 2026-11-13)
 
@@ -146,6 +154,8 @@ SqlKysely.configure('postgres'); // `main`, reads SQL_POSTGRES_*
 - The error classes, timeouts and metrics of the driver reach the builders.
 - Other packages register their types (`sqlKnexTypes`), as leyyo/newsql-mono does for CockroachDB,
   YugabyteDB and TiDB.
+
+**sql-u16**
 
 ## Transactions on service methods: `@Transactional` (2026-11-18)
 
@@ -178,6 +188,8 @@ class TransferService {
 - On SQLite, a statement that would wait for its own transaction forever is a developer error
   instead of a hang.
 - Built on `defineMethodInterceptor` of `@leyyo/core`, like `@Retryable` and `@CircuitBreaker`.
+
+**sql-u17**
 
 ## Migrations and seeds: `@leyyo/sql-migrate` (2026-11-18)
 
@@ -214,6 +226,8 @@ leyyo start --migrate --seed      # the same at start (SQL_MIGRATE_ON_START, SQL
 - Migrations run before anything serves, seeds last in bootstrap, once the container and every
   connection are up.
 
+**sql-u18**
+
 ## A shared suite every driver passes
 
 **Situation.** Five drivers written by hand drift: one maps a timeout differently, one closes its
@@ -229,6 +243,8 @@ when their host is set (`SQL_POSTGRES_HOST`, ...).
 
 - Behaviour is the same on every database, checked on every change.
 - Unit tests of an application can run on SQLite with the same error classes.
+
+**sql-u19**
 
 ## Health, metrics and lifecycle hooks of every connection
 
@@ -246,6 +262,8 @@ written by hand.
 
 - Readiness and metrics without wiring, the same for all five databases.
 
+**sql-u20**
+
 ## At parity with NestJS
 
 - Named connections and injection: `TypeOrmModule` and `@InjectDataSource` give the same for
@@ -253,3 +271,5 @@ written by hand.
 - knex and Kysely themselves: `nestjs-knex` and `nestjs-kysely` wrap the same libraries.
 - One placeholder style for every database is not offered (todo [3], not possible today); each
   database keeps its own.
+
+**sql-u21**

@@ -36,7 +36,7 @@ const SQL: SqlServerOptions = { host: 'localhost', database: 'x', user: 'x', pas
 // environment, so a later load of a suite would miss it.
 const SERVER = testTool.envOf('SQL_MSSQL');
 
-describe.skipIf(!isSet)('[2] MSSQL server', () => {
+describe.skipIf(!isSet)('MSSQL server', () => {
   beforeAll(() => {
     config.load({ sources: [envSource()] });
   });
@@ -60,7 +60,7 @@ describe.skipIf(!isSet)('[2] MSSQL server', () => {
   });
 });
 
-describe('[3.1] error mapping', () => {
+describe('error mapping', () => {
   afterEach(() => {
     sqls.$testReset();
   });
@@ -69,7 +69,7 @@ describe('[3.1] error mapping', () => {
   const mssqlError = (fields: Record<string, unknown>, message = 'mssql failed'): Error =>
     Object.assign(new Error(message), fields);
 
-  test('[3.1.1] maps the error numbers of the server', () => {
+  test('[sql-t169] maps the error numbers of the server', () => {
     const db = SqlMssql.create().configure(SQL).attach();
     const cases: [number, abstract new (...args: never[]) => object][] = [
       [2627, SqlDuplicateError],
@@ -93,7 +93,7 @@ describe('[3.1] error mapping', () => {
     }
   });
 
-  test('[3.1.2] THROW keeps its message; a constraint keeps its name', () => {
+  test('[sql-t170] THROW keeps its message; a constraint keeps its name', () => {
     const db = SqlMssql.create().configure(SQL).attach();
     const raised = db.mapError(mssqlError({ number: 50001 }, 'stock is too low'), 'order');
     assert.ok(raised instanceof SqlRaisedError);
@@ -114,7 +114,7 @@ describe('[3.1] error mapping', () => {
     testMatch.like(index.params, { constraint: 'ix_name' });
   });
 
-  test('[3.1.3] login and connection errors of mssql', () => {
+  test('[sql-t171] login and connection errors of mssql', () => {
     const db = SqlMssql.create().configure(SQL).attach();
     assert.ok(db.mapError(mssqlError({ code: 'ELOGIN' })) instanceof SqlAuthenticationError);
     assert.ok(db.mapError(mssqlError({ code: 'ESOCKET' })) instanceof SqlUnavailableError);
@@ -125,7 +125,7 @@ describe('[3.1] error mapping', () => {
     );
   });
 
-  test('[3.1.4] a server that cannot be reached stops connect', async () => {
+  test('[sql-t172] a server that cannot be reached stops connect', async () => {
     const db = SqlMssql.create()
       .configure({ ...SQL, host: '127.0.0.1', port: 1, connectTimeoutMs: 1000 })
       .attach();
@@ -133,7 +133,7 @@ describe('[3.1] error mapping', () => {
     assert.equal(db.isConnected, false);
   });
 
-  test('[3.1.5] a taken key is SqlDuplicateError (409); the other constraints are SqlIntegrityError (422)', () => {
+  test('[sql-t173] a taken key is SqlDuplicateError (409); the other constraints are SqlIntegrityError (422)', () => {
     const db = SqlMssql.create().configure(SQL).attach();
     const map = (num: number): unknown =>
       db.mapError(mssqlError({ number: num, code: 'EREQUEST' }));
@@ -145,7 +145,7 @@ describe('[3.1] error mapping', () => {
     }
   });
 
-  test('[3.1.6] the connection fields are sealed (dsr.9.1); the tuning ones are not', () => {
+  test('[sql-t174] the connection fields are sealed (dsr.9.1); the tuning ones are not', () => {
     const isSealed = (field: string): boolean =>
       registry
         .decoratorsOf(SqlMssqlConfig, { member: field })
@@ -157,7 +157,7 @@ describe('[3.1] error mapping', () => {
   });
 });
 
-describe.skipIf(!isSet)('[4.1] positional parameters', () => {
+describe.skipIf(!isSet)('positional parameters', () => {
   beforeAll(() => {
     config.load({ sources: [envSource()] });
   });
@@ -166,7 +166,7 @@ describe.skipIf(!isSet)('[4.1] positional parameters', () => {
     sqls.$testReset();
   });
 
-  test('[4.1.1] an array binds @p0, @p1, ...', async () => {
+  test('[sql-t175] an array binds @p0, @p1, ...', async () => {
     const db = SqlMssql.create()
       .configure(SQL_MSSQL_CONFIG)
       .native({ options: { trustServerCertificate: true } })
@@ -181,7 +181,7 @@ describe.skipIf(!isSet)('[4.1] positional parameters', () => {
   });
 });
 
-describe.skipIf(!isSet)('[4.2] streams', () => {
+describe.skipIf(!isSet)('streams', () => {
   beforeAll(() => {
     config.load({ sources: [envSource()] });
   });
@@ -190,7 +190,7 @@ describe.skipIf(!isSet)('[4.2] streams', () => {
     sqls.$testReset();
   });
 
-  test('[4.2.1] a slow reader gets every row and no error after the last', async () => {
+  test('[sql-t176] a slow reader gets every row and no error after the last', async () => {
     const db = SqlMssql.create()
       .configure(SQL_MSSQL_CONFIG)
       .native({ options: { trustServerCertificate: true } })
@@ -210,13 +210,13 @@ describe.skipIf(!isSet)('[4.2] streams', () => {
   });
 });
 
-describe('[3.2] timeouts', () => {
+describe('timeouts', () => {
   afterEach(() => {
     sqls.$testReset();
     config.$testReset();
   });
 
-  test('[3.2.1] the config gives generous defaults: connect and acquire 10 s, statements 5 min, an idle stream 60 s', () => {
+  test('[sql-t177] the config gives generous defaults: connect and acquire 10 s, statements 5 min, an idle stream 60 s', () => {
     config.load({
       sources: [
         testTool.source(
@@ -234,7 +234,7 @@ describe('[3.2] timeouts', () => {
     assert.equal(given.pool.acquireTimeoutMs, SQL_TIMEOUT_DEFAULTS.acquireMs);
   });
 
-  test('[3.2.2] a pool with no free connection in time is SqlTimeoutError (504), not a database that is down', () => {
+  test('[sql-t178] a pool with no free connection in time is SqlTimeoutError (504), not a database that is down', () => {
     const db = SqlMssql.create().configure(SQL).attach();
     // What mssql makes of tarn's TimeoutError, whose name is Error.
     const busy = new Error(
@@ -243,7 +243,7 @@ describe('[3.2] timeouts', () => {
     assert.ok(db.mapError(busy) instanceof SqlTimeoutError);
   });
 
-  test('[3.2.3] the config bounds stopping a timed-out statement on the server at 5 s (SQL_MSSQL_CANCEL_TIMEOUT_MS)', () => {
+  test('[sql-t179] the config bounds stopping a timed-out statement on the server at 5 s (SQL_MSSQL_CANCEL_TIMEOUT_MS)', () => {
     const base = { SQL_MSSQL_HOST: 'db', SQL_MSSQL_DATABASE: 'x', SQL_MSSQL_USER: 'x' };
     config.load({ sources: [testTool.source(base, 'env')] });
     assert.equal(config.get(SqlMssqlConfig).cancelTimeoutMs, SQL_MSSQL_CANCEL_TIMEOUT_DEFAULT_MS);
@@ -255,7 +255,7 @@ describe('[3.2] timeouts', () => {
     assert.equal(config.get(SqlMssqlConfig).cancelTimeoutMs, 0);
   });
 
-  test("[3.2.4] cancelTimeoutMs is tedious's cancelTimeout of every connection: 5 s by default, 0 for no limit, .native(...) kept without it", async () => {
+  test("[sql-t180] cancelTimeoutMs is tedious's cancelTimeout of every connection: 5 s by default, 0 for no limit, .native(...) kept without it", async () => {
     // No server: the driver awaits connect and keeps the pool it built.
     vi.spyOn(mssql.ConnectionPool.prototype, 'connect').mockResolvedValue(undefined);
     vi.spyOn(mssql.ConnectionPool.prototype, 'close').mockResolvedValue(undefined);
@@ -289,7 +289,7 @@ describe('[3.2] timeouts', () => {
   });
 });
 
-describe.skipIf(!isSet)('[5] MSSQL timeouts and transactions', () => {
+describe.skipIf(!isSet)('MSSQL timeouts and transactions', () => {
   afterEach(() => {
     sqls.$testReset();
   });
@@ -319,8 +319,8 @@ describe.skipIf(!isSet)('[5] MSSQL timeouts and transactions', () => {
     testMatch.same(rows, [{ open: 0 }]);
   };
 
-  describe('[5.1] a transaction whose statement still runs', () => {
-    test('[5.1.1] the work fails while another statement runs: the rollback waits for it, the connection goes back', async () => {
+  describe('a transaction whose statement still runs', () => {
+    test('[sql-t181] the work fails while another statement runs: the rollback waits for it, the connection goes back', async () => {
       const db = await open();
       try {
         const failing = db.transaction(async (tx) => {
@@ -334,7 +334,7 @@ describe.skipIf(!isSet)('[5] MSSQL timeouts and transactions', () => {
       }
     });
 
-    test('[5.1.2] the work ends while a statement runs: the commit fails, the connection goes back', async () => {
+    test('[sql-t182] the work ends while a statement runs: the commit fails, the connection goes back', async () => {
       const db = await open();
       try {
         const left = db.transaction(async (tx) => {
@@ -351,8 +351,8 @@ describe.skipIf(!isSet)('[5] MSSQL timeouts and transactions', () => {
     });
   });
 
-  describe('[5.2] a busy pool', () => {
-    test('[5.2.1] with its only connection held, a statement fails within the acquire timeout', async () => {
+  describe('a busy pool', () => {
+    test('[sql-t183] with its only connection held, a statement fails within the acquire timeout', async () => {
       const db = await open({ pool: { max: 1, acquireTimeoutMs: 200 } });
       try {
         const held = new mssql.Transaction(db.native);
@@ -368,8 +368,8 @@ describe.skipIf(!isSet)('[5] MSSQL timeouts and transactions', () => {
     });
   });
 
-  describe('[5.3] streams', () => {
-    test('[5.3.1] a stream nobody reads gives its connection back after the idle timeout', async () => {
+  describe('streams', () => {
+    test('[sql-t184] a stream nobody reads gives its connection back after the idle timeout', async () => {
       const db = await open({ streamIdleTimeoutMs: 100 });
       try {
         const rows = db
@@ -388,7 +388,7 @@ describe.skipIf(!isSet)('[5] MSSQL timeouts and transactions', () => {
     });
   });
 
-  describe('[5.4] a statement past its timeout', () => {
+  describe('a statement past its timeout', () => {
     /** The requests of other sessions that still run a statement holding `marker`. */
     const runningOf = async (db: SqlMssql, marker: string): Promise<number> => {
       const { rows } = await db.execute<{ n: number }>(
@@ -398,7 +398,7 @@ describe.skipIf(!isSet)('[5] MSSQL timeouts and transactions', () => {
       return rows[0]?.n ?? -1;
     };
 
-    test('[5.4.1] is stopped on the server, alone and in a transaction, and its connection serves again', async () => {
+    test('[sql-t185] is stopped on the server, alone and in a transaction, and its connection serves again', async () => {
       const db = await open({ statementTimeoutMs: 500, pool: { max: 2, acquireTimeoutMs: 3000 } });
       try {
         const marker = `leyyo-cancel-${String(Date.now())}`;
@@ -422,13 +422,13 @@ describe.skipIf(!isSet)('[5] MSSQL timeouts and transactions', () => {
   });
 });
 
-describe('[3.3] settings out of range', () => {
+describe('settings out of range', () => {
   afterEach(() => {
     sqls.$testReset();
     config.$testReset();
   });
 
-  test('[3.3.1] a time outside 0..2147483647 ms, a fraction or a negative count is refused in the options and at the config load', () => {
+  test('[sql-t186] a time outside 0..2147483647 ms, a fraction or a negative count is refused in the options and at the config load', () => {
     for (const options of [
       { statementTimeoutMs: -1 },
       { statementTimeoutMs: 2_147_483_648 },

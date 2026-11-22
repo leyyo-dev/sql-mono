@@ -87,8 +87,8 @@ afterEach(async () => {
   rmSync(appDir, { recursive: true, force: true });
 });
 
-describe('[2.1] migrations', () => {
-  test('[2.1.1] SQL files and steps in code run in one order, by version, and are recorded', async () => {
+describe('migrations', () => {
+  test('[sql-t153] SQL files and steps in code run in one order, by version, and are recorded', async () => {
     const db = await sqlite();
     const v1 =
       "CREATE TABLE orders (id integer PRIMARY KEY, note text);\nINSERT INTO orders VALUES (1, 'a;b');\n";
@@ -148,7 +148,7 @@ describe('[2.1] migrations', () => {
     ]);
   });
 
-  test('[2.1.2] a second run applies nothing', async () => {
+  test('[sql-t154] a second run applies nothing', async () => {
     await sqlite();
     write('migrations/sqlite/main/V1__one.sql', 'CREATE TABLE one (id integer);');
     let runs = 0;
@@ -167,7 +167,7 @@ describe('[2.1] migrations', () => {
     assert.equal(runs, 1);
   });
 
-  test('[2.1.3] a SQL file changed after it ran fails the run, which applies nothing', async () => {
+  test('[sql-t155] a SQL file changed after it ran fails the run, which applies nothing', async () => {
     const db = await sqlite();
     write('migrations/sqlite/main/V1__one.sql', 'CREATE TABLE one (id integer);');
     await sqlMigrate.migrate();
@@ -179,7 +179,7 @@ describe('[2.1] migrations', () => {
     testMatch.same(await tablesOf(db), ['one']);
   });
 
-  test('[2.1.4] a step in the history that no longer exists is a warning', async () => {
+  test('[sql-t156] a step in the history that no longer exists is a warning', async () => {
     await sqlite();
     write('migrations/sqlite/main/V1__one.sql', 'CREATE TABLE one (id integer);');
     await sqlMigrate.migrate();
@@ -199,7 +199,7 @@ describe('[2.1] migrations', () => {
     ]);
   });
 
-  test('[2.1.5] a version given twice is a developer error', async () => {
+  test('[sql-t157] a version given twice is a developer error', async () => {
     await sqlite();
     write('migrations/sqlite/main/V1__one.sql', 'CREATE TABLE one (id integer);');
     migrations.define({
@@ -214,7 +214,7 @@ describe('[2.1] migrations', () => {
     );
   });
 
-  test('[2.1.6] a failing step is not recorded and its DDL is rolled back; the steps before it stay', async () => {
+  test('[sql-t158] a failing step is not recorded and its DDL is rolled back; the steps before it stay', async () => {
     const db = await sqlite();
     write('migrations/sqlite/main/V1__one.sql', 'CREATE TABLE one (id integer);');
     write(
@@ -231,7 +231,7 @@ describe('[2.1] migrations', () => {
     );
   });
 
-  test('[2.1.7] wrong file names and wrong steps in code are developer errors', async () => {
+  test('[sql-t159] wrong file names and wrong steps in code are developer errors', async () => {
     await sqlite();
     write('migrations/sqlite/main/create_orders.sql', 'SELECT 1;');
     assert.equal(
@@ -260,8 +260,8 @@ describe('[2.1] migrations', () => {
   });
 });
 
-describe('[2.2] seeds', () => {
-  test('[2.2.1] the seeds of DEPLOY_ENV run, by version, recorded as seeds', async () => {
+describe('seeds', () => {
+  test('[sql-t160] the seeds of DEPLOY_ENV run, by version, recorded as seeds', async () => {
     const db = await sqlite();
     write('migrations/sqlite/main/V1__roles.sql', 'CREATE TABLE roles (name text PRIMARY KEY);');
     write('seeds/sqlite/main/test/S1__admin.sql', "INSERT INTO roles VALUES ('admin');");
@@ -306,8 +306,8 @@ describe('[2.2] seeds', () => {
   });
 });
 
-describe('[2.3] tasks', () => {
-  test('[2.3.1] sql.migrate and sql.seed run on every attached connection that has steps', async () => {
+describe('tasks', () => {
+  test('[sql-t161] sql.migrate and sql.seed run on every attached connection that has steps', async () => {
     const main = await sqlite();
     const reports = await sqlite('reports');
     await sqlite('empty');
@@ -324,7 +324,7 @@ describe('[2.3] tasks', () => {
     );
   });
 
-  test('[2.3.2] --<tech> [name] picks one connection, `main` without a name', async () => {
+  test('[sql-t162] --<tech> [name] picks one connection, `main` without a name', async () => {
     const main = await sqlite();
     const reports = await sqlite('reports');
     write('migrations/sqlite/main/V1__a.sql', 'CREATE TABLE a (id integer);');
@@ -336,7 +336,7 @@ describe('[2.3] tasks', () => {
     testMatch.same(await tablesOf(main), ['a']);
   });
 
-  test('[2.3.3] a connection that is not attached and other arguments are developer errors', async () => {
+  test('[sql-t163] a connection that is not attached and other arguments are developer errors', async () => {
     await sqlite();
     await sqlite('reports');
     const error = (await testTool.rejectionOf(sqlMigrate.migrate(['--mysql']))) as DeveloperError;
@@ -353,8 +353,8 @@ describe('[2.3] tasks', () => {
   });
 });
 
-describe('[2.4] at start', () => {
-  test('[2.4.1] the hosts run nothing unless SQL_MIGRATE_ON_START and SQL_SEED_ON_START are on', async () => {
+describe('at start', () => {
+  test('[sql-t164] the hosts run nothing unless SQL_MIGRATE_ON_START and SQL_SEED_ON_START are on', async () => {
     const db = await sqlite();
     write('migrations/sqlite/main/V1__a.sql', 'CREATE TABLE a (id integer);');
     write('seeds/sqlite/main/test/S1__a.sql', 'INSERT INTO a VALUES (1);');
@@ -368,7 +368,7 @@ describe('[2.4] at start', () => {
     testMatch.same((await db.execute('SELECT id FROM a')).rows, [{ id: 1 }]);
   });
 
-  test('[2.4.2] at bootstrap the migrations follow SqlHost and the seeds every other hook', async () => {
+  test('[sql-t165] at bootstrap the migrations follow SqlHost and the seeds every other hook', async () => {
     const order: string[] = [];
     @Injectable()
     class LateHost {

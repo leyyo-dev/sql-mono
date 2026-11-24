@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/sql-mssql",
-  "version": "2.0.11",
+  "version": "2.0.12",
   "description": "The Microsoft SQL Server driver of the Leyyo SQL base, on mssql",
   "keywords": [
     "leyyo",
@@ -11,13 +11,13 @@
     "x-be-component",
     "x-mr-child"
   ],
-  "homepage": "https://github.com/leyyonet/sql-mono#readme",
+  "homepage": "https://github.com/leyyo-dev/sql-mono#readme",
   "bugs": {
-    "url": "https://github.com/leyyonet/sql-mono/issues"
+    "url": "https://github.com/leyyo-dev/sql-mono/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/leyyonet/sql-mono.git",
+    "url": "git+https://github.com/leyyo-dev/sql-mono.git",
     "directory": "workspaces/mssql"
   },
   "license": "ISC",

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/sql-kysely",
-  "version": "2.0.13",
+  "version": "2.0.14",
   "description": "Kysely on a SQL connection of the Leyyo SQL base, shared with an attached one when the parameters match",
   "keywords": [
     "leyyo",
@@ -12,13 +12,13 @@
     "x-be-component",
     "x-mr-child"
   ],
-  "homepage": "https://github.com/leyyonet/sql-mono#readme",
+  "homepage": "https://github.com/leyyo-dev/sql-mono#readme",
   "bugs": {
-    "url": "https://github.com/leyyonet/sql-mono/issues"
+    "url": "https://github.com/leyyo-dev/sql-mono/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/leyyonet/sql-mono.git",
+    "url": "git+https://github.com/leyyo-dev/sql-mono.git",
     "directory": "workspaces/kysely"
   },
   "license": "ISC",

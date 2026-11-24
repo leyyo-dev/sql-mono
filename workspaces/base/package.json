@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/sql",
-  "version": "2.0.16",
+  "version": "2.0.17",
   "description": "The SQL base of the Leyyo platform for Node.js: named connections, one execute, one set of errors and the shared driver tests",
   "keywords": [
     "leyyo",
@@ -10,13 +10,13 @@
     "x-be-component",
     "x-mr-child"
   ],
-  "homepage": "https://github.com/leyyonet/sql-mono#readme",
+  "homepage": "https://github.com/leyyo-dev/sql-mono#readme",
   "bugs": {
-    "url": "https://github.com/leyyonet/sql-mono/issues"
+    "url": "https://github.com/leyyo-dev/sql-mono/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/leyyonet/sql-mono.git",
+    "url": "git+https://github.com/leyyo-dev/sql-mono.git",
     "directory": "workspaces/base"
   },
   "license": "ISC",

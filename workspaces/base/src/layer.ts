@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { attachGuard, DeveloperError, type ErrorParams, logger, setupChecks } from '@leyyo/core';
+import { attachGuard, DeveloperError, logger, setupChecks } from '@leyyo/core';
 import type { SqlBase } from './base.ts';
 import { sqls } from './pool.ts';
 import { sqlBuildScope } from './setup.ts';
@@ -146,27 +146,33 @@ class SqlLayerConnectionsImpl implements SqlLayerConnections {
 export const sqlLayerConnections: SqlLayerConnections = new SqlLayerConnectionsImpl();
 
 /**
- * Makes one developer error of a layer from the message and the params the base builds; the layer
- * gives the key as a literal (`err.2.4`): `(message, params) => new DeveloperError('leyyo.sql.knex.not-found', message, params)`.
+ * The developer errors of a virtual layer. The base gives the values; each layer writes its own
+ * key, message, `hint` and `fix` as literals (`err.2.4`, `err.2.11`) in its `src/spec.ts`, so the
+ * error pages of leyyo/site find every key.
  */
-export type SqlLayerErrorOf = (message: string, params: ErrorParams) => DeveloperError;
-
-/** The developer errors of a virtual layer, each with the layer's own key. */
 export interface SqlLayerErrors {
-  /** `.not-found`: no item of the name. */
-  readonly notFound: SqlLayerErrorOf;
+  /** `.not-found`: no item of the name; `known` are the attached names. */
+  readonly notFound: (name: string, known: readonly string[]) => DeveloperError;
   /** `.duplicate-name`: an item of the name is already attached. */
-  readonly duplicateName: SqlLayerErrorOf;
+  readonly duplicateName: (name: string) => DeveloperError;
   /** `.duplicate-type`: a database type of the name is already registered. */
-  readonly duplicateType: SqlLayerErrorOf;
-  /** `.unknown-type`: no database type of the name. */
-  readonly unknownType: SqlLayerErrorOf;
-  /** `.missing-options`: the setup was attached without `.configure(...)`. */
-  readonly missingOptions: SqlLayerErrorOf;
-  /** `.not-resolved`: the connection was asked for before bootstrap. */
-  readonly notResolved: SqlLayerErrorOf;
-  /** `.missing-driver`: the driver of the type could not be loaded. */
-  readonly missingDriver: SqlLayerErrorOf;
+  readonly duplicateType: (type: string) => DeveloperError;
+  /** `.unknown-type`: no database type of the name; `known` are the registered types. */
+  readonly unknownType: (type: string, known: readonly string[]) => DeveloperError;
+  /** `.missing-options`: the setup of the name was attached without `.configure(...)`. */
+  readonly missingOptions: (name: string) => DeveloperError;
+  /** `.not-resolved`: the connection of the item was asked for before bootstrap. */
+  readonly notResolved: (name: string) => DeveloperError;
+  /**
+   * `.missing-driver`: the driver package of the type could not be loaded; `reason` is the
+   * loader's message.
+   */
+  readonly missingDriver: (
+    name: string,
+    type: string,
+    packageName: string,
+    reason: string,
+  ) => DeveloperError;
 }
 
 /** What a virtual layer is called in its messages and logs, and its developer errors. */
@@ -230,13 +236,7 @@ export class SqlLayerPool<T extends SqlLayerItem> {
   get(name = DEFAULT_NAME): T {
     const found = this._items.get(name);
     if (found === undefined) {
-      const { noun, className, errors } = this._spec;
-      const known = [...this._items.keys()];
-      throw errors.notFound(`No ${noun} of this name`, {
-        name,
-        hint: `The pool holds only attached ${noun} items, by name (main without one); setups left without .attach() are attached at bootstrap.`,
-        fix: `Create the setup under this name: ${className}.named('${name}').configure('postgres'), or ask for an attached name (${known.join(', ') || 'none'}); read it after bootstrap.`,
-      });
+      throw this._spec.errors.notFound(name, [...this._items.keys()]);
     }
     return found;
   }
@@ -287,12 +287,7 @@ export class SqlLayerPool<T extends SqlLayerItem> {
   private _add(setup: object, item: T): void {
     this._pending.delete(setup);
     if (this._items.has(item.name)) {
-      const { noun, className, errors } = this._spec;
-      throw errors.duplicateName(`A ${noun} of this name is already attached`, {
-        name: item.name,
-        hint: `Every ${noun} is found by its name; a second one with the same name could not be found again.`,
-        fix: `Create the "${item.name}" setup once, or give the second one another name: ${className}.named('other-name').configure(...).`,
-      });
+      throw this._spec.errors.duplicateName(item.name);
     }
     this._items.set(item.name, item);
   }
@@ -358,12 +353,7 @@ export class SqlLayerTypeRegistry<E extends SqlLayerTypeEntry> {
    */
   register(type: string, entry: E): void {
     if (this._entries.has(type)) {
-      const { noun, registryName, errors } = this._spec;
-      throw errors.duplicateType(`A ${noun} database type of this name is already registered`, {
-        type,
-        hint: `A type name picks one driver for every ${noun} of the process; a second registration would replace the driver silently.`,
-        fix: `Register "${type}" once (a package registers its own type when it is imported), or register yours under another name: ${registryName}.register('my-${type}', { ... }).`,
-      });
+      throw this._spec.errors.duplicateType(type);
     }
     this._entries.set(type, entry);
   }
@@ -440,12 +430,7 @@ export class SqlLayerSetup<
     const { spec, types } = this._parts;
     const entry = types.find(type);
     if (entry === undefined) {
-      throw spec.errors.unknownType(`No ${spec.noun} database type of this name`, {
-        type,
-        known: types.list(),
-        hint: `A ${spec.noun} runs on a registered database type, which names the driver package to load at bootstrap.`,
-        fix: `Use one of the registered types: ${types.list().join(', ')}.\nA type of another package is registered by importing that package first; your own one with ${spec.registryName}.register('${type}', { ... }).`,
-      });
+      throw spec.errors.unknownType(type, types.list());
     }
     this._given = { type, entry, options: options as object | undefined };
     return this;
@@ -473,16 +458,7 @@ export class SqlLayerSetup<
     this._checkAttach();
     const given = this._given;
     if (given === undefined) {
-      const { noun, className } = this._parts.spec;
-      throw this._parts.spec.errors.missingOptions(
-        `A ${noun} setup needs .configure(...) before .attach()`,
-        {
-          name: this._name,
-          method: 'configure',
-          hint: `A ${noun} needs its database type, and the options or the driver config to read.`,
-          fix: `Configure the "${this._name}" setup before it is attached: .configure('postgres') reads SQL_POSTGRES_*; .configure('postgres', { host, database, user, ... }) takes the options.\nOr start with the static form: ${className}.named('${this._name}').configure('postgres').`,
-        },
-      );
+      throw this._parts.spec.errors.missingOptions(this._name);
     }
     this._isUsed = true;
     const item = this._parts.create(this._name, given, this._native);
@@ -557,15 +533,7 @@ export class SqlLayerItemBase<E extends SqlLayerTypeEntry, N> implements SqlLaye
    */
   get database(): SqlBase {
     if (this._database === undefined) {
-      const { noun, poolName, errors } = this._spec;
-      throw errors.notResolved(
-        `The SQL connection of a ${noun} is known once the application starts`,
-        {
-          name: this.name,
-          hint: `The ${noun} loads its driver and opens or shares its SQL connection at bootstrap, after the config is loaded.`,
-          fix: `Use the ${noun} in code that runs after bootstrap (a request handler, a job), not at import or in a constructor: ${poolName}.get('${this.name}').database.`,
-        },
-      );
+      throw this._spec.errors.notResolved(this.name);
     }
     return this._database;
   }
@@ -587,21 +555,16 @@ export class SqlLayerItemBase<E extends SqlLayerTypeEntry, N> implements SqlLaye
     if (this._database !== undefined) {
       return;
     }
-    const { label, noun, errors } = this._spec;
+    const { label, errors } = this._spec;
     let driver;
     try {
       driver = await this.entry.load();
     } catch (e) {
       throw errors.missingDriver(
-        `The ${noun} type ${this.type} needs ${this.entry.packageName}; install it`,
-        {
-          name: this.name,
-          type: this.type,
-          packageName: this.entry.packageName,
-          reason: e instanceof Error ? e.message : String(e),
-          hint: 'The drivers are optional peer dependencies; only the driver of a type in use is installed, and it is loaded at bootstrap.',
-          fix: `npm install ${this.entry.packageName}\nIf it is installed, the reason param says why it did not load.`,
-        },
+        this.name,
+        this.type,
+        this.entry.packageName,
+        e instanceof Error ? e.message : String(e),
       );
     }
     const connection = await sqlLayerConnections.resolve(driver, {

@@ -45,22 +45,27 @@ const transactionalDef = defineMethodInterceptor<TransactionalOptions | undefine
         return sqlTransactionScope.without(database, run);
       case 'mandatory':
       case 'never':
-        if (isOpen !== (propagation === 'mandatory')) {
+        if (propagation === 'mandatory' && !isOpen) {
           throw new DeveloperError(
-            propagation === 'mandatory'
-              ? 'leyyo.sql.transaction-required'
-              : 'leyyo.sql.transaction-refused',
-            propagation === 'mandatory'
-              ? `${where} needs an open transaction of ${database}`
-              : `${where} runs without a transaction of ${database}, and one is open`,
+            'leyyo.sql.transaction-required',
+            `${where} needs an open transaction of ${database}`,
             {
               target: where,
               database,
-              hint: `@Transactional({ propagation: '${propagation}' }) ${propagation === 'mandatory' ? 'joins the caller’s transaction and opens none' : 'refuses to run inside a transaction'}.`,
-              fix:
-                propagation === 'mandatory'
-                  ? `Call ${where} from a method with @Transactional, or give it propagation 'required'.`
-                  : `Call ${where} outside the transaction, or give it propagation 'not-supported'.`,
+              hint: "@Transactional({ propagation: 'mandatory' }) joins the caller’s transaction and opens none.",
+              fix: `Call ${where} from a method with @Transactional, or give it propagation 'required'.`,
+            },
+          );
+        }
+        if (propagation === 'never' && isOpen) {
+          throw new DeveloperError(
+            'leyyo.sql.transaction-refused',
+            `${where} runs without a transaction of ${database}, and one is open`,
+            {
+              target: where,
+              database,
+              hint: "@Transactional({ propagation: 'never' }) refuses to run inside a transaction.",
+              fix: `Call ${where} outside the transaction, or give it propagation 'not-supported'.`,
             },
           );
         }

@@ -872,9 +872,10 @@ export abstract class SqlBase<
   }
 
   /**
-   * The developer error of transaction options the database has not.
+   * The developer error of transaction options the database has not: `what` names the option,
+   * `advice` says what the code does instead (it ends the `fix` param).
    */
-  protected unsupported(what: string, fix: string): DeveloperError {
+  protected unsupported(what: string, advice: string): DeveloperError {
     return new DeveloperError(
       'leyyo.sql.unsupported-transaction',
       `${this.tech} (${this.name}) has no ${what}`,
@@ -882,7 +883,7 @@ export abstract class SqlBase<
         database: this.name,
         tech: this.tech,
         hint: 'A transaction option the database has not would be ignored, so the transaction would not be what the code asks for.',
-        fix,
+        fix: `Change the call so ${this.tech} can run it as asked: ${advice}`,
       },
     );
   }

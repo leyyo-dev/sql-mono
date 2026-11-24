@@ -43,7 +43,6 @@ export {
   type SqlLayerConnection,
   type SqlLayerConnectionRequest,
   type SqlLayerDriver,
-  type SqlLayerErrorOf,
   type SqlLayerErrors,
   type SqlLayerGiven,
   type SqlLayerItem,

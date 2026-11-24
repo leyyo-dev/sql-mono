@@ -181,4 +181,27 @@ describe('closing', () => {
       logger.$testReset();
     }
   });
+
+  test('[sql-t279] the HookCall of the lifecycle gives the close its budget, never NaN', async () => {
+    config.load({ sources: [testTool.source()] });
+    const stuck = FakeDatabase.create('stuck').configure({ file: ':memory:' }).attach();
+    FakeDatabase.create('other').configure({ file: ':memory:' }).attach();
+    const host = new SqlHost();
+    await host.connect();
+    stuck.shutGate = new Promise(() => undefined);
+    const lines = logger.$testCapture();
+    try {
+      const startedAt = Date.now();
+      await host.close({ stage: 'shutdown', signal: new AbortController().signal, timeoutMs: 50 });
+      assert.ok(Date.now() - startedAt < 1000);
+      testMatch.same(
+        lines
+          .filter((l) => l.message.startsWith('A SQL connection did not close in time'))
+          .map((l) => l.fields),
+        [{ database: 'stuck', timeoutMs: 50 }],
+      );
+    } finally {
+      logger.$testReset();
+    }
+  });
 });

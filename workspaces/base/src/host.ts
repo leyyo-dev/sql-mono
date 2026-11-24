@@ -6,6 +6,7 @@ import {
   healthChecks,
   OnBootstrap,
   OnShutdown,
+  type HookCall,
 } from '@leyyo/core';
 import { SqlUnavailableError } from './errors/sql-unavailable.error.ts';
 import { sqls } from './pool.ts';
@@ -52,7 +53,16 @@ export class SqlHost {
    * warning and goes on closing in the background; a later failure of it is logged too.
    */
   @OnShutdown()
-  async close(timeoutMs: number = SQL_TIMEOUT_DEFAULTS.closeMs): Promise<void> {
+  async close(limit?: number | HookCall): Promise<void> {
+    // The lifecycle calls a hook with its HookCall: the budget is the default, cut to the time the
+    // hook has left; a direct call may give the budget itself.
+    const timeoutMs =
+      typeof limit === 'number'
+        ? limit
+        : Math.min(
+            SQL_TIMEOUT_DEFAULTS.closeMs,
+            limit === undefined || !(limit.timeoutMs > 0) ? Infinity : limit.timeoutMs,
+          );
     connections.stop('sql');
     const list = sqls.list();
     const results = await Promise.allSettled(list.map((d) => this._closeWithin(d, timeoutMs)));

@@ -106,6 +106,26 @@ describe('setup', () => {
       'leyyo.sql.invalid-name',
     );
   });
+
+  test('[sql-t280] a setup whose attach failed reports its own error at the start, and names its driver', () => {
+    assert.equal(
+      testTool.codeOf(() => FakeDatabase.create('Main').configure(FILE).attach()),
+      'leyyo.sql.invalid-name',
+    );
+    // Not `leyyo.core.setup.attached`: the failed build left the setup open.
+    assert.equal(
+      testTool.codeOf(() => {
+        sqls.$leyyo.verify();
+      }),
+      'leyyo.sql.invalid-name',
+    );
+    sqls.$testReset();
+    // The example of the fix names the driver of the config (`FakeConfig` -> `Fake`).
+    const repeated = testTool.errorOf(() =>
+      FakeDatabase.create('one').configure(FAKE_CONFIG).configure(FILE),
+    );
+    assert.match(String((repeated as DeveloperError).params['fix']), /Fake\.named\('other-name'\)/);
+  });
 });
 
 describe('host', () => {

@@ -207,7 +207,7 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
     setupChecks.once(this._given, 'configure', {
       area: 'sql',
       name: this._name,
-      className: 'SqlPostgres',
+      className: this._className,
     });
     this._given = { value };
     return this;
@@ -224,7 +224,7 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
     setupChecks.once(this._native, 'native', {
       area: 'sql',
       name: this._name,
-      className: 'SqlPostgres',
+      className: this._className,
     });
     this._native = { value: options };
     return this;
@@ -241,7 +241,7 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
     setupChecks.once(this._isOptional ? true : undefined, 'optional', {
       area: 'sql',
       name: this._name,
-      className: 'SqlPostgres',
+      className: this._className,
     });
     this._isOptional = true;
     connections.markOptional('sql', this._name);
@@ -306,11 +306,10 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
           name: this._name,
           method: 'configure',
           hint: 'A connection is built from its settings: the options themselves or the config section read at bootstrap.',
-          fix: `Configure the "${this._name}" setup before it is attached: .configure({ host, database, user, ... }) or .configure(SQL_POSTGRES_CONFIG) (the FQN of the driver's config).\nOr start with the static form: SqlPostgres.named('${this._name}').configure(...).`,
+          fix: `Configure the "${this._name}" setup before it is attached: .configure({ host, database, user, ... }) or .configure(${setupChecks.configTokenOf(this._className)}) (the FQN of the driver's config).\nOr start with the static form: ${this._className}.named('${this._name}').configure(...).`,
         },
       );
     }
-    this._isUsed = true;
     const database = this._create(
       this._settingsOf(this._given.value),
       this._name,
@@ -319,6 +318,9 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
     if (this._hooks !== undefined) {
       database.$leyyo.setHooks(this._hooks);
     }
+    // Used only once built: a build that fails leaves the setup open, so the start reports
+    // the real error, not `leyyo.core.setup.attached`.
+    this._isUsed = true;
     return database;
   }
 
@@ -327,7 +329,12 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
     return sourceSettings.of(value, this._own, { area: 'sql', name: this._name }, SQL_DEFAULT_NAME);
   }
 
+  /** The driver class this setup builds, for the examples of its errors (`SqlPostgres` without a config). */
+  private get _className(): string {
+    return setupChecks.classOf(this._own, 'SqlPostgres');
+  }
+
   private _assertOpen(): void {
-    setupChecks.open(this._isUsed, { area: 'sql', name: this._name, className: 'SqlPostgres' });
+    setupChecks.open(this._isUsed, { area: 'sql', name: this._name, className: this._className });
   }
 }

@@ -329,9 +329,9 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
     return sourceSettings.of(value, this._own, { area: 'sql', name: this._name }, SQL_DEFAULT_NAME);
   }
 
-  /** The driver class this setup builds, for the examples of its errors (`SqlPostgres` without a config). */
+  /** The driver class this setup builds, for the examples of its errors (`Sql<Driver>` without a config, so a memory or third-party driver is never named after another one). */
   private get _className(): string {
-    return setupChecks.classOf(this._own, 'SqlPostgres');
+    return setupChecks.classOf(this._own, 'Sql<Driver>');
   }
 
   private _assertOpen(): void {

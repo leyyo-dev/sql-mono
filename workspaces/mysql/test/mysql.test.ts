@@ -27,7 +27,7 @@ import {
   sqls,
   type SqlServerOptions,
 } from '@leyyo/sql';
-import { sqlSuite } from '@leyyo/sql/testing';
+import { sqlSuite } from '@leyyo/sql/testing/suite';
 import {
   mysql,
   SQL_MYSQL_KILL_TIMEOUT_DEFAULT_MS,

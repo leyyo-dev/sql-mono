@@ -24,7 +24,7 @@ import {
   sqls,
   type SqlServerOptions,
 } from '@leyyo/sql';
-import { sqlSuite } from '@leyyo/sql/testing';
+import { sqlSuite } from '@leyyo/sql/testing/suite';
 import { SqlPostgres, SqlPostgresConfig } from '@leyyo/sql-postgres';
 import type { PoolClient } from 'pg';
 

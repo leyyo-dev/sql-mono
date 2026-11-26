@@ -20,11 +20,13 @@ Out of scope, for good or for now:
 - **ORMs and repositories.** Not here. Knex is offered as a package on top of a connection
   (section 12), never inside a driver; migrations and seeds likewise (`@leyyo/sql-migrate`,
   section 13).
-- **Transactions, streams, batches.** The application uses `native` (see `todo.md`).
-- **Metrics, health endpoints, ping loops.**
 
-Only relational databases. Wide-column and key-value stores (DynamoDB, Cassandra, Bigtable, ...)
-are planned in leyyo/document-mono.
+Out of the first scope and built since (see the README of `@leyyo/sql`): transactions
+(`transaction`, the work of a connection inside it), `stream` and `batch`, the metrics of the
+statements and the health check `sql-<name>` of every connection.
+
+Only relational databases. Key-value and document stores (DynamoDB, ...) are in
+leyyo/document-mono, wide-column stores (Cassandra, Bigtable, HBase) in leyyo/widecolumn-mono.
 
 ## 2. Not providers
 

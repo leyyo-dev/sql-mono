@@ -14,6 +14,7 @@ import {
 import { SQL_DEFAULT_NAME, type SqlBase, type SqlSettings, type SqlUniques } from './base.ts';
 import type { SqlHook } from './hooks.ts';
 import { sqls } from './pool.ts';
+import type { SqlConnectionScope } from './sql-connection-scope.ts';
 
 // The pool with the methods the package uses itself.
 
@@ -64,6 +65,12 @@ export interface SqlServerOptions {
   readonly streamIdleTimeoutMs?: number | undefined;
   /** Whether the connection is encrypted; the details go to the driver's `.native(...)`. */
   readonly ssl?: boolean | undefined;
+  /**
+   * How long the client lives: `process` (default), opened at bootstrap and shared until
+   * shutdown; `request`, one per request, only on a driver that runs so (an edge driver), else a
+   * developer error (`leyyo.sql.unsupported-scope`).
+   */
+  readonly connectionScope?: SqlConnectionScope | undefined;
 }
 
 /** The options of a database in a file. */
@@ -84,6 +91,12 @@ export interface SqlFileOptions {
    * (`SQL_TIMEOUT_DEFAULTS.streamIdleMs`), `0` turns it off.
    */
   readonly streamIdleTimeoutMs?: number | undefined;
+  /**
+   * How long the client lives: `process` (default), opened at bootstrap and shared until
+   * shutdown; `request`, one per request, only on a driver that runs so (an edge driver), else a
+   * developer error (`leyyo.sql.unsupported-scope`).
+   */
+  readonly connectionScope?: SqlConnectionScope | undefined;
 }
 
 /**

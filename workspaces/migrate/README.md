@@ -136,6 +136,48 @@ seeds.define({
 });
 ```
 
+### Ids the database makes
+
+A table whose ids the database makes (`AUTO_INCREMENT`, `SERIAL`, `IDENTITY`, a sequence) gives
+other ids on every database a seed runs on, so a seed never writes them and never relies on them:
+
+- A seed upserts by a natural key (a `code`, a `slug`, an e-mail address), never by the id, so a
+  second run or a seed after hand-made rows changes nothing twice: `ON CONFLICT (code) DO UPDATE`
+  on PostgreSQL and SQLite, `ON DUPLICATE KEY UPDATE` on MySQL, `MERGE` on SQL Server and Oracle.
+  The natural key has a unique constraint.
+- A row that refers to another table's row finds its id by a subquery on that row's natural key,
+  never by a number written in the seed:
+
+  ```sql
+  INSERT INTO cities (code, name, country_id)
+  VALUES ('ist', 'Istanbul', (SELECT id FROM countries WHERE code = 'TR'))
+  ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name, country_id = EXCLUDED.country_id;
+  ```
+
+- A seed in code may take the id the database made for the next row: as a row of the statement
+  where the database gives one (`RETURNING id` on PostgreSQL and SQLite 3.35+, `OUTPUT INSERTED.id`
+  on SQL Server), else by reading the row back by its natural key (MySQL, Oracle):
+
+  ```ts
+  seeds.define({
+    connection: 'main',
+    environments: ['development'],
+    version: 2,
+    name: 'demo-cities',
+    run: async (db) => {
+      const { rows } = await db.execute<{ id: number }>(
+        `INSERT INTO countries (code, name) VALUES ('TR', 'Türkiye')
+         ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name RETURNING id`,
+      );
+      await db.execute(
+        `INSERT INTO cities (code, name, country_id) VALUES ('ist', 'Istanbul', $1)
+         ON CONFLICT (code) DO UPDATE SET country_id = EXCLUDED.country_id`,
+        [rows[0]?.id],
+      );
+    },
+  });
+  ```
+
 ## Running
 
 | How                       | What                                                                       |

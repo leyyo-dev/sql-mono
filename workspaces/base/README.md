@@ -79,6 +79,7 @@ after `.attach()`.
 | `stream(sql, params?)`                      | the rows of a select as they come (`for await`)                             |
 | `batch(sql, paramSets)`                     | one statement for many parameter sets, all or none; `{ affected }`          |
 | `native`                                    | the library's client (a pool), once the connection is open                  |
+| `connectionScope`                           | `process` or `request`: how long the client lives (see below)               |
 | `mapError(e, op?)`                          | turns an error of `native` into the classes below                           |
 | `sqls.get(name?)`, `sqls.get(Class, name?)` | the connection of a name (`main` without one), typed by its class           |
 
@@ -90,6 +91,17 @@ row is there already), `SqlIntegrityError` (422: a foreign key, check or not-nul
 `SqlDeadlockError` (409), `SqlAuthenticationError` (500: refused credentials or rights, a problem of the setup),
 `SqlRaisedError` (the database's own message), `SqlQueryError` and `SqlDatabaseError` for anything
 else. The original error is the cause.
+
+### Connection scope
+
+`connectionScope` of the options (`SqlConnectionScope`) says how long the client lives:
+`process` (the default) opens it at bootstrap and shares it with every call until shutdown, so
+`native` is one object for the process. `request` is for runtimes that forbid reusing a socket
+across requests (Cloudflare Workers): one client per request, so `native` belongs to the request
+that reads it and is never kept in a field or across requests. The drivers of this repository run
+on Node.js pools and take `process` only; `request` on them is a developer error at attach
+(`leyyo.sql.unsupported-scope`). A driver that runs per request (an edge driver) adds it to its
+`connectionScopes`.
 
 ### A taken unique value as the error of its field
 
@@ -151,8 +163,9 @@ await db.batch('INSERT INTO tags (id, name) VALUES ($1, $2)', tags.map((t) => [t
   read-only transaction). Oracle runs the next stronger level it has, SQLite always serializable.
   `retries` runs the whole work again after a `SqlDeadlockError` (a deadlock, a serialization
   failure), waiting 50, 100, 200... ms (at most 1 s, each spread by ±20 %, through `retryTool` of
-  `@leyyo/util-retry`); the work then does nothing but its statements. `signal` of the options ends
-  the waits: the last `SqlDeadlockError` is thrown.
+  `@leyyo/util-retry`); the work then does nothing but its statements. Without it the work runs
+  once, on every driver, also those of leyyo/newsql-mono. `signal` of the options ends the waits:
+  the last `SqlDeadlockError` is thrown.
 - `stream` reads rows as they come where the library can (a server-side cursor on PostgreSQL,
   row streams on MySQL, SQL Server and Oracle, `iterate` on SQLite); breaking off the loop ends
   the statement. In a transaction `tx.stream` reads through the transaction's connection
@@ -231,6 +244,36 @@ is not measured, and the SQL text never becomes a label.
 The package never depends on `@leyyo/app-infra`: when the application imports it, it plugs
 itself into these contracts, runs the checks and serves the metrics; without it nothing is checked
 or measured. A test plugs the recorder of `testTool.infra()` (`@leyyo/core/testing`) instead.
+
+## Statement log
+
+Every statement a connection sends is written as a `debug` line of the logger
+`leyyo.sql.SqlStatements`, named `sql statement`, with its duration (`durationMs`) and these
+fields:
+
+| Field              | Value                                                                   |
+| ------------------ | ----------------------------------------------------------------------- |
+| `database`         | the name of the connection (`main`)                                     |
+| `tech`             | the driver (`postgres`)                                                 |
+| `op`               | `execute`, `stream` or `batch`                                          |
+| `isInTransaction`  | whether it ran in a transaction (`transaction(...)`, `@Transactional`)  |
+| `sql`              | the text, as it was sent                                                |
+| `params`           | the parameters of `execute` and `stream`; never those of a `batch`      |
+| `sets`             | the number of parameter sets of a `batch`                               |
+| `result`           | `ok` or `error`                                                         |
+| `rows`, `affected` | the rows given back (of a stream: read) and changed, when it ended `ok` |
+| `error`            | the class of the error, when it ended `error`; never its message        |
+
+It is off unless `debug` is on for that logger: `LOG_LEVEL=debug`, or only the statements with
+`LOG_LEVELS_RULES=leyyo.sql.SqlStatements=debug` of `@leyyo/log-levels` (leyyo/log-mono). While it
+is off, nothing is built for it. The parameters are masked by the logger like every field: a named
+parameter by the PII keys (`@email`, `@password`), any value by the known personal data and its
+shape (an e-mail address, a phone number). `ping` writes no line. The statements a virtual layer
+sends on the pool itself (`@leyyo/sql-knex`, `@leyyo/sql-kysely`) are logged by its library
+(knex's `query` event, Kysely's `log`).
+
+Hooks never carry statements: they tell what a connection is, not what it does (`docs/hooks.md`
+of leyyo/common-mono, "Metadata, never measurements").
 
 ## Hooks
 
@@ -354,14 +397,16 @@ The codes of the `DeveloperError`s the package throws: a mistake in the code or 
 | `leyyo.sql.transaction-refused`     | A method of propagation never ran inside a transaction      |
 | `leyyo.sql.transaction-required`    | A method of propagation mandatory ran without a transaction |
 | `leyyo.sql.transactional-not-async` | @Transactional is on a method that returns no promise       |
+| `leyyo.sql.unsupported-scope`       | The driver does not run with this connection scope          |
 | `leyyo.sql.unsupported-transaction` | The database has no such transaction option                 |
 | `leyyo.sql.wrong-class`             | The SQL connection of this name is of another class         |
 
 ## Literals
 
-| Literal          | Values                                                                        |
-| ---------------- | ----------------------------------------------------------------------------- |
-| `SqlIsolation`   | `read-uncommitted`, `read-committed`, `repeatable-read`, `serializable`       |
-| `SqlPropagation` | `required`, `requires-new`, `supports`, `mandatory`, `never`, `not-supported` |
+| Literal              | Values                                                                        |
+| -------------------- | ----------------------------------------------------------------------------- |
+| `SqlConnectionScope` | `process`, `request`                                                          |
+| `SqlIsolation`       | `read-uncommitted`, `read-committed`, `repeatable-read`, `serializable`       |
+| `SqlPropagation`     | `required`, `requires-new`, `supports`, `mandatory`, `never`, `not-supported` |
 
 <!-- lists:end -->

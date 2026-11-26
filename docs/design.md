@@ -108,6 +108,7 @@ interface SqlServerOptions {
   statementTimeoutMs?: number; // 5 min
   streamIdleTimeoutMs?: number; // 60 s
   ssl?: boolean; // the details go to `.native(...)`
+  connectionScope?: 'process' | 'request'; // 'process'; also on SqlFileOptions
 }
 
 interface SqlFileOptions {
@@ -128,6 +129,15 @@ interface SqlFileOptions {
   `connectString` instead, and then `host` and `database` are not required.
 - MSSQL's named instance (`instanceName`) and `trustServerCertificate` go to `.native(...)`;
   `ssl` sets `options.encrypt`.
+- `connectionScope` (`docs/edge.md` E9 of leyyo/common-mono, sql-22, 2026-11-27) reserves the
+  shape of a client per request for edge runtimes before 1.0, so an edge driver is added later
+  without a breaking change. `process` is what every driver does today; a driver lists the scopes
+  it runs in `connectionScopes` (a getter, as it is asked while the connection is built), and a
+  scope it does not run is `leyyo.sql.unsupported-scope` at attach (options) or at the load
+  (config), never ignored. It is an option given in code: no driver config reads it from the
+  environment, since it follows the runtime, not the deployment. Opening and closing a client per
+  request waits for an edge driver (sql-24), connecting on the first call (sql-23) and work after
+  the answer of core (common-212).
 - Oracle runs in oracledb's thin mode, with nothing to install. `libDir` switches it to thick mode
   on Oracle Instant Client, which servers before 12.1 and some features need; the other options of
   `initOracleClient` go to `.native({ client })`. The mode belongs to the process: once one
@@ -413,3 +423,18 @@ IMMEDIATE`). Not a general lock API (none is needed elsewhere, 2026-11-15).
   and every connection are up, at the end of bootstrap, before anything serves; the package never
   depends on entity-mono.
 - **Factories** of test records live in leyyo/test-mono (`defineFactory`), not here.
+
+## 14. The statement log (decided 2026-11-27, sql-281)
+
+- What a connection sends is seen in a `debug` line per statement, of the logger
+  `leyyo.sql.SqlStatements` (`src/statement-log.ts`): the connection, the text, the parameters, how
+  it ended, the rows and the duration. A statement hook beside `opened` and `closed` was weighed and
+  left out: hooks carry metadata, never measurements or values of the work (`docs/hooks.md` of
+  leyyo/common-mono), and a line per statement is what a log is for.
+- One copy: the base writes the line where it counts the statement for `sqlMetrics` (`_ended` of
+  `SqlBase`), so every driver, NewSQL ones too, logs without code of its own. The parameters are
+  masked by the logger (the PII keys, the known personal data), never by the package.
+- Cheap when nobody reads it: the level of the logger is asked once per statement, and nothing is
+  built while it is off. A level per logger (`LOG_LEVELS_RULES`) turns on only these lines.
+- A `batch` writes the number of its sets, never their values; an error writes its class, never
+  its message, which may hold values.

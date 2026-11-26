@@ -73,8 +73,14 @@ class ReportService {
 - Connections open at bootstrap and close at shutdown, with a bounded close (8 s) that never holds
   the process.
 - The driver is the only package that installs its library, so one copy runs per process.
+- `connectionScope` (`process`, `request`) is in the options already, so a driver that opens a
+  client per request on an edge runtime comes later without changing the API.
 
 **sql-u13**
+
+**sql-d302** sql-t299 — `connectionScope: 'request'` on a Node.js driver: refused at attach, never ignored.
+
+**sql-e303** sql-t300 — A driver that lists `request` in its `connectionScopes` runs per request.
 
 ## Statements in the database's own dialect, the client for the rest (2026-11-01)
 
@@ -314,6 +320,41 @@ try {
   checked by the shared suite.
 
 **sql-u291** sql-t283, sql-t284, sql-t285, sql-t286, sql-t287, sql-t288, sql-t289
+
+## Seeing the statements a connection sends (2026-11-27)
+
+**Situation.** A repository, an entity layer or a migration builds its SQL for the developer. When
+a list comes back empty or a write is slow, the developer wants to see the statement that went
+out, with its parameters and how long it took, without patching the driver and without writing
+the password or the e-mail address of a user into the log.
+
+**In NestJS.** TypeORM has `logging: ['query']` and a custom `Logger` class; Prisma has
+`log: ['query']` events; with raw drivers teams wrap `pg.Client.prototype.query` by hand. The
+parameters are written as they are, so personal data reaches the log unless someone masks it.
+
+**What Leyyo offers.** Every statement of every driver is a `debug` line of the logger
+`leyyo.sql.SqlStatements`: the connection, the text, the parameters, whether it ran in a
+transaction, the rows, the result and the duration. It is turned on by its level,
+`LOG_LEVELS_RULES=leyyo.sql.SqlStatements=debug`; while it is
+off, nothing is built. The parameters go through the logger's masking like every field.
+
+```dotenv
+LOG_LEVELS_RULES=leyyo.sql.SqlStatements=debug
+```
+
+**What it brings.**
+
+- One switch for every driver (and the entity layer on top), no wrapper around the library.
+- Named parameters masked by the PII keys (`@password`, `@email`), any value by the known
+  personal data and its shape.
+- A failed statement names its error class, never its message; a batch names how many sets it
+  sent, never their values.
+
+**sql-u296** sql-t292, sql-t293
+
+**sql-e297** sql-t294 — A failed statement writes its error class only: the message may hold a value.
+
+**sql-e298** sql-t295 — A stream writes the rows read, a batch the number of its sets, a transaction marks its statements.
 
 ## At parity with NestJS
 

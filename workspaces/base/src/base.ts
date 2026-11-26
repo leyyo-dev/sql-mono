@@ -19,10 +19,12 @@ import { SqlTimeoutError } from './errors/sql-timeout.error.ts';
 import { SqlUnavailableError } from './errors/sql-unavailable.error.ts';
 import { SQL_TIMEOUT_DEFAULTS } from './timeouts.ts';
 import { sqlLimits } from './limits.ts';
+import type { SqlConnectionScope } from './sql-connection-scope.ts';
 import type { SqlIsolation } from './sql-isolation.ts';
 import { sqlTransactionScope } from './sql-transaction-scope.ts';
 import { sqlHooks, type SqlHook } from './hooks.ts';
-import { sqlMetrics, type SqlQueryResult } from './metrics.ts';
+import { sqlMetrics } from './metrics.ts';
+import { sqlStatementLog, type SqlStatement } from './statement-log.ts';
 
 /**
  * The isolation levels as the SQL standard writes them (`SET TRANSACTION ISOLATION LEVEL ...`);
@@ -91,9 +93,9 @@ export interface SqlTransactionOptions {
   readonly isReadOnly?: boolean;
   /**
    * How many times the whole work runs again when the database aborts it for a conflict with
-   * another transaction (`SqlDeadlockError`: a deadlock, a serialization failure); the driver's
-   * default without it (`0`; the distributed databases of leyyo/newsql-mono set their own). The
-   * work must then do no more than its statements, since it may run more than once.
+   * another transaction (`SqlDeadlockError`: a deadlock, a serialization failure); `0` without it,
+   * for every driver, also those of the distributed databases of leyyo/newsql-mono. The work must
+   * then do no more than its statements, since it may run more than once.
    */
   readonly retries?: number;
   /**
@@ -129,6 +131,21 @@ export interface SqlNativeTransaction {
   commit(): Promise<void>;
   rollback(): Promise<void>;
 }
+
+/**
+ * How a statement ended, for `_ended`: the answer (its rows or the rows a stream read, the rows it
+ * changed), or what it failed with; `sets` for a batch.
+ */
+type SqlStatementEnd =
+  | {
+      readonly rows?: readonly unknown[] | number;
+      readonly affected?: number;
+      readonly sets?: number;
+    }
+  | { readonly error: unknown; readonly sets?: number };
+
+/** The scopes of a driver that opens one client for the process. */
+const PROCESS_SCOPE: readonly SqlConnectionScope[] = Object.freeze(['process']);
 
 const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 
@@ -249,6 +266,7 @@ export abstract class SqlBase<
     // Options given in code are checked at attach; a config section checks itself at its load.
     if ('options' in settings) {
       sqlLimits.check(settings.options);
+      this._checkScope(settings.options);
     }
   }
 
@@ -277,6 +295,9 @@ export abstract class SqlBase<
 
   /**
    * The client of the driver's library (a pool, a database handle), for what Leyyo does not offer.
+   * With `connectionScope` `process` it is one object for the process; with `request` it may be
+   * the client of the current request only: read it where it is used, never keep it in a field or
+   * across requests (Workers refuse a socket of another request).
    * @throws {DeveloperError} `leyyo.sql.not-open` before the connection is open.
    */
   get native(): N {
@@ -292,6 +313,25 @@ export abstract class SqlBase<
       );
     }
     return this._native;
+  }
+
+  /**
+   * How long the client of the connection lives: `process` (default), one client opened at
+   * bootstrap and shared by every call until shutdown, so `native` is the same object for every
+   * call; `request`, one client per request (an edge driver), so `native` belongs to the request
+   * that reads it and is never kept beyond it. Read from the options, so after the config is
+   * loaded for a config section.
+   */
+  get connectionScope(): SqlConnectionScope {
+    return this._scopeOf(this._options());
+  }
+
+  /**
+   * The connection scopes the driver runs: `process` only; a driver that opens a client per
+   * request adds `request`. Asked while the connection is built, so a getter, never a field.
+   */
+  protected get connectionScopes(): readonly SqlConnectionScope[] {
+    return PROCESS_SCOPE;
   }
 
   /** Whether the connection is open. */
@@ -391,13 +431,13 @@ export abstract class SqlBase<
       return open.execute<R>(sql, params);
     }
     const startedAt = performance.now();
-    let result: SqlQueryResult = 'error';
     try {
       const answer = await this._execute<R>(sql, params, true);
-      result = 'ok';
+      this._ended(startedAt, 'execute', false, sql, params, answer);
       return answer;
-    } finally {
-      sqlMetrics.executed(this.name, result, (performance.now() - startedAt) / 1000);
+    } catch (e) {
+      this._ended(startedAt, 'execute', false, sql, params, { error: e });
+      throw e;
     }
   }
 
@@ -416,6 +456,8 @@ export abstract class SqlBase<
     yield* this._mapped(
       this._idleBounded(this.streamRows<R>(native, sql, params), idleMs),
       'stream',
+      sql,
+      params,
     );
   }
 
@@ -575,8 +617,10 @@ export abstract class SqlBase<
   }
 
   /**
-   * How many times a transaction runs again after a conflict when its options say nothing; `0`, a
-   * driver of a distributed database sets more.
+   * How many times a transaction runs again after a conflict when its options say nothing: `0`. No
+   * driver changes it, those of leyyo/newsql-mono neither: a run again repeats the side effects of
+   * the work, so only the caller, who knows the work, asks for it with `retries`. A driver may
+   * still override it.
    */
   protected readonly transactionRetries: number = 0;
 
@@ -619,15 +663,14 @@ export abstract class SqlBase<
     const execute = async <R>(sql: string, params?: SqlParams): Promise<SqlResult<R>> => {
       assertOpen();
       const startedAt = performance.now();
-      let result: SqlQueryResult = 'error';
       try {
         const answer = await tx.run<R>(sql, params);
-        result = 'ok';
+        this._ended(startedAt, 'execute', true, sql, params, answer);
         return answer;
       } catch (e) {
-        throw this.mapError(e, 'transaction');
-      } finally {
-        sqlMetrics.executed(this.name, result, (performance.now() - startedAt) / 1000);
+        const error = this.mapError(e, 'transaction');
+        this._ended(startedAt, 'execute', true, sql, params, { error });
+        throw error;
       }
     };
     const facade: SqlTransaction = {
@@ -636,25 +679,13 @@ export abstract class SqlBase<
         assertOpen();
         return tx.stream === undefined
           ? this._rowsOf(execute<R>(sql, params))
-          : this._mapped(tx.stream<R>(sql, params), 'transaction');
+          : this._mapped(tx.stream<R>(sql, params), 'transaction', sql, params);
       },
       batch: (sql, paramSets) => {
         assertOpen();
-        // One statement for the metrics, whether the driver sends it at once or one set at a time.
-        return this._measured(async () => {
-          try {
-            if (tx.batch !== undefined) {
-              return { affected: await tx.batch(sql, paramSets) };
-            }
-            let affected = 0;
-            for (const params of paramSets) {
-              affected += (await tx.run(sql, params)).affected;
-            }
-            return { affected };
-          } catch (e) {
-            throw this.mapError(e, 'transaction');
-          }
-        });
+        // One statement for the metrics and the log, whether the driver sends it at once or one
+        // set at a time.
+        return this._batched(tx, sql, paramSets);
       },
     };
     let result: T;
@@ -693,35 +724,106 @@ export abstract class SqlBase<
   }
 
   /**
-   * The rows of a driver's stream, its errors mapped.
+   * The rows of a driver's stream, its errors mapped (`op` names the call in them).
    * @yields {R} Each row as it comes.
    */
-  private async *_mapped<R>(rows: AsyncIterable<R>, op: string): AsyncGenerator<R> {
+  private async *_mapped<R>(
+    rows: AsyncIterable<R>,
+    op: 'stream' | 'transaction',
+    sql: string,
+    params: SqlParams | undefined,
+  ): AsyncGenerator<R> {
     // Measured as one statement, until its last row is read (or the reader stops).
     const startedAt = performance.now();
+    let read = 0;
     // A reader that stops early ends the stream; only an error of the stream fails it.
-    let result: SqlQueryResult = 'ok';
+    let error: BaseError | undefined;
     try {
-      yield* rows;
+      for await (const row of rows) {
+        read += 1;
+        yield row;
+      }
     } catch (e) {
-      result = 'error';
-      throw this.mapError(e, op);
+      error = this.mapError(e, op);
+      throw error;
     } finally {
-      sqlMetrics.executed(this.name, result, (performance.now() - startedAt) / 1000);
+      this._ended(
+        startedAt,
+        'stream',
+        op === 'transaction',
+        sql,
+        params,
+        error === undefined ? { rows: read } : { error },
+      );
     }
   }
 
-  /** Runs `work` measured as one statement. */
-  private async _measured<T>(work: () => Promise<T>): Promise<T> {
+  /** A `batch` of a transaction, measured and logged as one statement. */
+  private async _batched(
+    tx: SqlNativeTransaction,
+    sql: string,
+    paramSets: readonly SqlParams[],
+  ): Promise<{ readonly affected: number }> {
     const startedAt = performance.now();
-    let result: SqlQueryResult = 'error';
+    const sets = paramSets.length;
+    let affected = 0;
     try {
-      const answer = await work();
-      result = 'ok';
-      return answer;
-    } finally {
-      sqlMetrics.executed(this.name, result, (performance.now() - startedAt) / 1000);
+      if (tx.batch !== undefined) {
+        affected = await tx.batch(sql, paramSets);
+      } else {
+        for (const params of paramSets) {
+          affected += (await tx.run(sql, params)).affected;
+        }
+      }
+    } catch (e) {
+      const error = this.mapError(e, 'transaction');
+      this._ended(startedAt, 'batch', true, sql, undefined, { error, sets });
+      throw error;
     }
+    this._ended(startedAt, 'batch', true, sql, undefined, { affected, sets });
+    return { affected };
+  }
+
+  /**
+   * Counts and times a statement that ended (`sqlMetrics`) and writes its line when the statement
+   * log is on (`sqlStatementLog`); with the log off, nothing more is built.
+   */
+  private _ended(
+    startedAt: number,
+    op: SqlStatement['op'],
+    isInTransaction: boolean,
+    sql: string,
+    params: SqlParams | undefined,
+    end: SqlStatementEnd,
+  ): void {
+    const durationMs = performance.now() - startedAt;
+    const isFailed = 'error' in end;
+    sqlMetrics.executed(this.name, isFailed ? 'error' : 'ok', durationMs / 1000);
+    if (!sqlStatementLog.isOn) {
+      return;
+    }
+    const counts = isFailed
+      ? { result: 'error' as const, error: end.error }
+      : {
+          result: 'ok' as const,
+          ...(end.rows === undefined
+            ? {}
+            : { rows: typeof end.rows === 'number' ? end.rows : end.rows.length }),
+          ...(end.affected === undefined ? {} : { affected: end.affected }),
+        };
+    sqlStatementLog.write(
+      this.name,
+      this.tech,
+      {
+        op,
+        isInTransaction,
+        sql,
+        ...(params === undefined ? {} : { params }),
+        ...(end.sets === undefined ? {} : { sets: end.sets }),
+        ...counts,
+      },
+      durationMs,
+    );
   }
 
   /**
@@ -917,7 +1019,38 @@ export abstract class SqlBase<
     // Checked once more after `toOptions`: a driver may turn the config's values.
     const options = this.toOptions(read.config);
     sqlLimits.check(options);
+    this._checkScope(options);
     return options;
+  }
+
+  /**
+   * Refuses a `connectionScope` the driver does not run.
+   * @throws {DeveloperError} `leyyo.sql.unsupported-scope`.
+   */
+  private _checkScope(options: O): void {
+    const scope = this._scopeOf(options);
+    if (this.connectionScopes.includes(scope)) {
+      return;
+    }
+    const driver = this.constructor.name;
+    throw new DeveloperError(
+      'leyyo.sql.unsupported-scope',
+      `${driver} (${this.name}) does not run with the connection scope ${scope}`,
+      {
+        database: this.name,
+        driver,
+        scope,
+        scopes: [...this.connectionScopes],
+        hint: 'A client per request is for runtimes that forbid reusing a socket across requests (Cloudflare Workers); the pooled drivers of Node.js open one client for the process.',
+        fix: `Leave connectionScope out of the options of ${driver} (process), or use a driver that runs per request.`,
+      },
+    );
+  }
+
+  /** The `connectionScope` of the options; `process` without it. */
+  private _scopeOf(options: O): SqlConnectionScope {
+    const given = (options as { readonly connectionScope?: SqlConnectionScope }).connectionScope;
+    return given ?? 'process';
   }
 
   /** Creates the client of the library from the options and checks that the database answers. */

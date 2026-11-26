@@ -10,6 +10,10 @@
     "SqlQueryError": "SQL database {{database}} could not run the statement ({{op}})",
     "SqlDatabaseError": "SQL database {{database}} failed ({{op}})"
   },
+  "leyyo.sql.SqlConnectionScope": {
+    "process": "One client for the process",
+    "request": "One client per request"
+  },
   "leyyo.sql.SqlIsolation": {
     "read-uncommitted": "Read uncommitted",
     "read-committed": "Read committed",

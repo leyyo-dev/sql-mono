@@ -1,8 +1,8 @@
 import { BaseError, ErrorDef } from '@leyyo/core';
+import { FQN } from '../namespace.ts';
 
 /** The database code raised an error on purpose; the message is the database's. */
-@ErrorDef({
+@ErrorDef(FQN, {
   message: 'SQL database {{database}} raised an error ({{op}})',
-  fqn: 'leyyo.sql.SqlRaisedError',
 })
 export class SqlRaisedError extends BaseError {}

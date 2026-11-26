@@ -1,8 +1,8 @@
 import { ConflictError, ErrorDef } from '@leyyo/core';
+import { FQN } from '../namespace.ts';
 
 /** A deadlock or a serialization failure; retrying may help. */
-@ErrorDef({
+@ErrorDef(FQN, {
   message: 'SQL database {{database}} stopped the statement for a deadlock ({{op}})',
-  fqn: 'leyyo.sql.SqlDeadlockError',
 })
 export class SqlDeadlockError extends ConflictError {}

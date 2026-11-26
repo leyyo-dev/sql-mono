@@ -26,8 +26,8 @@ original error is the `cause`; no class carries a code.
 try {
   await db.execute('INSERT INTO users (email) VALUES ($1)', [email]);
 } catch (e) {
-  if (e instanceof SqlDuplicateError) {
-    throw new EmailTakenError({ email });
+  if (e instanceof SqlDuplicateError && e.fields.includes('email')) {
+    throw new FieldTakenError({ entity: 'user', field: 'email' });
   }
   throw e;
 }
@@ -263,6 +263,57 @@ written by hand.
 - Readiness and metrics without wiring, the same for all five databases.
 
 **sql-u20**
+
+## "This e-mail is taken" as the error of its field (2026-11-26)
+
+**Situation.** A sign-up form must say "this e-mail is already taken" under the e-mail field. The
+check looks like validation, but it needs the database, and checking before the write races: two
+requests both pass it, so the unique constraint must guard anyway. And the database's errors name
+the clash each in its own way: PostgreSQL in `detail` (`Key (email)=(ann@example.com)`), SQLite
+in its message (`UNIQUE constraint failed: users.email`), Oracle 23ai with the table and the
+columns, MySQL and SQL Server only with the name of the key.
+
+**In NestJS.** The usual answer is an async class-validator constraint (`@IsEmailUnique()`) that
+queries the repository before the handler runs. Getting the repository into the constraint needs
+`useContainer(app.select(AppModule), { fallbackOnErrors: true })` and an `@Injectable()`
+constraint class (nest#528 has years of workarounds); the check still races, runs a query on every
+validation, and tells strangers which e-mail addresses have accounts. The clash that still
+happens comes back as the driver's error, which teams parse by hand.
+
+**What Leyyo offers.** Field rules stay synchronous and pure (rule-mono's `CONTRIBUTING.md`, "Field
+rules are synchronous and pure"); the write is the check. `SqlDuplicateError` (409) names the
+`table` and the `fields` of the taken key, never the values: from the error itself where the
+database tells the columns (PostgreSQL, SQLite, Oracle 23ai), from `.uniques(...)` of the setup
+where it tells only the constraint (MySQL, SQL Server); a declared constraint wins. The service
+turns it into its own error of the field, one class for the kind (`{ entity, field }`), which a
+front end shows under that field.
+
+```ts
+SqlMysql.create()
+  .configure(SQL_MYSQL_CONFIG)
+  .uniques({ uq_users_email: ['email'] })
+  .attach();
+
+try {
+  await db.execute('INSERT INTO users (id, email) VALUES (?, ?)', [id, email]);
+} catch (e) {
+  if (e instanceof SqlDuplicateError && e.fields.includes('email')) {
+    throw new FieldTakenError({ entity: 'user', field: 'email' });
+  }
+  throw e;
+}
+```
+
+**What it brings.**
+
+- One round trip and no race: the constraint decides, the error names the field.
+- No async validators, no DI inside them, no query before every write.
+- No values in the params: an e-mail address never reaches a log line or an answer through the
+  error.
+- The same shape on every driver (and Kysely, knex and the ORM adapters, which reuse the mapping),
+  checked by the shared suite.
+
+**sql-u291** sql-t283, sql-t284, sql-t285, sql-t286, sql-t287, sql-t288, sql-t289
 
 ## At parity with NestJS
 

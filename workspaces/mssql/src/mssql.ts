@@ -121,6 +121,9 @@ interface ReleasingPool {
   release(connection: TediousConnection): unknown;
 }
 
+/** The table of a taken key: `Cannot insert duplicate key in object 'dbo.users'`. */
+const KEY_OBJECT = /duplicate key (?:row )?in object '([^']+)'/i;
+
 /** Where SQL Server names the constraint in its message. */
 const CONSTRAINT_MESSAGES = [/constraint ['"]([^'"]+)['"]/i, /unique index '([^']+)'/i];
 
@@ -420,6 +423,16 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
       }
     }
     return undefined;
+  }
+
+  /**
+   * The table of a taken key from the message, without its schema; SQL Server names the
+   * constraint or index and its table, never its columns, so the fields come from `.uniques(...)`
+   * of the setup.
+   */
+  protected override tableOf(e: unknown): string | undefined {
+    const object = e instanceof Error ? KEY_OBJECT.exec(e.message)?.[1] : undefined;
+    return object === undefined ? undefined : this.nameOf(object);
   }
 
   /**

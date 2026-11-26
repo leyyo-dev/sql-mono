@@ -11,7 +11,7 @@ import {
   sourceSettings,
   type TransportHookOptions,
 } from '@leyyo/core';
-import { SQL_DEFAULT_NAME, type SqlBase, type SqlSettings } from './base.ts';
+import { SQL_DEFAULT_NAME, type SqlBase, type SqlSettings, type SqlUniques } from './base.ts';
 import type { SqlHook } from './hooks.ts';
 import { sqls } from './pool.ts';
 
@@ -167,6 +167,7 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
   private _given: { readonly value: O | ConfigRef<C> } | undefined;
   private _native: { readonly value: L } | undefined;
   private _hooks: HookSet<SqlHook> | undefined;
+  private _uniques: SqlUniques | undefined;
   private _isUsed = false;
   private _isOptional = false;
   private _leyyo: SqlSetupLeyyo<D> | undefined;
@@ -266,6 +267,24 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
   }
 
   /**
+   * The fields of the unique constraints and indexes, for the databases whose errors name only the
+   * constraint (MySQL, SQL Server; Oracle before 23ai): `.uniques({ uq_users_email: ['email'] })`.
+   * A taken key of a declared constraint names its fields in `SqlDuplicateError`
+   * (`params.fields`), over what the database tells; a service maps it to the error of its field.
+   * @throws {DeveloperError} `leyyo.core.setup.repeated-option`, `leyyo.core.setup.attached`.
+   */
+  uniques(value: SqlUniques): this {
+    this._assertOpen();
+    setupChecks.once(this._uniques, 'uniques', {
+      area: 'sql',
+      name: this._name,
+      className: this._className,
+    });
+    this._uniques = value;
+    return this;
+  }
+
+  /**
    * Creates the connection and adds it to the pool; it opens at bootstrap.
    * @throws {DeveloperError} `leyyo.core.pool.attach-in-construction`,
    * `leyyo.core.pool.attach-from-package` (`attachGuard`), `leyyo.sql.missing-options` without
@@ -317,6 +336,9 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
     );
     if (this._hooks !== undefined) {
       database.$leyyo.setHooks(this._hooks);
+    }
+    if (this._uniques !== undefined) {
+      database.$leyyo.setUniques(this._uniques);
     }
     // Used only once built: a build that fails leaves the setup open, so the start reports
     // the real error, not `leyyo.core.setup.attached`.

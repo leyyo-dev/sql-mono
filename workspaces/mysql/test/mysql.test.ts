@@ -53,7 +53,11 @@ describe.skipIf(!isSet)('MySQL server', () => {
 
   sqlSuite(2, {
     // The suite names its connections; the values come from the loaded config.
-    attach: (name) => SqlMysql.create(name).configure(config.get(SqlMysqlConfig)).attach(),
+    attach: (name, uniques) =>
+      SqlMysql.create(name)
+        .configure(config.get(SqlMysqlConfig))
+        .uniques(uniques ?? {})
+        .attach(),
     dialect: {
       create: (t) => `CREATE TABLE ${t} (id INT PRIMARY KEY, name VARCHAR(100) NOT NULL UNIQUE)`,
       drop: (t) => `DROP TABLE ${t}`,
@@ -62,6 +66,7 @@ describe.skipIf(!isSet)('MySQL server', () => {
       rename: (t) => `UPDATE ${t} SET name = :name WHERE id = :id`,
       params: (id, name) => ({ id, name }),
       readOnly: 'refuses-writes',
+      fields: 'declared',
     },
   });
 });
@@ -112,6 +117,25 @@ describe('error mapping', () => {
       ),
     );
     testMatch.like(foreign.params, { constraint: 'fk_user' });
+  });
+
+  test('[sql-t285] a taken key names its table; the fields come from the declared uniques', () => {
+    const db = SqlMysql.create()
+      .configure(SQL)
+      .uniques({ uq_name: ['name'], 'users.PRIMARY': ['id'] })
+      .attach();
+    const taken = (message: string): SqlDuplicateError => {
+      const error = db.mapError(mysqlError({ errno: 1062 }, message));
+      assert.ok(error instanceof SqlDuplicateError);
+      return error;
+    };
+    const unique = taken("Duplicate entry 'ann@example.com' for key 'users.uq_name'");
+    testMatch.like(unique.params, { constraint: 'uq_name', table: 'users', fields: ['name'] });
+    assert.ok(!JSON.stringify(unique.params).includes('ann@'));
+    testMatch.same(taken("Duplicate entry '7' for key 'users.PRIMARY'").fields, ['id']);
+    const older = taken("Duplicate entry 'a' for key 'uq_other'");
+    assert.equal(older.table, undefined);
+    testMatch.same(older.fields, []);
   });
 
   test('[sql-t191] socket errors and lost connections are SqlUnavailableError', () => {

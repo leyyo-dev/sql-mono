@@ -9,6 +9,7 @@ import {
   SqlUnavailableError,
   type SqlBase,
   type SqlParams,
+  type SqlUniques,
 } from '@leyyo/sql';
 
 /**
@@ -33,12 +34,22 @@ export interface SqlSuiteDialect {
    * the option (`leyyo.sql.unsupported-transaction`).
    */
   readonly readOnly: 'refuses-writes' | 'unsupported';
+  /**
+   * Where the fields of a taken unique value come from: the error of the database names the
+   * columns (`reported`: PostgreSQL, SQLite, Oracle 23ai), or only the constraint, so they are
+   * declared with `.uniques(...)` (`declared`: MySQL, SQL Server). Without it the test of the
+   * fields is skipped.
+   */
+  readonly fields?: 'reported' | 'declared';
 }
 
 /** What the suite runs on. */
 export interface SqlSuiteTarget {
-  /** Creates an attached, unopened connection; the name is unique per call. */
-  readonly attach: (name: string) => SqlBase;
+  /**
+   * Creates an attached, unopened connection; the name is unique per call. `uniques` goes to
+   * `.uniques(...)` of the setup when given.
+   */
+  readonly attach: (name: string, uniques?: SqlUniques) => SqlBase;
   /** The statements of the database. */
   readonly dialect: SqlSuiteDialect;
 }
@@ -99,6 +110,37 @@ export function sqlSuite(_file: number, target: SqlSuiteTarget): void {
         db.execute(dialect.insert(table), dialect.params(1, 'again')),
         SqlDuplicateError,
       );
+    });
+
+    test(`[sql-t283] a taken unique value names its table and fields, never the value; declared fields win`, async (ctx) => {
+      if (dialect.fields === undefined) {
+        ctx.skip();
+      }
+      await db.execute(dialect.insert(table), dialect.params(283, 'taken'));
+      const taken = (on: SqlBase): Promise<unknown> =>
+        on.execute(dialect.insert(table), dialect.params(284, 'taken')).then(
+          () => undefined,
+          (e: unknown) => e,
+        );
+      const error = await taken(db);
+      assert.ok(error instanceof SqlDuplicateError);
+      assert.equal(error.table?.toLowerCase(), table);
+      testMatch.same(error.fields, dialect.fields === 'reported' ? ['name'] : []);
+      assert.ok(!JSON.stringify(error.params).includes('taken'));
+      const constraint = error.params['constraint'];
+      if (typeof constraint !== 'string') {
+        // SQLite names no constraint for a column; there is nothing to declare.
+        return;
+      }
+      const declared = target.attach(`suite-${suffix}-uniques`, { [constraint]: ['label'] });
+      await declared.connect();
+      try {
+        const again = await taken(declared);
+        assert.ok(again instanceof SqlDuplicateError);
+        testMatch.same(again.fields, ['label']);
+      } finally {
+        await declared.close();
+      }
     });
 
     test(`[sql-t29] a wrong statement is SqlQueryError`, async () => {

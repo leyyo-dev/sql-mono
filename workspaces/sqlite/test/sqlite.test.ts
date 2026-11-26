@@ -19,7 +19,11 @@ import { attachHere, createHere } from './fixtures/attacher.ts';
 
 // SQLite runs in memory, so the shared suite always runs.
 sqlSuite(2, {
-  attach: (name) => SqlSqlite.create(name).configure({ file: ':memory:' }).attach(),
+  attach: (name, uniques) =>
+    SqlSqlite.create(name)
+      .configure({ file: ':memory:' })
+      .uniques(uniques ?? {})
+      .attach(),
   dialect: {
     create: (t) => `CREATE TABLE ${t} (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)`,
     drop: (t) => `DROP TABLE ${t}`,
@@ -28,6 +32,7 @@ sqlSuite(2, {
     rename: (t) => `UPDATE ${t} SET name = ?2 WHERE id = ?1`,
     params: (id, name) => [id, name],
     readOnly: 'refuses-writes',
+    fields: 'reported',
   },
 });
 
@@ -168,6 +173,41 @@ describe('SQLite', () => {
     );
     assert.ok((await fail('INSERT INTO c (id) VALUES (5)')) instanceof SqlIntegrityError);
     await db.close();
+  });
+
+  test('[sql-t288] a taken key names its table and columns, or the index of an expression; never the values', async () => {
+    const db = SqlSqlite.create('fields')
+      .configure({ file: ':memory:' })
+      .uniques({ ux_lower: ['nick'] })
+      .attach();
+    await db.connect();
+    await db.execute(
+      'CREATE TABLE users (id INTEGER PRIMARY KEY, org INTEGER, email TEXT, nick TEXT, UNIQUE (org, email))',
+    );
+    await db.execute('CREATE UNIQUE INDEX ux_lower ON users (lower(nick))');
+    await db.execute(
+      "INSERT INTO users (id, org, email, nick) VALUES (1, 1, 'ann@example.com', 'Ann')",
+    );
+    const fail = async (sql: string): Promise<SqlDuplicateError> => {
+      const error = await testTool.rejectionOf(db.execute(sql));
+      assert.ok(error instanceof SqlDuplicateError);
+      return error;
+    };
+    const pair = await fail("INSERT INTO users (id, org, email) VALUES (2, 1, 'ann@example.com')");
+    testMatch.like(pair.params, { table: 'users', fields: ['org', 'email'] });
+    assert.ok(!JSON.stringify(pair.params).includes('ann@'));
+    testMatch.same((await fail("INSERT INTO users (id, email) VALUES (1, 'x')")).fields, ['id']);
+    const lower = await fail("INSERT INTO users (id, nick) VALUES (3, 'ANN')");
+    testMatch.like(lower.params, { constraint: 'ux_lower', fields: ['nick'] });
+    await db.close();
+  });
+
+  test('[sql-t289] the uniques of a setup are given once', () => {
+    const setup = SqlSqlite.create('once').configure({ file: ':memory:' }).uniques({});
+    assert.throws(
+      () => setup.uniques({ uq_x: ['x'] }),
+      testMatch.error({ code: 'leyyo.core.setup.repeated-option' }),
+    );
   });
 
   test('[sql-t268] the connection fields are sealed (dsr.9.1)', () => {

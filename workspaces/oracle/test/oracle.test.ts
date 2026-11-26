@@ -46,7 +46,11 @@ describe.skipIf(!isSet)('Oracle server', () => {
 
   sqlSuite(2, {
     // The suite names its connections; the values come from the loaded config.
-    attach: (name) => SqlOracle.create(name).configure(config.get(SqlOracleConfig)).attach(),
+    attach: (name, uniques) =>
+      SqlOracle.create(name)
+        .configure(config.get(SqlOracleConfig))
+        .uniques(uniques ?? {})
+        .attach(),
     dialect: {
       create: (t) =>
         `CREATE TABLE ${t} (id NUMBER PRIMARY KEY, name VARCHAR2(100) NOT NULL UNIQUE)`,
@@ -56,6 +60,8 @@ describe.skipIf(!isSet)('Oracle server', () => {
       rename: (t) => `UPDATE ${t} SET name = :name WHERE id = :id`,
       params: (id, name) => ({ id, name }),
       readOnly: 'refuses-writes',
+      // Oracle 23ai names the columns (my-oracle); an older one names only the constraint.
+      fields: 'reported',
     },
   });
 });
@@ -106,6 +112,37 @@ describe('error mapping', () => {
       oracleError({ errorNum: 1 }, 'ORA-00001: unique constraint (APP.UQ_NAME) violated'),
     );
     testMatch.like(unique.params, { constraint: 'UQ_NAME' });
+  });
+
+  test('[sql-t287] a taken key names the table and the columns Oracle 23ai tells, in the case the code writes them; declared fields win', () => {
+    const db = SqlOracle.create()
+      .configure(SQL)
+      .uniques({ uq_orders_code: ['orderCode'] })
+      .attach();
+    const taken = (message: string): SqlDuplicateError => {
+      const error = db.mapError(oracleError({ errorNum: 1 }, message));
+      assert.ok(error instanceof SqlDuplicateError);
+      return error;
+    };
+    const unique = taken(
+      "ORA-00001: unique constraint (APP.UQ_USERS) violated on table APP.USERS columns (ORG_ID, EMAIL)\nORA-03301: (ORA-00001 details) row with column values (ORG_ID:1, EMAIL:'ann@example.com') already exists",
+    );
+    testMatch.like(unique.params, {
+      constraint: 'UQ_USERS',
+      table: 'users',
+      fields: ['org_id', 'email'],
+    });
+    assert.ok(!JSON.stringify(unique.params).includes('ann@'));
+    testMatch.same(
+      taken(
+        'ORA-00001: unique constraint (APP.UQ_X) violated on table APP."Users" columns ("eMail")',
+      ).fields,
+      ['eMail'],
+    );
+    testMatch.same(taken('ORA-00001: unique constraint (APP.UQ_ORDERS_CODE) violated').fields, [
+      'orderCode',
+    ]);
+    testMatch.same(taken('ORA-00001: unique constraint (APP.UQ_NAME) violated').fields, []);
   });
 
   test('[sql-t219] errors of oracledb itself, by their code', () => {

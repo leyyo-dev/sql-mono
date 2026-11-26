@@ -64,6 +64,7 @@ options type `Sql{Driver}Options`, a config class `Sql{Driver}Config` and its FQ
 | `.native(options)`   | optional, once: the library's own options, which no environment variable carries    |
 | `.hook(h, options?)` | optional, repeatable: a hook of this connection only (see "Hooks")                  |
 | `.optional()`        | optional, once: the application starts without it (see "Optional connections")      |
+| `.uniques(map)`      | optional, once: the fields of unique constraints (see "A taken unique value ...")   |
 | `.attach()`          | adds the connection to the pool; it opens at bootstrap                              |
 
 The config of a driver is an on-demand section: an application that gives options sets none of
@@ -89,6 +90,43 @@ row is there already), `SqlIntegrityError` (422: a foreign key, check or not-nul
 `SqlDeadlockError` (409), `SqlAuthenticationError` (500: refused credentials or rights, a problem of the setup),
 `SqlRaisedError` (the database's own message), `SqlQueryError` and `SqlDatabaseError` for anything
 else. The original error is the cause.
+
+### A taken unique value as the error of its field
+
+"This e-mail is taken" is no validation rule (a check before the write races, and an async check
+tells strangers which accounts exist): the unique constraint guards, and the write's error names
+the field. `SqlDuplicateError` carries `constraint`, `table` and `fields` (the columns of the key,
+typed as `error.table` and `error.fields`), never the values:
+
+| Database   | `table` | `fields`                                                        |
+| ---------- | ------- | --------------------------------------------------------------- |
+| PostgreSQL | yes     | from `detail` (`Key (email)=(...)`)                             |
+| SQLite     | yes     | from the message (`UNIQUE constraint failed: users.email`)      |
+| Oracle     | 23ai    | from the message of 23ai (`... columns (EMAIL)`), in lower case |
+| MySQL      | 8.0.19+ | declared with `.uniques(...)`                                   |
+| SQL Server | yes     | declared with `.uniques(...)`                                   |
+
+`.uniques(...)` of the setup maps a constraint or index name (or `table.name`, for MySQL's
+`PRIMARY`) to the fields it keeps unique; names are compared without regard to case, and a declared
+constraint wins over what the database tells. A key over an expression (`lower(email)`) has no
+fields unless declared. The service throws its own error of the field, one class for the kind with
+the field in its params, and a front end shows it under that field:
+
+```ts
+SqlMssql.create()
+  .configure(SQL_MSSQL_CONFIG)
+  .uniques({ uq_users_email: ['email'], 'users.PRIMARY': ['id'] })
+  .attach();
+
+try {
+  await db.execute('INSERT INTO users (id, email) VALUES (@id, @email)', { id, email });
+} catch (e) {
+  if (e instanceof SqlDuplicateError && e.fields.includes('email')) {
+    throw new FieldTakenError({ entity: 'user', field: 'email' });
+  }
+  throw e;
+}
+```
 
 ```ts
 const total = await db.transaction(
@@ -238,6 +276,10 @@ its own:
 - `isConstraintFailure(e)` of `SqlBase` tells a driver whether an error of its library maps to
   `SqlDuplicateError` or `SqlIntegrityError`, before it reads the constraint's name from the
   message.
+- For a `SqlDuplicateError` the base asks the driver's `tableOf(e)` (the `table` field of the error
+  by default) and `fieldsOf(e)` (none by default) and puts the declared fields of `.uniques(...)`
+  over them; `nameOf(raw)` strips the quotes and the schema of a name in a message and refuses an
+  expression. Never put a value of the key into the params.
 - A virtual layer (`@leyyo/sql-knex`, `@leyyo/sql-kysely`) is built from the classes of
   `layer.ts`, with a `SqlLayerSpec`: its names in messages and the factories of its developer
   errors, each with the layer's own key (`leyyo.sql.knex.not-found`); the base writes the texts.

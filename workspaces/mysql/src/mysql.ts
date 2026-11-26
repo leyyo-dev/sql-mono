@@ -114,6 +114,9 @@ const CONSTRAINT_MESSAGES = [
   /Check constraint '([^']+)'/,
 ];
 
+/** The table of a taken key, in front of its name since MySQL 8.0.19: `for key 'users.uq_email'`. */
+const KEY_TABLE = /for key '([^'.]+)\.[^']+'/;
+
 /** The callback connection under a pool connection of mysql2, whose queries stream rows. */
 interface CoreConnection {
   query(options: QueryOptions, values?: unknown[]): { stream(): Readable };
@@ -414,6 +417,14 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
       }
     }
     return undefined;
+  }
+
+  /**
+   * The table of a taken key from the message; MySQL names the key and its table, never its
+   * columns, so the fields come from `.uniques(...)` of the setup.
+   */
+  protected override tableOf(e: unknown): string | undefined {
+    return e instanceof Error ? KEY_TABLE.exec(e.message)?.[1] : undefined;
   }
 
   /**

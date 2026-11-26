@@ -47,7 +47,11 @@ describe.skipIf(!isSet)('PostgreSQL server', () => {
 
   sqlSuite(2, {
     // The suite names its connections; the values come from the loaded config.
-    attach: (name) => SqlPostgres.create(name).configure(config.get(SqlPostgresConfig)).attach(),
+    attach: (name, uniques) =>
+      SqlPostgres.create(name)
+        .configure(config.get(SqlPostgresConfig))
+        .uniques(uniques ?? {})
+        .attach(),
     dialect: {
       create: (t) => `CREATE TABLE ${t} (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)`,
       drop: (t) => `DROP TABLE ${t}`,
@@ -56,6 +60,7 @@ describe.skipIf(!isSet)('PostgreSQL server', () => {
       rename: (t) => `UPDATE ${t} SET name = $2 WHERE id = $1`,
       params: (id, name) => [id, name],
       readOnly: 'refuses-writes',
+      fields: 'reported',
     },
   });
 });
@@ -100,6 +105,43 @@ describe('error mapping', () => {
     assert.equal(raised.message, 'stock is too low');
     const constraint = db.mapError(pgError({ code: '23505', constraint: 'uq_name' }));
     testMatch.like(constraint.params, { constraint: 'uq_name', op: 'execute' });
+  });
+
+  test('[sql-t284] a taken key names its table and the columns of the detail, never the values; declared fields win', () => {
+    const db = SqlPostgres.create()
+      .configure(SQL)
+      .uniques({ 'users.uq_users_tenant_email': ['email'], uq_orders_code: ['orderCode'] })
+      .attach();
+    const taken = (fields: Record<string, string>): SqlDuplicateError => {
+      const error = db.mapError(pgError({ code: '23505', ...fields }));
+      assert.ok(error instanceof SqlDuplicateError);
+      return error;
+    };
+    const one = taken({
+      table: 'users',
+      constraint: 'users_email_key',
+      detail: 'Key (email)=(ann@example.com) already exists.',
+    });
+    testMatch.like(one.params, { table: 'users', fields: ['email'] });
+    assert.ok(!JSON.stringify(one.params).includes('ann@'));
+    testMatch.same(
+      taken({ table: 't', detail: 'Key (org_id, "Email")=(1, a) already exists.' }).fields,
+      ['org_id', 'Email'],
+    );
+    testMatch.same(
+      taken({ table: 't', detail: 'Key (lower(email::text))=(a) already exists.' }).fields,
+      [],
+    );
+    testMatch.same(
+      taken({
+        table: 'users',
+        constraint: 'UQ_USERS_TENANT_EMAIL',
+        detail: 'Key (tenant_id, email)=(1, a) already exists.',
+      }).fields,
+      ['email'],
+    );
+    testMatch.same(taken({ table: 'orders', constraint: 'uq_orders_code' }).fields, ['orderCode']);
+    assert.equal(taken({}).table, undefined);
   });
 
   test('[sql-t241] socket errors and broken connections are SqlUnavailableError', () => {

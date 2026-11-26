@@ -41,6 +41,15 @@ export const SQL_ISOLATION_LEVELS: Readonly<Record<SqlIsolation, string>> = {
  */
 export type SqlParams = readonly unknown[] | Readonly<Record<string, unknown>>;
 
+/**
+ * The fields of the unique constraints and indexes of a connection, declared with `.uniques(...)`
+ * of its setup: the name of a constraint or index (`uq_users_email`), or the table and the name
+ * (`users.PRIMARY`), to the fields it keeps unique (`['email']`). Names are compared without
+ * regard to case. A taken key whose constraint is declared names these fields in
+ * `SqlDuplicateError`, over what the database tells.
+ */
+export type SqlUniques = Readonly<Record<string, readonly string[]>>;
+
 /** What `execute` gives back, the same for every driver. */
 export interface SqlResult<R = Record<string, unknown>> {
   /** The rows as the library gives them; empty for a statement that returns none. */
@@ -148,6 +157,11 @@ export interface SqlBaseLeyyo<O> {
    */
   setHooks(own: HookSet<SqlHook>): void;
   /**
+   * Gives the connection the fields of its unique constraints (`.uniques(...)` of its setup); its
+   * setup calls it before the connection opens.
+   */
+  setUniques(uniques: SqlUniques): void;
+  /**
    * How long a statement may run: `statementTimeoutMs` of the options,
    * `SQL_TIMEOUT_DEFAULTS.statementMs` without it; `0` when it is turned off. A layer that runs
    * statements on the connection's pool itself (a knex, a Kysely) bounds them with it.
@@ -205,6 +219,7 @@ export abstract class SqlBase<
   private _leyyo: SqlBaseLeyyo<O> | undefined;
   private _openedAt: number | undefined;
   private _ownHooks: HookSet<SqlHook> | undefined;
+  private _uniques: ReadonlyMap<string, readonly string[]> | undefined;
   private _connecting: Promise<void> | undefined;
 
   /**
@@ -247,6 +262,11 @@ export abstract class SqlBase<
       library: this._libraryGiven,
       setHooks: (own) => {
         this._ownHooks = own;
+      },
+      setUniques: (uniques) => {
+        this._uniques = new Map(
+          Object.entries(uniques).map(([k, fields]) => [k.toLowerCase(), [...fields]]),
+        );
       },
       statementTimeoutMs: () => this.statementTimeoutOf(this._options()),
       acquire: (acquiring, giveBack) =>
@@ -758,6 +778,7 @@ export abstract class SqlBase<
       database: this.name,
       op,
       ...(constraint === undefined ? {} : { constraint }),
+      ...(cls === SqlDuplicateError ? this._duplicateOf(e, constraint) : {}),
     };
     const raised = cls === SqlRaisedError ? this.raisedMessageOf(e) : undefined;
     if (raised !== undefined && raised !== '') {
@@ -784,6 +805,33 @@ export abstract class SqlBase<
       return undefined;
     }
     return typeof e.constraint === 'string' ? e.constraint : undefined;
+  }
+
+  /**
+   * The table of a taken key, when the library tells it; the `table` field of the error by default
+   * (pg). Asked only for a `SqlDuplicateError`.
+   */
+  protected tableOf(e: unknown): string | undefined {
+    const table = this.fieldOf(e, 'table');
+    return typeof table === 'string' && table !== '' ? table : undefined;
+  }
+
+  /**
+   * The columns of a taken key, when the library tells them (never their values); a driver whose
+   * library never tells them has none. Asked only for a `SqlDuplicateError`; the fields declared with `.uniques(...)` of the
+   * setup win over them.
+   */
+  protected fieldsOf?(e: unknown): readonly string[] | undefined;
+
+  /**
+   * A name as the database writes it in a message, without its quotes (`"email"`, `` `email` ``,
+   * `[email]`) and its schema (`dbo.users`); `undefined` when it is no plain name (an expression
+   * of an index: `lower(email)`).
+   */
+  protected nameOf(raw: string): string | undefined {
+    const last = raw.trim().split('.').pop() ?? '';
+    const name = /^(?:"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|([\p{L}_][\p{L}\p{N}_$#]*))$/u.exec(last);
+    return name === null ? undefined : (name[1] ?? name[2] ?? name[3] ?? name[4]);
   }
 
   /**
@@ -815,6 +863,29 @@ export abstract class SqlBase<
    */
   protected toOptions(values: C): O {
     return values as unknown as O;
+  }
+
+  /**
+   * The table and the fields of a taken key: the fields declared for its constraint (by the table
+   * and the name, else by the name), else those the library tells. Never the values.
+   */
+  private _duplicateOf(
+    e: unknown,
+    constraint: string | undefined,
+  ): { table?: string; fields?: string[] } {
+    const table = this.tableOf(e);
+    const name = constraint?.toLowerCase();
+    const declared =
+      name === undefined || this._uniques === undefined
+        ? undefined
+        : ((table === undefined
+            ? undefined
+            : this._uniques.get(`${table.toLowerCase()}.${name}`)) ?? this._uniques.get(name));
+    const fields = declared ?? this.fieldsOf?.(e);
+    return {
+      ...(table === undefined ? {} : { table }),
+      ...(fields === undefined || fields.length === 0 ? {} : { fields: [...fields] }),
+    };
   }
 
   /** Tells the hooks that the connection closed, with how long it was open. */

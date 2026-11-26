@@ -43,10 +43,11 @@ describe.skipIf(!isSet)('MSSQL server', () => {
 
   sqlSuite(2, {
     // The suite names its connections; the values come from the loaded config.
-    attach: (name) =>
+    attach: (name, uniques) =>
       SqlMssql.create(name)
         .configure(config.get(SqlMssqlConfig))
         .native({ options: { trustServerCertificate: true } })
+        .uniques(uniques ?? {})
         .attach(),
     dialect: {
       create: (t) => `CREATE TABLE ${t} (id INT PRIMARY KEY, name NVARCHAR(100) NOT NULL UNIQUE)`,
@@ -56,6 +57,7 @@ describe.skipIf(!isSet)('MSSQL server', () => {
       rename: (t) => `UPDATE ${t} SET name = @name WHERE id = @id`,
       params: (id, name) => ({ id, name }),
       readOnly: 'unsupported',
+      fields: 'declared',
     },
   });
 });
@@ -112,6 +114,31 @@ describe('error mapping', () => {
       ),
     );
     testMatch.like(index.params, { constraint: 'ix_name' });
+  });
+
+  test('[sql-t286] a taken key names its table without the schema; the fields come from the declared uniques', () => {
+    const db = SqlMssql.create()
+      .configure(SQL)
+      .uniques({ uq_name: ['name'] })
+      .attach();
+    const unique = db.mapError(
+      mssqlError(
+        { number: 2627 },
+        "Violation of UNIQUE KEY constraint 'uq_name'. Cannot insert duplicate key in object 'dbo.users'. The duplicate key value is (ann@example.com).",
+      ),
+    );
+    assert.ok(unique instanceof SqlDuplicateError);
+    testMatch.like(unique.params, { constraint: 'uq_name', table: 'users', fields: ['name'] });
+    assert.ok(!JSON.stringify(unique.params).includes('ann@'));
+    const index = db.mapError(
+      mssqlError(
+        { number: 2601 },
+        "Cannot insert duplicate key row in object 'sales.orders' with unique index 'ix_code'. The duplicate key value is (a).",
+      ),
+    );
+    assert.ok(index instanceof SqlDuplicateError);
+    assert.equal(index.table, 'orders');
+    testMatch.same(index.fields, []);
   });
 
   test('[sql-t171] login and connection errors of mssql', () => {

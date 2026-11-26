@@ -38,6 +38,9 @@ export class SqlPostgresSetup extends SqlSetup<
   PoolConfig
 > {}
 
+/** The columns of a taken key in the `detail` of the error: `Key (email)=(a@b.c) already exists.` */
+const KEY_DETAIL = /^Key \((.+?)\)=\(/;
+
 /** Single SQLSTATE codes; they win over the classes of their two-letter class. */
 const CODES: Readonly<Record<string, SqlErrorClass>> = {
   // unique_violation, exclusion_violation (a row that overlaps one already there)
@@ -331,6 +334,20 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
       return SqlUnavailableError;
     }
     return undefined;
+  }
+
+  /**
+   * The columns of a taken key from the `detail` of the error: `Key (org_id, email)=(...)` gives
+   * `org_id` and `email` (the values are left out); none for a key over an expression.
+   */
+  protected override fieldsOf(e: unknown): readonly string[] | undefined {
+    const detail = this.fieldOf(e, 'detail');
+    const columns = typeof detail === 'string' ? KEY_DETAIL.exec(detail)?.[1] : undefined;
+    if (columns === undefined) {
+      return undefined;
+    }
+    const names = columns.split(',').map((i) => this.nameOf(i));
+    return names.every((i): i is string => i !== undefined) ? names : undefined;
   }
 
   /**

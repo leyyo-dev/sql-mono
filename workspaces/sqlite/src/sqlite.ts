@@ -49,6 +49,11 @@ const SQLITE_CONSTRAINT_TRIGGER = 1811;
 /** The extended codes of a unique constraint, a primary key and a rowid that is taken. */
 const SQLITE_DUPLICATES: ReadonlySet<number> = new Set([2067, 1555, 2579]);
 
+/** The columns of a taken key in the message: `UNIQUE constraint failed: users.email`. */
+const KEY_COLUMNS = /UNIQUE constraint failed: ((?:[^.,\s]+\.[^,\s]+)(?:, [^.,\s]+\.[^,\s]+)*)$/;
+/** The unique index over an expression in the message: `UNIQUE constraint failed: index 'ux_x'`. */
+const KEY_INDEX = /UNIQUE constraint failed: index '([^']+)'/;
+
 /** The connection, held for code that runs its statements on it itself. */
 export interface SqlSqliteLease {
   /** The `node:sqlite` database. */
@@ -378,6 +383,35 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
       default:
         return undefined;
     }
+  }
+
+  /** The unique index of a taken key over an expression: `UNIQUE constraint failed: index 'ux_x'`. */
+  protected override constraintOf(e: unknown): string | undefined {
+    return e instanceof Error && this.isConstraintFailure(e)
+      ? KEY_INDEX.exec(e.message)?.[1]
+      : undefined;
+  }
+
+  /** The table of a taken key: `UNIQUE constraint failed: users.email` gives `users`. */
+  protected override tableOf(e: unknown): string | undefined {
+    return this._columnsOf(e)?.[0]?.table;
+  }
+
+  /** The columns of a taken key: `UNIQUE constraint failed: users.org, users.email`. */
+  protected override fieldsOf(e: unknown): readonly string[] | undefined {
+    return this._columnsOf(e)?.map((i) => i.column);
+  }
+
+  /** The table and the column of each part of the message of a taken key. */
+  private _columnsOf(e: unknown): { table: string; column: string }[] | undefined {
+    const list = e instanceof Error ? KEY_COLUMNS.exec(e.message)?.[1] : undefined;
+    if (list === undefined) {
+      return undefined;
+    }
+    const parts = list.split(', ').map((i) => /^([^.]+)\.(.+)$/.exec(i.trim()));
+    return parts.every((i): i is RegExpExecArray => i !== null)
+      ? parts.map((i) => ({ table: i[1] ?? '', column: i[2] ?? '' }))
+      : undefined;
   }
 
   /** The object of named parameters, or `undefined` for positional ones. */

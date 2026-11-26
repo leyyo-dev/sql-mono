@@ -221,6 +221,8 @@ const CODES: Readonly<Record<string, SqlErrorClass>> = {
 const CODE = /^ORA-(\d{5})/;
 const CONSTRAINT = /\((?:[^.()]+\.)?([^.()]+)\)/; // unique constraint (APP.UQ_NAME) violated
 const ORA_PREFIX = /^ORA-\d{5}: /;
+// Oracle 23ai names the table and the columns: `... violated on table APP.USERS columns (EMAIL)`.
+const KEY_COLUMNS = /violated on table (\S+) columns \(([^)]+)\)/;
 
 /**
  * An Oracle database through an oracledb pool: `SqlOracle.create().configure(SQL_ORACLE_CONFIG)
@@ -450,6 +452,36 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
       return undefined;
     }
     return CONSTRAINT.exec(e.message)?.[1];
+  }
+
+  /** The table of a taken key, from the message of Oracle 23ai; older ones name only the constraint. */
+  protected override tableOf(e: unknown): string | undefined {
+    const table = e instanceof Error ? KEY_COLUMNS.exec(e.message)?.[1] : undefined;
+    return table === undefined ? undefined : this._lowerOf(this.nameOf(table));
+  }
+
+  /**
+   * The columns of a taken key, from the message of Oracle 23ai (never their values); before it,
+   * the fields come from `.uniques(...)` of the setup.
+   */
+  protected override fieldsOf(e: unknown): readonly string[] | undefined {
+    const columns = e instanceof Error ? KEY_COLUMNS.exec(e.message)?.[2] : undefined;
+    if (columns === undefined) {
+      return undefined;
+    }
+    const names = columns.split(',').map((i) => this._lowerOf(this.nameOf(i)));
+    return names.every((i): i is string => i !== undefined) ? names : undefined;
+  }
+
+  /**
+   * A name Oracle wrote in capitals because it was created unquoted (`EMAIL`), as the code writes
+   * it (`email`); a quoted name in mixed case stays as it is.
+   */
+  private _lowerOf(name: string | undefined): string | undefined {
+    if (name === undefined) {
+      return undefined;
+    }
+    return name === name.toUpperCase() ? name.toLowerCase() : name;
   }
 
   /** The first line of the message, without its `ORA-2xxxx: ` and the `ORA-06512` stack lines. */

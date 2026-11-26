@@ -42,7 +42,9 @@ standard TC39 decorators, `@leyyo/core` imported first.
   connections with the lifecycle.
 - A driver maps the errors of its library to the error classes of `@leyyo/sql` in `errorClassOf`.
   A taken key (unique, primary key) is `SqlDuplicateError` (409); a foreign key, check or
-  not-null failure `SqlIntegrityError` (422).
+  not-null failure `SqlIntegrityError` (422). A driver whose library tells the table or the
+  columns of a taken key overrides `tableOf` and `fieldsOf`; the base puts the fields declared with
+  `.uniques(...)` over them. Never a value of the key in the params (it may be personal data).
 - The connection fields of a driver's config (host, port, database, user, password, SSL, a file
   and the like) are `@Sealed()` (`dsr.9.1`); the pool, the timeouts and other tuning are not.
 - The virtual layers (`@leyyo/sql-knex`, `@leyyo/sql-kysely`) build on `layer.ts` of `@leyyo/sql`

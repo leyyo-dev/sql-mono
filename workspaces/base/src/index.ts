@@ -13,6 +13,7 @@ export {
   type SqlSettings,
   type SqlTransaction,
   type SqlTransactionOptions,
+  type SqlUniques,
 } from './base.ts';
 export { SqlIsolationItems, type SqlIsolation } from './sql-isolation.ts';
 export { SqlPropagationItems, type SqlPropagation } from './sql-propagation.ts';

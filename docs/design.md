@@ -9,7 +9,8 @@ Named connections to relational databases, set up the same way for every databas
 the application through DI. It is a thin layer, not a data access library:
 
 - one setup chain per database, with the same Leyyo options for all of them,
-- named connections, opened at bootstrap and closed at shutdown,
+- named connections, opened on their first statement (at bootstrap when eager, section 15) and
+  closed at shutdown,
 - one `execute` for plain statements, the driver's own client (`native`) for everything else,
 - one set of error classes, mapped from every driver's errors.
 
@@ -33,12 +34,12 @@ leyyo/document-mono, wide-column stores (Cassandra, Bigtable, HBase) in leyyo/wi
 Databases are not providers (`prv.6.1`): there may be several of a kind and each owns
 connections. sql-mono follows the shape of leyyo/document-mono instead:
 
-| document-mono   | sql-mono   | Role                                                        |
-| --------------- | ---------- | ----------------------------------------------------------- |
-| `DocumentStore` | `SqlBase`  | abstract base of a connection; drivers extend it            |
-| `DocumentSetup` | `SqlSetup` | the setup chain, ending with `.attach()`                    |
-| `documents`     | `sqls`     | the pool of attached connections, by name                   |
-| `DocumentHost`  | `SqlHost`  | joins the lifecycle: opens at bootstrap, closes at shutdown |
+| document-mono   | sql-mono   | Role                                                                       |
+| --------------- | ---------- | -------------------------------------------------------------------------- |
+| `DocumentStore` | `SqlBase`  | abstract base of a connection; drivers extend it                           |
+| `DocumentSetup` | `SqlSetup` | the setup chain, ending with `.attach()`                                   |
+| `documents`     | `sqls`     | the pool of attached connections, by name                                  |
+| `DocumentHost`  | `SqlHost`  | joins the lifecycle: opens the eager ones at bootstrap, closes at shutdown |
 
 The setup keeps the rules of the provider chain where they fit (`prv.7`): a `create(name?)` per
 driver, setup and running in two classes, each setup method called once, a setup attached once,
@@ -60,8 +61,9 @@ follow the leyyo `dsr` rule (decision 7).
 
 - No `sql-types` and no `sql-contracts`: nothing is shared with front ends.
 - `@leyyo/core` and `@leyyo/sql` are peer dependencies of every driver.
-- A driver is the only package that installs its library, and re-exports it (`prv.3.2`), so the
-  application never adds `pg` to its own package.json.
+- A driver is the only package that installs its library, and re-exports it from its `/sdk` entry
+  (`prv.3.2`; `pg` from `@leyyo/sql-postgres/sdk`), never from its main entry, so the application
+  never adds `pg` to its own package.json and importing the driver loads no library.
 - `@leyyo/sql` never imports a driver or a library.
 - Drivers talk to the database library directly; knex is a package of its own on top of them.
 - Inside the repository packages resolve to their source through the `@leyyo/sql-mono` condition.
@@ -92,7 +94,8 @@ const local = SqlSqlite.create('cache').configure({ file: './data/cache.db' }).a
   it holds what has no place in the options. Where both set the same thing, the options win and
   the driver warns at startup.
 - `.attach()`: checks that `.configure(...)` was called, creates the connection, adds it to the
-  pool and returns it. The pool is opened by `SqlHost` at bootstrap; nothing connects before.
+  pool and returns it. Nothing connects before bootstrap; then `SqlHost` opens the eager
+  connections, and any other opens on its first statement (section 15).
 
 ## 5. Common options
 
@@ -136,8 +139,8 @@ interface SqlFileOptions {
   scope it does not run is `leyyo.sql.unsupported-scope` at attach (options) or at the load
   (config), never ignored. It is an option given in code: no driver config reads it from the
   environment, since it follows the runtime, not the deployment. Opening and closing a client per
-  request waits for an edge driver (sql-24), connecting on the first call (sql-23) and work after
-  the answer of core (common-212).
+  request waits for an edge driver (sql-24) and work after the answer of core (common-212);
+  connecting on the first call is there (section 15).
 - Oracle runs in oracledb's thin mode, with nothing to install. `libDir` switches it to thick mode
   on Oracle Instant Client, which servers before 12.1 and some features need; the other options of
   `initOracleClient` go to `.native({ client })`. The mode belongs to the process: once one
@@ -167,7 +170,7 @@ sqls.list();
   Without a name it is `main`. A missing connection, or one of another class, is a
   `DeveloperError` on that first access.
 - `SqlHost` is `@Injectable` and joins the application when `@leyyo/sql` is imported: it reads the
-  config of the connections that take one and opens every connection at bootstrap (all at once; one that fails stops the start) and closes them at
+  config of every connection at bootstrap, opens the eager ones then (all at once; a required one that fails stops the start), leaves the others for their first statement (section 15) and closes them at
   shutdown (one that fails to close does not keep the others open, and its error is logged as a warning; one that has not closed within `SQL_TIMEOUT_DEFAULTS.closeMs`, 8 s, below the 10 s core gives a shutdown hook, is named once in a warning and goes on closing in the background, 2026-11-16). No signal handlers of its own.
 - `sqls.hook(hookOrTransport, { digestKey? })` attaches a `SqlHook` (`SourceHook` of
   `@leyyo/core`) or a transport: `connect()` sends `opened` once a connection is open, `close()`
@@ -192,8 +195,9 @@ interface SqlResult<R> {
 }
 ```
 
-- `native` is available after bootstrap; reading it before is a `DeveloperError`. Leyyo's own code
-  never depends on it.
+- `native` is available once the connection is open (at bootstrap when it is eager, else after its
+  first statement or `connect()`); reading it before is a `DeveloperError` (`leyyo.sql.not-open`).
+  Leyyo's own code never depends on it.
 - `execute` takes one statement and its parameters, takes a connection of the pool, runs it and
   gives the connection back. Its errors are mapped (section 8).
 - **Parameters are written as the database writes them**: `$1` for PostgreSQL, `?` or `:name` for
@@ -232,7 +236,7 @@ Each driver has a mapper from its library's errors to these classes; the origina
 - Params: `database` (the connection name), `op` (`execute`, `connect`, `close` or what the caller
   gives `mapError`), and for constraints `constraint` when the library tells it. Never the SQL
   parameters' values.
-- Mistakes in the setup (a missing option, a name used twice, `native` before bootstrap) are
+- Mistakes in the setup (a missing option, a name used twice, `native` before the open) are
   `DeveloperError`s with `leyyo.sql.*` keys, not these classes.
 - A lost connection and a pool that is not ready are one class (`SqlUnavailableError`); a pool
   with no free connection in time is `SqlTimeoutError` (2026-11-15): the pool is busy, not the
@@ -341,6 +345,9 @@ Taken on 2026-11-01:
     connections a layer builds for itself are created inside `sqlBuildScope` and are no attach.
 12. **Sealed connection fields** (2026-11-14, `dsr.9.1`). The connection fields of the drivers'
     configs are `@Sealed()`; the pool and the timeouts are not.
+13. **Open on the first statement** (2026-11-27, sql-23). A connection opens on its first
+    statement unless it is eager, the drivers load their library with `await import(...)` when it
+    opens, and each driver re-exports its library from its `/sdk` entry only (section 15).
 
 ## 12. Knex
 
@@ -438,3 +445,31 @@ IMMEDIATE`). Not a general lock API (none is needed elsewhere, 2026-11-15).
   built while it is off. A level per logger (`LOG_LEVELS_RULES`) turns on only these lines.
 - A `batch` writes the number of its sets, never their values; an error writes its class, never
   its message, which may hold values.
+
+## 15. When a connection opens (decided 2026-11-27, sql-23)
+
+- `SqlHost` reads and checks the config of every attached connection at bootstrap, so a missing or
+  wrong key stops the start whether the connection opens then or not. It registers each with
+  `connections` of `@leyyo/core` (`ConnectionSpec`: `open`, `probe`, `unavailable`, `direction`,
+  `isEager`) and starts them: an eager connection opens at bootstrap, any other is idle until its
+  first `execute`, `transaction`, `stream` or `batch`, which opens it through
+  `connection.ensureOpen()` (concurrent first statements share one open). The health check of an
+  idle connection is `UP` without a ping, and the ping never opens it.
+- Which connection is eager: `SQL_EAGER` (`SqlConfig`, `SQL_CONFIG`, for every connection) wins;
+  else the connection's own `eager` (option, or `SQL_{DRIVER}_EAGER`, `SQL_{DRIVER}_{NAME}_EAGER`
+  for a named one); else the driver's `eagerOf(options)`, which is `static defaultEager` (`false`
+  on `SqlBase`, `true` for a memory driver that opens nothing real). `$leyyo.isEager()` gives the
+  result once the config is loaded.
+- Oracle overrides `eagerOf`: a connection in thick mode (`libDir`) is eager unless its `eager`
+  says otherwise. Instant Client is loaded once per process and never after a thin connection
+  opened, so it is loaded at start, before a thin connection opens on its first statement.
+- A driver loads its library in `open(options)` with `await import(...)` (types with
+  `import type`) and re-exports it only from `@leyyo/sql-{driver}/sdk`; the main entry no longer
+  exports `pg`, `mysql`, `mssql` or `oracledb` (breaking). A process whose connection never opens
+  never loads the library.
+- A first open that fails fails that statement: a required connection tries again on its next
+  statement, an optional one is marked down and reopened in the background, as at bootstrap.
+- `eager` is not a connection parameter (`dsr.5.5`): knex and Kysely share an attached connection
+  that differs only in it, and open a shared connection left for its first statement at their own
+  start, after `SqlHost`, through `connections`. The migrations and seeds of
+  `@leyyo/sql-migrate` that run at start open only the connections they have steps for.

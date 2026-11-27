@@ -36,8 +36,16 @@
 
 # @leyyo/sql-postgres
 
-The PostgreSQL driver of `@leyyo/sql`, on `pg`. Applications import `pg` from here and never
-install it themselves.
+The PostgreSQL driver of `@leyyo/sql`, on `pg`. Applications import `pg` from
+`@leyyo/sql-postgres/sdk` and never install it themselves.
+
+The library is loaded when a connection opens, never when the driver is imported: importing
+`@leyyo/sql-postgres` loads no pg. It is re-exported from the `/sdk` entry only; an application that
+imported `pg` from `@leyyo/sql-postgres` changes the import (breaking):
+
+```ts
+import { pg } from '@leyyo/sql-postgres/sdk'; // was: import { pg } from '@leyyo/sql-postgres'
+```
 
 ```ts
 import { SQL_POSTGRES_CONFIG, SqlPostgres } from '@leyyo/sql-postgres';
@@ -63,10 +71,15 @@ await main.execute('UPDATE users SET name = $2 WHERE id = $1', [7, 'Ada']);
 | `SQL_POSTGRES_STATEMENT_TIMEOUT_MS`                                        | `statementTimeoutMs`  |
 | `SQL_POSTGRES_STREAM_IDLE_TIMEOUT_MS`                                      | `streamIdleTimeoutMs` |
 | `SQL_POSTGRES_SSL`                                                         | `ssl`                 |
+| `SQL_POSTGRES_EAGER`                                                       | `eager`               |
 
 pg's own variables are aliases of the keys (`SQL_POSTGRES_HOST` wins); the password has none,
 since secrets never move through aliases. A connection named `reports` reads
 `SQL_POSTGRES_REPORTS_*`, without aliases.
+
+The connection opens on its first statement (or transaction, stream, batch), and the driver loads
+`pg` then; its config is still checked at start. `eager: true` (`SQL_POSTGRES_EAGER`, or `SQL_EAGER`
+for every connection) opens it at bootstrap (see "When a connection opens" of `@leyyo/sql`).
 
 Parameters are positional (`$1`, `$2`, ...). `native` is pg's `Pool`; transactions and streams go
 through it (`main.native.connect()`), and `main.mapError(e)` turns its errors into the error
@@ -108,6 +121,7 @@ while the statement still runs. A cursor's `FETCH` of a stream has the same limi
 | `SQL_POSTGRES_STATEMENT_TIMEOUT_MS`    | integer              | 300000     |        |              |
 | `SQL_POSTGRES_STREAM_IDLE_TIMEOUT_MS`  | integer              | 60000      |        |              |
 | `SQL_POSTGRES_SSL`                     | boolean \| undefined | (optional) |        |              |
+| `SQL_POSTGRES_EAGER`                   | boolean \| undefined | (optional) |        |              |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

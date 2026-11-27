@@ -47,6 +47,12 @@ await cache.execute('SELECT * FROM items WHERE id = :id', { id: 1 });
 | `SQL_SQLITE_IS_READ_ONLY`           | `isReadOnly`          |
 | `SQL_SQLITE_ACQUIRE_TIMEOUT_MS`     | `acquireTimeoutMs`    |
 | `SQL_SQLITE_STREAM_IDLE_TIMEOUT_MS` | `streamIdleTimeoutMs` |
+| `SQL_SQLITE_EAGER`                  | `eager`               |
+
+The connection opens on its first statement (or transaction, stream, batch), and the driver loads
+`node:sqlite` then; its config is still checked at start. `eager: true` (`SQL_SQLITE_EAGER`, or
+`SQL_EAGER` for every connection) opens it at bootstrap (see "When a connection opens" of
+`@leyyo/sql`).
 
 Statements run synchronously in the process; `native` is the `DatabaseSync` of `node:sqlite`.
 `RAISE(...)` in a trigger comes out as `SqlRaisedError` with its message.
@@ -86,12 +92,13 @@ with its own connection. Waiting for the file's lock is bounded by `timeout` of 
 
 ## Environment variables
 
-| Key                                 | Type    | Default    | Secret | Aliases |
-| ----------------------------------- | ------- | ---------- | ------ | ------- |
-| `SQL_SQLITE_FILE`                   | text    | (required) |        |         |
-| `SQL_SQLITE_IS_READ_ONLY`           | boolean | false      |        |         |
-| `SQL_SQLITE_ACQUIRE_TIMEOUT_MS`     | integer | 60000      |        |         |
-| `SQL_SQLITE_STREAM_IDLE_TIMEOUT_MS` | integer | 60000      |        |         |
+| Key                                 | Type                 | Default    | Secret | Aliases |
+| ----------------------------------- | -------------------- | ---------- | ------ | ------- |
+| `SQL_SQLITE_FILE`                   | text                 | (required) |        |         |
+| `SQL_SQLITE_IS_READ_ONLY`           | boolean              | false      |        |         |
+| `SQL_SQLITE_ACQUIRE_TIMEOUT_MS`     | integer              | 60000      |        |         |
+| `SQL_SQLITE_STREAM_IDLE_TIMEOUT_MS` | integer              | 60000      |        |         |
+| `SQL_SQLITE_EAGER`                  | boolean \| undefined | (optional) |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

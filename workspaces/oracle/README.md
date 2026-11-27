@@ -26,8 +26,16 @@
 
 # @leyyo/sql-oracle
 
-The Oracle driver of `@leyyo/sql`, on `oracledb`. Applications import `oracledb` from here and
-never install it themselves.
+The Oracle driver of `@leyyo/sql`, on `oracledb`. Applications import `oracledb` from
+`@leyyo/sql-oracle/sdk` and never install it themselves.
+
+The library is loaded when a connection opens, never when the driver is imported: importing
+`@leyyo/sql-oracle` loads no oracledb. It is re-exported from the `/sdk` entry only; an application
+that imported `oracledb` from `@leyyo/sql-oracle` changes the import (breaking):
+
+```ts
+import { oracledb } from '@leyyo/sql-oracle/sdk'; // was: import { oracledb } from '@leyyo/sql-oracle'
+```
 
 ```ts
 import { SQL_ORACLE_CONFIG, SqlOracle } from '@leyyo/sql-oracle';
@@ -50,6 +58,7 @@ await main.execute('UPDATE users SET name = :name WHERE id = :id', { id: 7, name
 | `SQL_ORACLE_CONNECT_TIMEOUT_MS`, `_STATEMENT_TIMEOUT_MS`, `_STREAM_IDLE_TIMEOUT_MS` | the timeouts                |
 | `SQL_ORACLE_SSL`                                                                    | `ssl`                       |
 | `SQL_ORACLE_LIB_DIR`                                                                | `libDir`                    |
+| `SQL_ORACLE_EAGER`                                                                  | `eager`                     |
 
 - **Mode.** Without `libDir` oracledb runs in thin mode and needs nothing installed. With it,
   oracledb loads Oracle Instant Client from that folder (thick mode), which servers before 12.1
@@ -57,9 +66,17 @@ await main.execute('UPDATE users SET name = :name WHERE id = :id', { id: 7, name
   The mode belongs to the process: once a connection loads the client, every Oracle connection is
   thick and they all name the same folder; a client cannot be loaded after a thin connection
   opened.
+- **When it opens.** A connection in thin mode opens on its first statement (or transaction,
+  stream, batch), and the driver loads `oracledb` then. A connection in thick mode (`libDir`) is
+  eager by default and opens at bootstrap: Instant Client is loaded once per process and never
+  after a thin connection has opened, so it is loaded at start, before any thin connection opens
+  on its first statement. `eager` (`SQL_ORACLE_EAGER`) of the connection, or `SQL_EAGER` for every
+  connection, wins over both defaults (see "When a connection opens" of `@leyyo/sql`); a thick
+  connection set to `eager: false` fails its first statement with
+  `leyyo.sql.oracle.client-mode` when a thin connection opened before it.
 - **Where.** `database` is the service name; the driver builds an Easy Connect string (`tcps://`
   with `ssl`). A TNS alias or a full connect string goes to `connectString`, and then `host` and
-  `database` are not needed; without either the connection fails at bootstrap.
+  `database` are not needed; without either the connection fails when it opens.
 - **Statements** take `:name` (an object) or `:1`, `:2` (an array), commit on their own, and give
   rows as objects with the column names as Oracle returns them (upper case unless quoted).
   Transactions go through `native` (oracledb's `Pool`), and `main.mapError(e)` turns its errors
@@ -105,6 +122,7 @@ when the server ends it.
 | `SQL_ORACLE_STREAM_IDLE_TIMEOUT_MS`  | integer              | 60000      |        |         |
 | `SQL_ORACLE_SSL`                     | boolean \| undefined | (optional) |        |         |
 | `SQL_ORACLE_LIB_DIR`                 | text \| undefined    | (optional) |        |         |
+| `SQL_ORACLE_EAGER`                   | boolean \| undefined | (optional) |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

@@ -63,7 +63,11 @@ class UserService {
   (a failure to close is logged as a warning). When the
   application has attached a connection of that driver with the same parameters (the options and
   no `.native(...)` of the driver), the knex shares it instead, and that connection's lifecycle
-  opens and closes it; two such connections stop the start (`leyyo.sql.ambiguous-share`). A type
+  closes it; two such connections stop the start (`leyyo.sql.ambiguous-share`). `eager` is not a
+  parameter: it says when a connection opens, not where it goes, so a connection that differs only
+  in it is shared. A shared connection left for its first statement opens at the knex's start,
+  after `SqlHost`, through the connection itself, so its state and health check are its own; the
+  knex reads its client then. A type
   whose driver is not installed stops the start (`leyyo.sql.knex.missing-driver`).
 - **`await`.** `native` runs on the connection: `await`, transactions and streams work on every
   type, and knex never closes the connection. On PostgreSQL, MySQL and Oracle (and on the pooled

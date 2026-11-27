@@ -75,7 +75,11 @@ class UserService {
   closes it at shutdown (a failure to close is logged as a warning). When
   the application has attached a connection of that driver with the same parameters (the options
   and no `.native(...)` of the driver), the instance shares it instead, and that connection's
-  lifecycle opens and closes it; two such connections stop the start (`leyyo.sql.ambiguous-share`).
+  lifecycle closes it; two such connections stop the start (`leyyo.sql.ambiguous-share`). `eager`
+  is not a parameter: it says when a connection opens, not where it goes, so a connection that
+  differs only in it is shared. A shared connection left for its first statement opens at the
+  instance's start, after `SqlHost`, through the connection itself, so its state and health check
+  are its own; the instance reads its client then.
   A type whose driver is not installed stops the start (`leyyo.sql.kysely.missing-driver`).
 - `native` is a `Kysely<DB>` on the connection's own client, through Kysely's dialect of the type:
   the `pg` pool (PostgreSQL), the callback pool under the `mysql2` pool (MySQL), the `node:sqlite`

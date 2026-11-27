@@ -26,8 +26,16 @@
 
 # @leyyo/sql-mssql
 
-The Microsoft SQL Server (and Azure SQL) driver of `@leyyo/sql`, on `mssql` (tedious).
-Applications import `mssql` from here and never install it themselves.
+The Microsoft SQL Server (and Azure SQL) driver of `@leyyo/sql`, on `mssql` (tedious). Applications import `mssql` from
+`@leyyo/sql-mssql/sdk` and never install it themselves.
+
+The library is loaded when a connection opens, never when the driver is imported: importing
+`@leyyo/sql-mssql` loads no mssql. It is re-exported from the `/sdk` entry only; an application that
+imported `mssql` from `@leyyo/sql-mssql` changes the import (breaking):
+
+```ts
+import { mssql } from '@leyyo/sql-mssql/sdk'; // was: import { mssql } from '@leyyo/sql-mssql'
+```
 
 ```ts
 import { SQL_MSSQL_CONFIG, SqlMssql } from '@leyyo/sql-mssql';
@@ -54,9 +62,14 @@ await main.execute('SELECT * FROM users WHERE id = @p0', [7]);
 | `SQL_MSSQL_STREAM_IDLE_TIMEOUT_MS`                                      | `streamIdleTimeoutMs` |
 | `SQL_MSSQL_CANCEL_TIMEOUT_MS`                                           | `cancelTimeoutMs`     |
 | `SQL_MSSQL_SSL`                                                         | `ssl`                 |
+| `SQL_MSSQL_EAGER`                                                       | `eager`               |
 
 mssql reads no environment variable of its own, so the keys have no aliases. The options are the
 same without a config: `.configure({ host, port: 1433, database, user, password })`.
+
+The connection opens on its first statement (or transaction, stream, batch), and the driver loads
+`mssql` then; its config is still checked at start. `eager: true` (`SQL_MSSQL_EAGER`, or `SQL_EAGER`
+for every connection) opens it at bootstrap (see "When a connection opens" of `@leyyo/sql`).
 
 Parameters are named, `@name` (an object); an array binds `@p0`, `@p1`, ... A statement that
 returns a record set counts as a read (`affected` is 0). `native` is mssql's `ConnectionPool`;
@@ -109,6 +122,7 @@ checked out with its locks held.
 | `SQL_MSSQL_STREAM_IDLE_TIMEOUT_MS`  | integer              | 60000      |        |         |
 | `SQL_MSSQL_CANCEL_TIMEOUT_MS`       | integer              | 5000       |        |         |
 | `SQL_MSSQL_SSL`                     | boolean \| undefined | (optional) |        |         |
+| `SQL_MSSQL_EAGER`                   | boolean \| undefined | (optional) |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

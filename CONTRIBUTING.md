@@ -14,9 +14,11 @@ The developer tools (version, commit, publish, banner) come from the global leyy
 - `@leyyo/util-retry` is a peer dependency of `@leyyo/sql`: the runs of a transaction after a
   conflict wait through its `retryTool` (`prd.5.4`), never a retry of its own.
 - `@leyyo/sql` is a peer dependency of every driver, linked with `"*"` as a dev dependency.
-- The library of a driver is installed by that driver only and re-exported from it (`pg` from
-  `@leyyo/sql-postgres`, `mysql2/promise`, `mssql`, `oracledb`). SQLite uses the built-in
-  `node:sqlite`.
+- The library of a driver is installed by that driver only. A driver loads it with
+  `await import(...)` when the connection opens (types with `import type`), so importing the
+  driver loads no library, and re-exports it from its `/sdk` entry only (`pg` from
+  `@leyyo/sql-postgres/sdk`, `mysql` from `@leyyo/sql-mysql/sdk`, `mssql`, `oracledb`), never
+  from its main entry. SQLite uses the built-in `node:sqlite`, loaded the same way.
 - `@leyyo/sql-knex` installs and re-exports `knex`; it never depends on a driver, which the
   application chooses. Its tests use the drivers as dev dependencies.
 - `@leyyo/sql-kysely` installs and re-exports `kysely` the same way; its dialects run on the
@@ -79,6 +81,9 @@ standard TC39 decorators, `@leyyo/core` imported first.
   where it has no form (`same`, `like`, `error`, `anyOf`, `text`, `someOf`). Never Vitest's
   `expect`; ESLint asks for `test` and for an assertion in every test.
 - Test runs are quiet: console output shows only for failing tests.
+- A connection opens on its first statement unless it is eager: a test that checks the open at
+  bootstrap, or reads `native` right after `SqlHost.connect()`, configures the connection with
+  `eager: true` (or loads `SQL_EAGER=true`).
 - Shared helpers come from `@leyyo/core/testing` (`testTool`: config sources, `codeOf`,
   `rejectionOf`, `settle`, a recording hook transport, `envOf` for the keys of a server); never
   copy them into a test file. `sqlSuite` keeps its own few lines, since its peer range of

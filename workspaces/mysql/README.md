@@ -26,8 +26,16 @@
 
 # @leyyo/sql-mysql
 
-The MySQL (and MariaDB) driver of `@leyyo/sql`, on `mysql2`. Applications import `mysql` (the
-promise API of mysql2) from here and never install it themselves.
+The MySQL (and MariaDB) driver of `@leyyo/sql`, on `mysql2`. Applications import `mysql` (the promise API of mysql2) from
+`@leyyo/sql-mysql/sdk` and never install it themselves.
+
+The library is loaded when a connection opens, never when the driver is imported: importing
+`@leyyo/sql-mysql` loads no mysql2. It is re-exported from the `/sdk` entry only; an application
+that imported `mysql` from `@leyyo/sql-mysql` changes the import (breaking):
+
+```ts
+import { mysql } from '@leyyo/sql-mysql/sdk'; // was: import { mysql } from '@leyyo/sql-mysql'
+```
 
 ```ts
 import { SQL_MYSQL_CONFIG, SqlMysql } from '@leyyo/sql-mysql';
@@ -54,9 +62,15 @@ await main.execute('UPDATE users SET name = :name WHERE id = :id', { id: 7, name
 | `SQL_MYSQL_STREAM_IDLE_TIMEOUT_MS`                                      | `streamIdleTimeoutMs` |
 | `SQL_MYSQL_KILL_TIMEOUT_MS`                                             | `killTimeoutMs`       |
 | `SQL_MYSQL_SSL`                                                         | `ssl`                 |
+| `SQL_MYSQL_EAGER`                                                       | `eager`               |
 
 mysql2 reads no environment variable of its own, so the keys have no aliases. The options are
 the same without a config: `.configure({ host, port: 3306, database, user, password })`.
+
+The connection opens on its first statement (or transaction, stream, batch), and the driver loads
+`mysql2` then; its config is still checked at start. `eager: true` (`SQL_MYSQL_EAGER`, or
+`SQL_EAGER` for every connection) opens it at bootstrap (see "When a connection opens" of
+`@leyyo/sql`).
 
 Parameters are `?` (an array) or `:name` (an object; `namedPlaceholders` is on unless
 `.native(...)` turns it off). `native` is mysql2's promise `Pool`; transactions go through it
@@ -104,6 +118,7 @@ user needs the right to kill its own threads, which every MySQL user has (`PROCE
 | `SQL_MYSQL_STREAM_IDLE_TIMEOUT_MS`  | integer              | 60000      |        |         |
 | `SQL_MYSQL_KILL_TIMEOUT_MS`         | integer              | 5000       |        |         |
 | `SQL_MYSQL_SSL`                     | boolean \| undefined | (optional) |        |         |
+| `SQL_MYSQL_EAGER`                   | boolean \| undefined | (optional) |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
 

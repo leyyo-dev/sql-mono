@@ -70,8 +70,8 @@ class ReportService {
 
 - The same options (`pool`, `connectTimeoutMs`, `statementTimeoutMs`, `ssl`) on PostgreSQL,
   MySQL, SQL Server, Oracle and SQLite.
-- Connections open at bootstrap and close at shutdown, with a bounded close (8 s) that never holds
-  the process.
+- Connections open on their first statement (at bootstrap when eager) and close at shutdown, with
+  a bounded close (8 s) that never holds the process.
 - The driver is the only package that installs its library, so one copy runs per process.
 - `connectionScope` (`process`, `request`) is in the options already, so a driver that opens a
   client per request on an edge runtime comes later without changing the API.
@@ -355,6 +355,80 @@ LOG_LEVELS_RULES=leyyo.sql.SqlStatements=debug
 **sql-e297** sql-t294 — A failed statement writes its error class only: the message may hold a value.
 
 **sql-e298** sql-t295 — A stream writes the rows read, a batch the number of its sets, a transaction marks its statements.
+
+## A SQL connection that opens on its first statement (2026-11-27)
+
+**Situation.** A service attaches a PostgreSQL connection for a few admin endpoints and a reporting
+replica that only a nightly job reads. Its pods start often (autoscaling, deploys), and every start
+loads `pg`, opens both pools and waits for them, though most pods never touch the replica before
+they are replaced. A CLI task of the same image pays the same to run one statement.
+
+**In NestJS.** `TypeOrmModule` initializes its `DataSource` when the module starts and retries
+until it connects, unless `manualInitialization` is set and the code calls `initialize()` itself;
+Prisma connects on its first query unless `$connect()` is called. The driver package is imported
+with the module either way, and whether a connection opens early or late is decided per module in
+code.
+
+**What Leyyo offers.** A connection opens on its first `execute`, `transaction`, `stream` or
+`batch`; its config is still read and checked at start, with every other section, so a missing key
+stops the start. The driver loads its library only when the connection opens, and keeps it out of
+its main entry (`@leyyo/sql-postgres/sdk`). `.configure({ eager: true })`, `SQL_POSTGRES_EAGER` or
+`SQL_EAGER` opens it at bootstrap again where that matters more.
+
+```ts
+SqlPostgres.configure(SQL_POSTGRES_CONFIG); // checked at start, opened by its first statement
+SqlPostgres.named('reports').configure(SQL_POSTGRES_CONFIG); // SQL_POSTGRES_REPORTS_EAGER=true to open it at start
+
+await sqls.get().execute('SELECT 1');
+```
+
+**What it brings.**
+
+- A pod that never uses a connection never connects nor loads its library; the start is shorter.
+- The health check is `UP` without a ping until the connection opens, so a connection nobody used
+  yet never takes a pod out of traffic.
+- Concurrent first statements share one open.
+- A first open that fails costs one statement: a required connection fails it and tries again on
+  its next; an optional one is marked down, fails its statements at once and is opened again in
+  the background.
+- The cost moves to the first statement: it pays the connect and the load, and a wrong password
+  or an unreachable server shows there, not at start. `SQL_EAGER=true` brings the start-time check
+  back without a code change.
+- knex and Kysely share the connection as before (`eager` is not a connection parameter) and open
+  it at their own start; migrations and seeds at start open only the connections they have steps
+  for.
+
+**sql-u309** sql-t304, sql-t305, sql-t306, sql-t307, sql-t308
+
+## Oracle thick mode opens at start (2026-11-27)
+
+**Situation.** A service talks to an Oracle 11g server through Instant Client (thick mode,
+`SQL_ORACLE_LIB_DIR`) and to a newer one in thin mode. oracledb loads Instant Client once per
+process, and never after a connection opened in thin mode. If both connections opened on their
+first statement, the order of the first requests would decide whether the thick one can load its
+client.
+
+**In NestJS.** The application calls `oracledb.initOracleClient(...)` itself, early in `main.ts`,
+before any module opens a pool; forgetting it, or a module that opens a thin pool first, shows as
+an error at runtime.
+
+**What Leyyo offers.** A connection in thick mode (`libDir`) is eager by default: it opens at
+bootstrap and loads Instant Client there, before any thin connection opens on its first statement.
+Thin connections stay lazy. `eager` of the connection (`SQL_ORACLE_EAGER`) or `SQL_EAGER` still
+wins.
+
+```ts
+SqlOracle.named('legacy').configure(SQL_ORACLE_CONFIG); // SQL_ORACLE_LEGACY_LIB_DIR set: opens at start
+SqlOracle.configure(SQL_ORACLE_CONFIG); // thin: opens on its first statement
+```
+
+**What it brings.**
+
+- Mixed thin and thick connections work whatever order the requests come in.
+- A missing or wrong Instant Client folder fails at start, not on the first request that needs it.
+- No `initOracleClient` call in the application's code.
+
+**sql-u310**
 
 ## At parity with NestJS
 

@@ -38,7 +38,7 @@ SqlPostgres.configure(SQL_POSTGRES_CONFIG); // `main`, reads SQL_POSTGRES_*
 SqlPostgres.create('reports') // reads SQL_POSTGRES_REPORTS_*
   .configure(SQL_POSTGRES_CONFIG)
   .native({ application_name: 'reports' }) // the library's own options
-  .attach(); // opens at bootstrap, closes at shutdown
+  .attach(); // opens on its first statement, closes at shutdown
 
 @Injectable()
 class ReportService {
@@ -58,14 +58,14 @@ Every driver (the leyyo `dsr` rule) has a DI class `Sql{Driver}`, its setup `Sql
 options type `Sql{Driver}Options`, a config class `Sql{Driver}Config` and its FQN
 `SQL_{DRIVER}_CONFIG`. `create(name?)` gives the setup; the name is `main` without one.
 
-| Method               | Takes                                                                               |
-| -------------------- | ----------------------------------------------------------------------------------- |
-| `.configure(value)`  | required, once: the options, or the config (FQN, class or arrow), read at bootstrap |
-| `.native(options)`   | optional, once: the library's own options, which no environment variable carries    |
-| `.hook(h, options?)` | optional, repeatable: a hook of this connection only (see "Hooks")                  |
-| `.optional()`        | optional, once: the application starts without it (see "Optional connections")      |
-| `.uniques(map)`      | optional, once: the fields of unique constraints (see "A taken unique value ...")   |
-| `.attach()`          | adds the connection to the pool; it opens at bootstrap                              |
+| Method               | Takes                                                                                        |
+| -------------------- | -------------------------------------------------------------------------------------------- |
+| `.configure(value)`  | required, once: the options, or the config (FQN, class or arrow), read at bootstrap          |
+| `.native(options)`   | optional, once: the library's own options, which no environment variable carries             |
+| `.hook(h, options?)` | optional, repeatable: a hook of this connection only (see "Hooks")                           |
+| `.optional()`        | optional, once: the application starts without it (see "Optional connections")               |
+| `.uniques(map)`      | optional, once: the fields of unique constraints (see "A taken unique value ...")            |
+| `.attach()`          | adds the connection to the pool; it opens on its first statement, or at bootstrap when eager |
 
 The config of a driver is an on-demand section: an application that gives options sets none of
 its keys. A connection named other than `main` reads `SQL_{DRIVER}_{NAME}_*` from a fork the
@@ -94,14 +94,14 @@ else. The original error is the cause.
 
 ### Connection scope
 
-`connectionScope` of the options (`SqlConnectionScope`) says how long the client lives:
-`process` (the default) opens it at bootstrap and shares it with every call until shutdown, so
-`native` is one object for the process. `request` is for runtimes that forbid reusing a socket
-across requests (Cloudflare Workers): one client per request, so `native` belongs to the request
-that reads it and is never kept in a field or across requests. The drivers of this repository run
-on Node.js pools and take `process` only; `request` on them is a developer error at attach
-(`leyyo.sql.unsupported-scope`). A driver that runs per request (an edge driver) adds it to its
-`connectionScopes`.
+`connectionScope` of the options (`SqlConnectionScope`) says how long the client lives: `process`
+(the default) opens it once (at bootstrap when it is eager, else on its first statement) and shares
+it with every call until shutdown, so `native` is one object for the process. `request` is for
+runtimes that forbid reusing a socket across requests (Cloudflare Workers): one client per request,
+so `native` belongs to the request that reads it and is never kept in a field or across requests.
+The drivers of this repository run on Node.js pools and take `process` only; `request` on them is a
+developer error at attach (`leyyo.sql.unsupported-scope`). A driver that runs per request (an edge
+driver) adds it to its `connectionScopes`.
 
 ### A taken unique value as the error of its field
 
@@ -211,26 +211,70 @@ class TransferService {
 `@leyyo/sql/testing/suite` has `sqlSuite`, the tests every driver passes. A driver's config uses
 `SqlPoolConfig` for its `pool` fields.
 
+## When a connection opens
+
+A connection opens on its first statement unless it is eager:
+
+| Connection                                                              | Opens                                                      |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------- |
+| eager: `.configure({ eager: true })`, `SQL_{DRIVER}_EAGER`, `SQL_EAGER` | at bootstrap                                               |
+| Oracle in thick mode (`libDir`), unless `eager: false`                  | at bootstrap (see `@leyyo/sql-oracle`)                     |
+| any other                                                               | on its first `execute`, `transaction`, `stream` or `batch` |
+
+```ts
+SqlPostgres.configure(SQL_POSTGRES_CONFIG); // checked at start, opened by its first statement
+SqlPostgres.named('reports').configure({ ...options, eager: true }); // opened at bootstrap
+```
+
+- The config of every connection is read and checked at bootstrap, opened or not: a missing or
+  wrong key stops the start (`ConfigLoadError`) though nothing connects.
+- A connection that opens on its first statement loads its driver's library then (the driver
+  imports it with `await import(...)`), so a process whose connection is never used never loads
+  `pg`, `mysql2`, `mssql`, `oracledb` or `node:sqlite`. That first statement pays the connect and
+  the load, and a wrong password or an unreachable server shows on it, not at start. Concurrent
+  first statements share one open.
+- A first open that fails costs that statement: a required connection fails it with the mapped
+  error (`SqlUnavailableError` for a refused connection) and tries again on its next statement; an
+  optional one is marked down, fails its statements at once and is opened again in the background
+  (see "Optional connections").
+- `SQL_EAGER` (`SqlConfig`, `SQL_CONFIG`) wins over `SQL_{DRIVER}_EAGER` and `eager` of every
+  connection: `true` opens every connection at bootstrap, `false` leaves every one for its first
+  statement. Turn it on where a late credential error or the cost of the first statement matters
+  more than a faster start.
+- A connection named other than `main` reads its own key, `SQL_{DRIVER}_{NAME}_EAGER`
+  (`SQL_POSTGRES_REPORTS_EAGER`).
+- `.native` of a connection that has not opened yet throws `leyyo.sql.not-open`: read it after a
+  statement of the connection, `await sqls.get(SqlPostgres, 'reports').connect()` before it, or
+  make the connection eager.
+- The migrations and seeds of `@leyyo/sql-migrate` that run at start open only the connections
+  they have steps for; knex and Kysely open a connection they share at their own start (see their
+  READMEs).
+- After shutdown nothing opens a connection again: its statements fail with `SqlUnavailableError`.
+- `connection.$leyyo.isEager()` tells what the settings decided, once the config is loaded.
+
 ## Optional connections
 
-Every connection is required: one that cannot open at bootstrap stops the start. A connection the
-application can run without says so where it is defined:
+Every connection is required: an eager one that cannot open at bootstrap stops the start, and one
+left for its first statement fails that statement. A connection the application can run without
+says so where it is defined:
 
 ```ts
 SqlPostgres.named('reports').configure(SQL_POSTGRES_CONFIG).optional();
 ```
 
-When it cannot open, it is logged once as down (`connections` of `@leyyo/core`) and tried again in
-the background; its statements fail at once with `SqlUnavailableError` until it is back, logged
-once too. A statement that fails with `SqlUnavailableError` marks it down the same way; no other
-class does (a timeout or a refused right fails only that statement). Its health check shows `required: false`, and `usedBy` lists the classes that
-inject it (`@InjectSql`).
+When it cannot open (at bootstrap or on its first statement), it is logged once as down
+(`connections` of `@leyyo/core`) and tried again in the background; its statements fail at once with
+`SqlUnavailableError` until it is back, logged once too. A statement that fails with
+`SqlUnavailableError` marks it down the same way; no other class does (a timeout or a refused right
+fails only that statement). Its health check shows `required: false`, and `usedBy` lists the classes
+that inject it (`@InjectSql`).
 
 ## Health and metrics
 
 `SqlHost` registers a non-critical health check per connection, `sql-<name>` (`ping`), in
-`healthChecks` of `@leyyo/core`, and `sqlMetrics` measures the statements through
-`metricFactory` of `@leyyo/core`, creating its metrics at their first use:
+`healthChecks` of `@leyyo/core`; a connection that has not opened yet is `UP` (idle) without a ping,
+which never opens it, and `sqlMetrics` measures the statements through `metricFactory` of
+`@leyyo/core`, creating its metrics at their first use:
 
 | Metric                       | Labels                 |
 | ---------------------------- | ---------------------- |
@@ -331,9 +375,17 @@ its own:
   `.attach()`, with `attachGuard`) and `SqlLayerItemBase` the base of its items (the name, the
   type, `database`, `isOwned`, `resolve()` loads the driver at bootstrap, `close()`).
   `sqlLayerConnections.resolve(driver, ...)` shares an attached connection with the same
-  parameters or opens one of the layer's own (`{layer}-{name}`). The host and the inject
-  decorator stay in the layer's package: the lifecycle and the build read them from the class they
-  are written on.
+  parameters (all options but `eager`, which says when a connection opens, not where it goes),
+  opening it then when it was left for its first statement, or opens one of the layer's own
+  (`{layer}-{name}`). The host and the inject decorator stay in the layer's package: the lifecycle
+  and the build read them from the class they are written on.
+- A driver loads its library in `open(options)` with `await import(...)` (its types with
+  `import type`) and re-exports it from its `/sdk` entry only, never from its main entry, so
+  importing the driver loads no library. `static defaultEager` (`false` on `SqlBase`) says whether
+  its connections open at bootstrap when neither their `eager` nor `SQL_EAGER` says; a memory
+  driver that loads nothing sets `true`. A driver whose connections must open at start in some
+  setups overrides `eagerOf(options)` (Oracle's thick mode). `static direction` (`mixed`) says what
+  it does with its server, for `connections` of `@leyyo/core`.
 - The connection fields of a driver's config (host, port, database, user, password, SSL, a file)
   are `@Sealed()` (`dsr.9.1`); the pool and the timeouts are not.
 
@@ -361,7 +413,12 @@ options by default), for every driver.
 
 ## Environment variables
 
-None: the package reads no environment variable.
+| Key         | Type                 | Default    | Secret | Aliases |
+| ----------- | -------------------- | ---------- | ------ | ------- |
+| `SQL_EAGER` | boolean \| undefined | (optional) |        |         |
+
+`SqlConfig` (`SQL_CONFIG`), for every SQL connection of the process; it wins over the same key of a
+driver's config (`SQL_{DRIVER}_EAGER`) and over `.configure(...)`.
 
 ## Errors
 

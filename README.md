@@ -24,8 +24,9 @@
 # @leyyo/sql-mono
 
 SQL databases of the Leyyo platform for Node.js: the SQL base and its drivers. A connection is
-named, set up the same way for every database, opens at bootstrap and closes at shutdown, and is
-injected into services. It runs plain statements with `execute`; everything else goes through the
+named, set up the same way for every database, opens on its first statement (at bootstrap when it
+is eager) and closes at shutdown, and is injected into services. A driver loads its library only
+when a connection opens and re-exports it from its `/sdk` entry (`@leyyo/sql-postgres/sdk`). It runs plain statements with `execute`; everything else goes through the
 library's own client (`native`). Errors of every library come out as the same error classes. Each
 workspace versions on its own.
 

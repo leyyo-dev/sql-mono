@@ -115,8 +115,8 @@ migrations, with `kind` `seed` in the same history.
   second copy.
 - **SQL seed files** are for plain tables only.
 
-A seed in code runs once every connection is open and the container is ready, so it may inject a
-repository:
+A seed in code runs at the end of bootstrap, once the container is ready, so it may inject a
+repository; a connection its statements use opens on the first of them:
 
 ```ts
 import { inject } from '@leyyo/core';
@@ -190,9 +190,12 @@ other ids on every database a seed runs on, so a seed never writes them and neve
 | `SQL_SEED_ON_START`       | seeds at start (`leyyo start --seed`), off by default                      |
 | `sqlMigrate.migrate(...)` | the same from code, with the arguments of the task; `sqlMigrate.seed(...)` |
 
-A task runs after the bootstrap stage, with every connection open and the container ready. At
-start, the migrations run at bootstrap right after `SqlHost` opened the connections, and the seeds
-at the end of bootstrap, after every other bootstrap hook; both before the ready stage, where
-servers start to listen. A process started for a task skips the settings at start. A connection
-that is not attached, or arguments of another form, are developer errors that list the attached
-connections. Each applied step is logged at `info` with its version, name and duration.
+A task runs after the bootstrap stage, with the container ready; a connection that is not eager
+opens on the task's first statement on it. At start, the migrations run at bootstrap right after
+`SqlHost` has checked the config of the connections and opened the eager ones, and the seeds at the
+end of bootstrap, after every other bootstrap hook; both before the ready stage, where servers start
+to listen. They open only the connections they have steps for: a connection left for its first
+statement (`@leyyo/sql`, "When a connection opens") that has no migration or seed stays closed and
+opens on its first statement later. A process started for a task skips the settings at start. A
+connection that is not attached, or arguments of another form, are developer errors that list the
+attached connections. Each applied step is logged at `info` with its version, name and duration.

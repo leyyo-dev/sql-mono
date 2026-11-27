@@ -70,6 +70,8 @@ describe('SQLite', () => {
       SQL_SQLITE_FILE: ':memory:',
       SQL_SQLITE_REPORTS_FILE: ':memory:',
       SQL_SQLITE_REPORTS_IS_READ_ONLY: 'true',
+      // `main` opens on its first statement; `reports` at start, through its own key.
+      SQL_SQLITE_REPORTS_EAGER: 'true',
     };
     config.load({
       sources: [testTool.source(values, 'env')],
@@ -274,7 +276,9 @@ describe('SQLite', () => {
 
   test('[sql-t272] the config gives the default timeouts: 60 s for the connection and for a stream', async () => {
     const db = SqlSqlite.create().configure(SQL_SQLITE_CONFIG).attach();
-    config.load({ sources: [testTool.source({ SQL_SQLITE_FILE: ':memory:' }, 'env')] });
+    config.load({
+      sources: [testTool.source({ SQL_SQLITE_FILE: ':memory:', SQL_SQLITE_EAGER: 'true' }, 'env')],
+    });
     testMatch.like(config.get(SqlSqliteConfig), {
       acquireTimeoutMs: 60_000,
       streamIdleTimeoutMs: 60_000,

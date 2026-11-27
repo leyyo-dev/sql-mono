@@ -1,5 +1,8 @@
 import {
   BaseError,
+  config,
+  type Connection,
+  type ConnectionDirection,
   connections,
   DeveloperError,
   networkErrors,
@@ -17,6 +20,7 @@ import { SqlIntegrityError } from './errors/sql-integrity.error.ts';
 import { SqlRaisedError } from './errors/sql-raised.error.ts';
 import { SqlTimeoutError } from './errors/sql-timeout.error.ts';
 import { SqlUnavailableError } from './errors/sql-unavailable.error.ts';
+import { SqlConfig } from './config/sql.config.ts';
 import { SQL_TIMEOUT_DEFAULTS } from './timeouts.ts';
 import { sqlLimits } from './limits.ts';
 import type { SqlConnectionScope } from './sql-connection-scope.ts';
@@ -169,6 +173,11 @@ export interface SqlBaseLeyyo<O> {
   /** What `.native(...)` gave the driver; `undefined` without it. */
   readonly library: unknown;
   /**
+   * Whether the connection opens at start: `SQL_EAGER`, else its own `eager`, else the driver's
+   * default (`defaultEager`, `eagerOf`). Reads its options (after the config load).
+   */
+  isEager(): boolean;
+  /**
    * Gives the connection the hooks of its own (`.hook(...)` of its setup); its setup calls it
    * before the connection opens.
    */
@@ -197,7 +206,8 @@ export interface SqlBaseLeyyo<O> {
 /**
  * A named connection to a SQL database, usually a pool. Drivers extend it with the type of their
  * library's client (`N`), their options interface (`O`) and their config interface (`C`, the
- * options by default); the lifecycle opens it at bootstrap and closes it at shutdown.
+ * options by default); `SqlHost` opens it at bootstrap when it is eager, else its first statement
+ * does, and the lifecycle closes it at shutdown.
  */
 export abstract class SqlBase<
   N = unknown,
@@ -224,6 +234,21 @@ export abstract class SqlBase<
     const setup = this.create(name);
     return { configure: (value) => setup.configure(value) };
   }
+
+  /**
+   * What the driver does with its server: `mixed` for a SQL database (it is queried, and a
+   * database may also push to it, e.g. a `LISTEN`). A driver that differs overrides it. Read by
+   * `SqlHost` to decide when the connection opens (`connections.start` of `@leyyo/core`).
+   */
+  static direction: ConnectionDirection = 'mixed';
+
+  /**
+   * Whether a connection of the driver opens at start when neither its own `eager` (option or
+   * key) nor `SQL_EAGER` says: off, so it opens on its first statement. A memory driver says
+   * `true`: it loads no library and opens nothing real, so its `native` reads right after the
+   * start; `eager: false` still makes it open on its first use.
+   */
+  static defaultEager = false;
 
   /** The name of the connection, unique among the SQL connections of the process. */
   readonly name: string;
@@ -277,6 +302,7 @@ export abstract class SqlBase<
   get $leyyo(): SqlBaseLeyyo<O> {
     this._leyyo ??= {
       options: () => this._options(),
+      isEager: () => this._areaSettings()?.eager ?? this.eagerOf(this._options()),
       library: this._libraryGiven,
       setHooks: (own) => {
         this._ownHooks = own;
@@ -307,8 +333,8 @@ export abstract class SqlBase<
         'The native client exists once the connection is open',
         {
           database: this.name,
-          hint: 'The lifecycle opens the connection at bootstrap and closes it at shutdown; before and after, there is no native client.',
-          fix: `Read native in code that runs after bootstrap (a request handler, a job), not at import or in a constructor: sqls.get(${this.constructor.name}, '${this.name}').native.\nIn a script without the lifecycle, call await connection.connect() first.`,
+          hint: 'The connection opens at bootstrap when it is eager (eager: true, SQL_<DRIVER>_EAGER, SQL_EAGER), else on its first statement, and closes at shutdown; before and after, there is no native client.',
+          fix: `Read native after a statement of the connection, await sqls.get(${this.constructor.name}, '${this.name}').connect() before it, or open it at start with .configure({ eager: true }) (SQL_EAGER=true).\nIn a script without the lifecycle, call await connection.connect() first.`,
         },
       );
     }
@@ -334,14 +360,19 @@ export abstract class SqlBase<
     return PROCESS_SCOPE;
   }
 
+  /** What the driver does with its server: the `static direction` of its class. */
+  get direction(): ConnectionDirection {
+    return (this.constructor as { direction?: ConnectionDirection }).direction ?? 'mixed';
+  }
+
   /** Whether the connection is open. */
   get isConnected(): boolean {
     return this._native !== undefined;
   }
 
   /**
-   * Opens the connection; the lifecycle calls it at bootstrap. Does nothing when it is open. A
-   * config section given to `.configure(...)` is read here, after the config is loaded. Once it is
+   * Opens the connection: `SqlHost` calls it at bootstrap for an eager connection, else its first
+   * statement does (through `connections`). Does nothing when it is open. A config section given to `.configure(...)` is read here, after the config is loaded. Once it is
    * open, the hooks are told (`opened`), without waiting for them: the connection's own
    * (`.hook(...)` of its setup) when it has any, else those of `sqls.hook(...)` and of every data
    * source.
@@ -447,7 +478,9 @@ export abstract class SqlBase<
       yield* open.stream<R>(sql, params);
       return;
     }
-    connections.find('sql', this.name)?.assertUp();
+    const connection = connections.find('sql', this.name);
+    connection?.assertUp();
+    await this._openOnUse(connection);
     const native = this._native;
     if (native === undefined) {
       throw new SqlUnavailableError({ database: this.name, op: 'stream' });
@@ -629,7 +662,9 @@ export abstract class SqlBase<
     work: (tx: SqlTransaction) => Promise<T>,
     options: SqlTransactionOptions,
   ): Promise<T> {
-    connections.find('sql', this.name)?.assertUp();
+    const connection = connections.find('sql', this.name);
+    connection?.assertUp();
+    await this._openOnUse(connection);
     const native = this._native;
     if (native === undefined) {
       throw new SqlUnavailableError({ database: this.name, op: 'transaction' });
@@ -850,6 +885,9 @@ export abstract class SqlBase<
     const connection = connections.find('sql', this.name);
     if (isStatement) {
       connection?.assertUp();
+      // A connection left for its first use opens here; concurrent first statements share one
+      // open. The ping of the health check never opens it (an idle connection is not checked).
+      await this._openOnUse(connection);
     }
     try {
       const native = this._native;
@@ -1005,6 +1043,21 @@ export abstract class SqlBase<
     }
   }
 
+  /**
+   * Opens a connection left for its first use (`connection.ensureOpen()` of `@leyyo/core`):
+   * nothing once it is open, and nothing without a `SqlHost` (a script that opens it itself).
+   */
+  private async _openOnUse(connection: Connection | undefined): Promise<void> {
+    if (connection !== undefined && this._native === undefined) {
+      await connection.ensureOpen();
+    }
+  }
+
+  /** `SQL_EAGER`, once the config is loaded. */
+  private _areaSettings(): SqlConfig | undefined {
+    return config.isLoaded ? config.get(SqlConfig) : undefined;
+  }
+
   /** The options, resolved once. */
   private _options(): O {
     this._resolved ??= this._optionsOf(this._settings);
@@ -1053,7 +1106,11 @@ export abstract class SqlBase<
     return given ?? 'process';
   }
 
-  /** Creates the client of the library from the options and checks that the database answers. */
+  /**
+   * Creates the client of the library from the options and checks that the database answers. A
+   * driver loads its library here (`await import(...)`, types with `import type`), so an
+   * application whose connection never opens never loads it.
+   */
   protected abstract open(options: O): Promise<N>;
   /** Closes the client of the library. */
   protected abstract shut(native: N): Promise<void>;
@@ -1065,6 +1122,18 @@ export abstract class SqlBase<
    * @throws {DeveloperError} `leyyo.sql.unsupported-transaction` for options the database has not.
    */
   protected begin?(native: N, options: SqlTransactionOptions): Promise<SqlNativeTransaction>;
+
+  /**
+   * Whether the connection opens at start when `SQL_EAGER` does not say: its own `eager`, else the
+   * driver's `static defaultEager`. A driver whose connections must open at start in some setups
+   * (Oracle's thick mode, which loads Instant Client once per process) overrides it.
+   */
+  protected eagerOf(options: O): boolean {
+    return (
+      (options as { readonly eager?: boolean }).eager ??
+      (this.constructor as { defaultEager?: boolean }).defaultEager === true
+    );
+  }
 
   /**
    * The rows of a select as they come; by default read whole through `run`. A driver whose library

@@ -1,5 +1,6 @@
 import {
   connections,
+  type ConnectionSpec,
   Injectable,
   logger,
   type Connection,
@@ -18,32 +19,47 @@ const log = logger.named('leyyo.sql.SqlHost');
 // The pool with the methods the package uses itself.
 
 /**
- * Puts the SQL connections into the lifecycle: they open at bootstrap and close at shutdown.
- * Every connection gets a non-critical health check, `sql-<name>`, through `healthChecks` of
- * `@leyyo/core`; it runs once the application plugs a health package into the core. Joins the
+ * Puts the SQL connections into the lifecycle: an eager connection opens at bootstrap, any other
+ * on its first statement; all close at shutdown. Every connection gets a non-critical health
+ * check, `sql-<name>`, through `healthChecks` of `@leyyo/core`; it runs once the application plugs
+ * a health package into the core, and is `UP` (idle) until the connection opens. Joins the
  * application when the package is imported; never call it yourself.
  */
 @Injectable()
 export class SqlHost {
   /**
-   * Opens every attached connection; a required one that fails stops the start, an optional one
-   * (`.optional()`) is tried again in the background.
+   * Reads the config of every attached connection (a wrong config stops the start, opened or
+   * not), then opens the eager ones (`.configure({ eager: true })`, `SQL_<DRIVER>_EAGER`,
+   * `SQL_EAGER`). Any other opens on its first statement, transaction, stream or batch (its driver
+   * loads its library then); the migrations and seeds of `@leyyo/sql-migrate` that run at start
+   * open the connections they run on there. A required connection that fails to open at start
+   * stops it, an optional one (`.optional()`) is tried again in the background.
+   * @throws {ConfigLoadError} when a connection's config is missing or wrong, and the errors of
+   * an eager connection's open.
    */
   @OnBootstrap()
   async connect(): Promise<void> {
     sqls.$leyyo.verify();
-    await Promise.all(
-      sqls.list().map((d) =>
-        connections.open({
-          area: 'sql',
-          name: d.name,
-          open: () => d.connect(),
-          probe: () => connections.probe(d),
-          unavailable: () => new SqlUnavailableError({ database: d.name, op: 'down' }),
-        }),
-      ),
-    );
+    const list = sqls.list();
+    // Read and checked at start, also for a connection that opens later.
+    list.forEach((d) => d.$leyyo.options());
+    const specs = list.map((d) => this._specOf(d));
+    specs.forEach((s) => connections.register(s));
+    await Promise.all(specs.map((s) => connections.start(s)));
     this._registerChecks();
+  }
+
+  /** How `connections` opens a connection, and when (its direction, whether it is eager). */
+  private _specOf(database: SqlBase): ConnectionSpec {
+    return {
+      area: 'sql',
+      name: database.name,
+      open: () => database.connect(),
+      probe: () => connections.probe(database),
+      unavailable: () => new SqlUnavailableError({ database: database.name, op: 'down' }),
+      direction: database.direction,
+      isEager: database.$leyyo.isEager(),
+    };
   }
 
   /**

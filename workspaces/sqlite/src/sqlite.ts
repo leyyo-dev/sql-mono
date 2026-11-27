@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { DatabaseSync, type DatabaseSyncOptions, type SQLInputValue } from 'node:sqlite';
+import type { DatabaseSync, DatabaseSyncOptions, SQLInputValue } from 'node:sqlite';
 import { DeveloperError, logger } from '@leyyo/core';
 import {
   SqlAuthenticationError,
@@ -101,13 +101,14 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
     }
   }
 
-  protected open(options: SqlSqliteOptions): Promise<DatabaseSync> {
+  protected async open(options: SqlSqliteOptions): Promise<DatabaseSync> {
     this._acquireTimeoutMs = options.acquireTimeoutMs ?? SQL_TIMEOUT_DEFAULTS.fileAcquireMs;
-    const db = new DatabaseSync(options.file, {
+    // Loaded on the first open: an application whose connection never opens never loads it.
+    const { DatabaseSync } = await import('node:sqlite');
+    return new DatabaseSync(options.file, {
       ...this._library,
       readOnly: options.isReadOnly ?? false,
     });
-    return Promise.resolve(db);
   }
 
   protected shut(native: DatabaseSync): Promise<void> {

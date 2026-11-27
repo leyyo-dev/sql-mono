@@ -12,7 +12,8 @@ import {
   sqlKyselyTypes,
   type SqlKyselyType,
 } from '@leyyo/sql-kysely';
-import { mysql, SqlMysql } from '@leyyo/sql-mysql';
+import { SqlMysql } from '@leyyo/sql-mysql';
+import { mysql } from '@leyyo/sql-mysql/sdk';
 import { SqlPostgres } from '@leyyo/sql-postgres';
 import { SqlSqlite } from '@leyyo/sql-sqlite';
 

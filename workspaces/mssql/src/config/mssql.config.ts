@@ -55,4 +55,9 @@ export class SqlMssqlConfig implements SqlMssqlOptions {
   @Field('leyyo.core.Integer') cancelTimeoutMs = SQL_MSSQL_CANCEL_TIMEOUT_DEFAULT_MS;
   /** `SQL_MSSQL_SSL`. */
   @Field('boolean | undefined') @Sealed() ssl: boolean | undefined;
+  /**
+   * `SQL_MSSQL_EAGER`: the connection opens at start; off when missing (it opens on its first
+   * statement). `SQL_EAGER` wins over it.
+   */
+  @Field('boolean | undefined') eager: boolean | undefined;
 }

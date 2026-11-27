@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { attachGuard, DeveloperError, logger, setupChecks } from '@leyyo/core';
+import { attachGuard, connections, DeveloperError, logger, setupChecks } from '@leyyo/core';
 import type { SqlBase } from './base.ts';
 import { sqls } from './pool.ts';
 import { sqlBuildScope } from './setup.ts';
@@ -108,7 +108,7 @@ class SqlLayerConnectionsImpl implements SqlLayerConnections {
       .filter(
         (d) =>
           d.constructor === probe.constructor &&
-          isDeepStrictEqual(d.$leyyo.options(), wanted) &&
+          isDeepStrictEqual(this._paramsOf(d.$leyyo.options()), this._paramsOf(wanted)) &&
           d.$leyyo.library === undefined,
       );
     if (matches.length > 1) {
@@ -129,6 +129,10 @@ class SqlLayerConnectionsImpl implements SqlLayerConnections {
         [label]: name,
         connection: shared.name,
       });
+      // The item reads the connection's client when it is made, so a connection left for its
+      // first statement opens here, through `connections` when `SqlHost` registered it.
+      const connection = connections.find('sql', shared.name);
+      await (connection === undefined ? shared.connect() : connection.ensureOpen());
       return { database: shared, isOwned: false };
     }
     // A connection of its own has a name of its own: under the item's name it would share the
@@ -139,6 +143,16 @@ class SqlLayerConnectionsImpl implements SqlLayerConnections {
       .$leyyo.build();
     await owned.connect();
     return { database: owned, isOwned: true };
+  }
+
+  /**
+   * The connection parameters of options (`dsr.5.5`): all but `eager`, which says when a
+   * connection opens, not where it goes.
+   */
+  private _paramsOf(options: object): object {
+    const params: Record<string, unknown> = { ...options };
+    delete params['eager'];
+    return params;
   }
 }
 

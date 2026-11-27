@@ -5,6 +5,7 @@ import {
   connections,
   DeveloperError,
   Field,
+  Fqn,
   HookSet,
   type HookTransport,
   setupChecks,
@@ -66,11 +67,18 @@ export interface SqlServerOptions {
   /** Whether the connection is encrypted; the details go to the driver's `.native(...)`. */
   readonly ssl?: boolean | undefined;
   /**
-   * How long the client lives: `process` (default), opened at bootstrap and shared until
-   * shutdown; `request`, one per request, only on a driver that runs so (an edge driver), else a
-   * developer error (`leyyo.sql.unsupported-scope`).
+   * How long the client lives: `process` (default), one opened at start or on its first use and
+   * shared until shutdown; `request`, one per request, only on a driver that runs so (an edge
+   * driver), else a developer error (`leyyo.sql.unsupported-scope`).
    */
   readonly connectionScope?: SqlConnectionScope | undefined;
+  /**
+   * Whether the connection opens at start. Off by default: it opens on its first statement (or
+   * transaction, stream, batch), so the driver loads its library and connects only then, and a
+   * wrong password shows there; its config is still read and checked at start. `SQL_EAGER` wins
+   * over it.
+   */
+  readonly eager?: boolean | undefined;
 }
 
 /** The options of a database in a file. */
@@ -92,17 +100,27 @@ export interface SqlFileOptions {
    */
   readonly streamIdleTimeoutMs?: number | undefined;
   /**
-   * How long the client lives: `process` (default), opened at bootstrap and shared until
-   * shutdown; `request`, one per request, only on a driver that runs so (an edge driver), else a
-   * developer error (`leyyo.sql.unsupported-scope`).
+   * How long the client lives: `process` (default), one opened at start or on its first use and
+   * shared until shutdown; `request`, one per request, only on a driver that runs so (an edge
+   * driver), else a developer error (`leyyo.sql.unsupported-scope`).
    */
   readonly connectionScope?: SqlConnectionScope | undefined;
+  /**
+   * Whether the connection opens at start. Off by default: it opens on its first statement (or
+   * transaction, stream, batch), so the driver loads its library and connects only then, and a
+   * wrong password shows there; its config is still read and checked at start. `SQL_EAGER` wins
+   * over it.
+   */
+  readonly eager?: boolean | undefined;
 }
 
 /**
  * The pool part of a driver's config class (`<PREFIX>_POOL_MIN`, `_POOL_MAX`,
  * `_POOL_IDLE_TIMEOUT_MS`, `_POOL_ACQUIRE_TIMEOUT_MS`): `@Field(SqlPoolConfig) pool!: SqlPoolConfig`.
+ * Its FQN lets the data-source hooks find it by the field's type, so the pool's values reach
+ * their `fields` (an object no class describes is left out there).
  */
+@Fqn('leyyo.sql.SqlPoolConfig')
 export class SqlPoolConfig implements SqlPoolOptions {
   /** The fewest connections kept open. */
   @Field('leyyo.core.Integer | undefined') min: number | undefined;
@@ -298,7 +316,8 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
   }
 
   /**
-   * Creates the connection and adds it to the pool; it opens at bootstrap.
+   * Creates the connection and adds it to the pool; it opens at bootstrap when it is eager, else
+   * on its first statement.
    * @throws {DeveloperError} `leyyo.core.pool.attach-in-construction`,
    * `leyyo.core.pool.attach-from-package` (`attachGuard`), `leyyo.sql.missing-options` without
    * `.configure(...)`, `leyyo.sql.no-config` for a config given to a driver without one,

@@ -23,6 +23,11 @@ afterEach(async () => {
   await testResets.$testRun();
 });
 
+/**
+ * A connection that opens at bootstrap: these tests check the open at start and what follows it;
+ * a connection left for its first statement is covered by sql-t304 and the tests after it.
+ */
+const EAGER = { file: ':memory:', eager: true };
 describe('health checks', () => {
   test('[sql-t83] every connection gets a non-critical check in the health checks of the core', async () => {
     const infra = testTool.infra();
@@ -42,7 +47,7 @@ describe('health checks', () => {
     vi.useFakeTimers();
     const infra = testTool.infra();
     config.load({ sources: [testTool.source()] });
-    const cache = FakeDatabase.create('cache').configure({ file: ':memory:' }).optional().attach();
+    const cache = FakeDatabase.create('cache').configure(EAGER).optional().attach();
     cache.failOpen = fakeLibraryError('unavailable', 'refused');
     const host = new SqlHost();
     await host.connect();
@@ -61,7 +66,7 @@ describe('health checks', () => {
 
   test('[sql-t85] a required connection that cannot open stops the start', async () => {
     config.load({ sources: [testTool.source()] });
-    const main = FakeDatabase.create('main').configure({ file: ':memory:' }).attach();
+    const main = FakeDatabase.create('main').configure(EAGER).attach();
     main.failOpen = fakeLibraryError('unavailable', 'refused');
     await assert.rejects(new SqlHost().connect(), SqlUnavailableError);
   });
@@ -86,7 +91,7 @@ describe('health checks', () => {
 
   test('[sql-t87] refused credentials or a statement timeout fail that call only; the connection stays up', async () => {
     config.load({ sources: [testTool.source()] });
-    const cache = FakeDatabase.create('cache').configure({ file: ':memory:' }).optional().attach();
+    const cache = FakeDatabase.create('cache').configure(EAGER).optional().attach();
     const host = new SqlHost();
     await host.connect();
     onTestFinished(() => host.close());
@@ -138,8 +143,8 @@ describe('health checks', () => {
 describe('closing', () => {
   test('[sql-t89] a connection that never closes is given up after the close budget and named once; the others close', async () => {
     config.load({ sources: [testTool.source()] });
-    const stuck = FakeDatabase.create('stuck').configure({ file: ':memory:' }).attach();
-    const other = FakeDatabase.create('other').configure({ file: ':memory:' }).attach();
+    const stuck = FakeDatabase.create('stuck').configure(EAGER).attach();
+    const other = FakeDatabase.create('other').configure(EAGER).attach();
     const host = new SqlHost();
     await host.connect();
     stuck.shutGate = new Promise(() => undefined);
@@ -164,7 +169,7 @@ describe('closing', () => {
   test('[sql-t90] the close budget is 8 s by default; a close that fails within it is logged with its error', async () => {
     assert.equal(SQL_TIMEOUT_DEFAULTS.closeMs, 8000);
     config.load({ sources: [testTool.source()] });
-    const failing = FakeDatabase.create('failing').configure({ file: ':memory:' }).attach();
+    const failing = FakeDatabase.create('failing').configure(EAGER).attach();
     const host = new SqlHost();
     await host.connect();
     const refused = new Error('close refused');
@@ -184,8 +189,8 @@ describe('closing', () => {
 
   test('[sql-t279] the HookCall of the lifecycle gives the close its budget, never NaN', async () => {
     config.load({ sources: [testTool.source()] });
-    const stuck = FakeDatabase.create('stuck').configure({ file: ':memory:' }).attach();
-    FakeDatabase.create('other').configure({ file: ':memory:' }).attach();
+    const stuck = FakeDatabase.create('stuck').configure(EAGER).attach();
+    FakeDatabase.create('other').configure(EAGER).attach();
     const host = new SqlHost();
     await host.connect();
     stuck.shutGate = new Promise(() => undefined);

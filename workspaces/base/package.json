@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/sql",
-  "version": "2.0.26",
+  "version": "2.0.27",
   "description": "The SQL base of the Leyyo platform for Node.js: named connections, one execute, one set of errors and the shared driver tests",
   "keywords": [
     "leyyo",
@@ -59,12 +59,12 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.92",
+    "@leyyo/core": "^2.0.112",
     "@leyyo/util-retry": "^2.0.1",
     "vitest": "^5.0.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.92",
+    "@leyyo/core": "^2.0.112",
     "@leyyo/util-retry": "^2.0.1"
   },
   "peerDependenciesMeta": {

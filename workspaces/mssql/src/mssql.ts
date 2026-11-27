@@ -19,7 +19,7 @@ import {
   type SqlSettings,
   type SqlTransactionOptions,
 } from '@leyyo/sql';
-import mssql from 'mssql';
+import type mssqlLibrary from 'mssql';
 import type { config as MssqlConfig, ConnectionPool, Request } from 'mssql';
 import {
   SQL_MSSQL_CANCEL_TIMEOUT_DEFAULT_MS,
@@ -29,12 +29,15 @@ import {
 
 const log = logger.named('leyyo.sql.SqlMssql');
 
-/** The isolation levels of mssql. */
-const ISOLATION: Readonly<Record<SqlIsolation, number>> = {
-  'read-uncommitted': mssql.ISOLATION_LEVEL.READ_UNCOMMITTED,
-  'read-committed': mssql.ISOLATION_LEVEL.READ_COMMITTED,
-  'repeatable-read': mssql.ISOLATION_LEVEL.REPEATABLE_READ,
-  serializable: mssql.ISOLATION_LEVEL.SERIALIZABLE,
+/** The mssql library, loaded when a connection opens. */
+type MssqlLibrary = typeof mssqlLibrary;
+
+/** The names of the isolation levels in `ISOLATION_LEVEL` of mssql. */
+const ISOLATION: Readonly<Record<SqlIsolation, keyof MssqlLibrary['ISOLATION_LEVEL']>> = {
+  'read-uncommitted': 'READ_UNCOMMITTED',
+  'read-committed': 'READ_COMMITTED',
+  'repeatable-read': 'REPEATABLE_READ',
+  serializable: 'SERIALIZABLE',
 };
 
 /** The rows a stream keeps before it pauses its request. */
@@ -136,6 +139,7 @@ const CONSTRAINT_MESSAGES = [/constraint ['"]([^'"]+)['"]/i, /unique index '([^'
 export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
   private readonly _library: Partial<MssqlConfig>;
   private _cancelTimeoutMs: number = SQL_MSSQL_CANCEL_TIMEOUT_DEFAULT_MS;
+  private _libraryLoad: Promise<MssqlLibrary> | undefined;
 
   /** The setup of an MSSQL database. */
   static create(name?: string): SqlMssqlSetup {
@@ -158,6 +162,8 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
   protected async open(options: SqlMssqlOptions): Promise<ConnectionPool> {
     const given = this._configOf(options);
     this._cancelTimeoutMs = given.options?.cancelTimeout ?? SQL_MSSQL_CANCEL_TIMEOUT_DEFAULT_MS;
+    // Loaded on the first open: an application whose connection never opens never loads mssql.
+    const mssql = await this._loaded();
     const pool = new mssql.ConnectionPool(given);
     // A connection of the pool that breaks emits on the pool; without a listener the process
     // would exit.
@@ -200,8 +206,11 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
         'Leave isReadOnly out on SQL Server; read through a login or a database that may only read, or a snapshot isolation level.',
       );
     }
+    const mssql = await this._loaded();
     const tx = new mssql.Transaction(native);
-    await (options.isolation === undefined ? tx.begin() : tx.begin(ISOLATION[options.isolation]));
+    await (options.isolation === undefined
+      ? tx.begin()
+      : tx.begin(mssql.ISOLATION_LEVEL[ISOLATION[options.isolation]]));
     // The statements of the transaction that run; a rollback cancels them.
     const running = new Map<Request, Promise<unknown>>();
     return {
@@ -232,7 +241,7 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
    */
   private async _rollback(
     native: ConnectionPool,
-    tx: InstanceType<typeof mssql.Transaction>,
+    tx: InstanceType<MssqlLibrary['Transaction']>,
     running: ReadonlyMap<Request, Promise<unknown>>,
   ): Promise<void> {
     try {
@@ -273,7 +282,13 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
    * closed connection (`validate` of mssql) and opens another; the server rolls the transaction
    * back when its session ends.
    */
-  private _discard(native: ConnectionPool, tx: InstanceType<typeof mssql.Transaction>): void {
+  /** The mssql library, loaded once, on the first open. */
+  private _loaded(): Promise<MssqlLibrary> {
+    this._libraryLoad ??= import('mssql').then((m) => m.default);
+    return this._libraryLoad;
+  }
+
+  private _discard(native: ConnectionPool, tx: InstanceType<MssqlLibrary['Transaction']>): void {
     const connection = (tx as unknown as HeldTransaction)._acquiredConnection;
     if (connection === null) {
       return;

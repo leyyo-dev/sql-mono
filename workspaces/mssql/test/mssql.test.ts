@@ -18,13 +18,13 @@ import {
 } from '@leyyo/sql';
 import { sqlSuite } from '@leyyo/sql/testing/suite';
 import {
-  mssql,
   SQL_MSSQL_CANCEL_TIMEOUT_DEFAULT_MS,
   SQL_MSSQL_CONFIG,
   SqlMssql,
   SqlMssqlConfig,
   type SqlMssqlOptions,
 } from '@leyyo/sql-mssql';
+import { mssql } from '@leyyo/sql-mssql/sdk';
 
 // Runs against a real server when SQL_MSSQL_HOST is set, with the other SQL_MSSQL_* keys of its
 // config; skipped otherwise.

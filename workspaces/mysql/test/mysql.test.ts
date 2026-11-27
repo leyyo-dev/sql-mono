@@ -29,12 +29,12 @@ import {
 } from '@leyyo/sql';
 import { sqlSuite } from '@leyyo/sql/testing/suite';
 import {
-  mysql,
   SQL_MYSQL_KILL_TIMEOUT_DEFAULT_MS,
   SqlMysql,
   SqlMysqlConfig,
   type SqlMysqlOptions,
 } from '@leyyo/sql-mysql';
+import { mysql } from '@leyyo/sql-mysql/sdk';
 
 // Runs against a real server when SQL_MYSQL_HOST is set, with the other SQL_MYSQL_* keys of its
 // config; skipped otherwise.

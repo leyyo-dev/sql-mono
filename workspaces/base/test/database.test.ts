@@ -130,8 +130,13 @@ describe('setup', () => {
 
 describe('host', () => {
   test('[sql-t49] opens every connection at bootstrap and closes them at shutdown', async () => {
-    const one = FakeDatabase.create('one').configure(FILE).attach();
-    const two = FakeDatabase.create('two').configure(FILE).attach();
+    // Eager: since sql-t304 a connection opens at bootstrap only when it is eager.
+    const one = FakeDatabase.create('one')
+      .configure({ ...FILE, eager: true })
+      .attach();
+    const two = FakeDatabase.create('two')
+      .configure({ ...FILE, eager: true })
+      .attach();
     const host = new SqlHost();
     await host.connect();
     testMatch.same([one.isConnected, two.isConnected], [true, true]);
@@ -147,7 +152,9 @@ describe('host', () => {
   });
 
   test('[sql-t51] a connection that cannot open stops the bootstrap with a mapped error', async () => {
-    const db = FakeDatabase.create('broken').configure(FILE).attach();
+    const db = FakeDatabase.create('broken')
+      .configure({ ...FILE, eager: true })
+      .attach();
     db.failOpen = fakeLibraryError('other', 'refused');
     const error = await testTool.rejectionOf(new SqlHost().connect());
     assert.ok(error instanceof SqlDatabaseError);
@@ -295,6 +302,8 @@ describe('configure', () => {
             SQLT_FAKE_FILE: 'main.db',
             SQLT_FAKE_BY_CLASS_FILE: 'class.db',
             SQLT_FAKE_BY_ARROW_FILE: 'arrow.db',
+            // Every connection opens at start (the area key), so each has read its config.
+            SQL_EAGER: 'true',
           },
           'env',
         ),

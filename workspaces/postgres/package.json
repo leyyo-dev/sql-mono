@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/sql-postgres",
-  "version": "2.0.15",
+  "version": "2.0.16",
   "description": "The PostgreSQL driver of the Leyyo SQL base, on pg",
   "keywords": [
     "leyyo",
@@ -30,6 +30,11 @@
       "@leyyo/sql-mono": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./sdk": {
+      "@leyyo/sql-mono": "./src/sdk.ts",
+      "types": "./dist/sdk.d.ts",
+      "default": "./dist/sdk.js"
     }
   },
   "files": [
@@ -55,11 +60,11 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.0",
+    "@leyyo/core": "^2.0.112",
     "@leyyo/sql": "^2.0.2"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.0",
+    "@leyyo/core": "^2.0.112",
     "@leyyo/sql": "*"
   },
   "dependencies": {

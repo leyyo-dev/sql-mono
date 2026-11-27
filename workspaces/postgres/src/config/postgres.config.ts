@@ -39,4 +39,9 @@ export class SqlPostgresConfig implements SqlPostgresOptions {
   @Field('leyyo.core.Integer') streamIdleTimeoutMs = 60000;
   /** `SQL_POSTGRES_SSL`. */
   @Field('boolean | undefined') @Sealed() ssl: boolean | undefined;
+  /**
+   * `SQL_POSTGRES_EAGER`: the connection opens at start; off when missing (it opens on its first
+   * statement). `SQL_EAGER` wins over it.
+   */
+  @Field('boolean | undefined') eager: boolean | undefined;
 }

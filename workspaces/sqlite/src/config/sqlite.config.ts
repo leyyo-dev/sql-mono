@@ -26,4 +26,9 @@ export class SqlSqliteConfig implements SqlSqliteOptions {
   @Field('leyyo.core.Integer') acquireTimeoutMs = 60000;
   /** `SQL_SQLITE_STREAM_IDLE_TIMEOUT_MS`: 60 s without a read ends a stream; `0` turns it off. */
   @Field('leyyo.core.Integer') streamIdleTimeoutMs = 60000;
+  /**
+   * `SQL_SQLITE_EAGER`: the connection opens at start; off when missing (it opens on its first
+   * statement). `SQL_EAGER` wins over it.
+   */
+  @Field('boolean | undefined') eager: boolean | undefined;
 }

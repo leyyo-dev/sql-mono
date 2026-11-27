@@ -1,4 +1,5 @@
 import { Injectable, OnBootstrap, OnShutdown } from '@leyyo/core';
+import { SqlHost } from '@leyyo/sql';
 import { kyselies } from './kysely.ts';
 
 // The pool with the methods the package uses itself.
@@ -14,7 +15,9 @@ export class SqlKyselyHost {
    * @throws {DeveloperError} `leyyo.sql.kysely.missing-driver`,
    * `leyyo.sql.ambiguous-share`, and the errors of the driver's config and connect.
    */
-  @OnBootstrap()
+  // After SqlHost: a shared connection is registered with `connections` then, so the open it
+  // makes for its first use is the connection's own (its state, its health check).
+  @OnBootstrap({ after: [SqlHost] })
   async resolve(): Promise<void> {
     await kyselies.$leyyo.verify();
   }

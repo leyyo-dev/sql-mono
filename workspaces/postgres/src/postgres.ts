@@ -21,7 +21,6 @@ import {
   type SqlSettings,
   type SqlTransactionOptions,
 } from '@leyyo/sql';
-import pg from 'pg';
 import type { Pool, PoolClient, PoolConfig } from 'pg';
 import { SqlPostgresConfig, type SqlPostgresOptions } from './config/postgres.config.ts';
 
@@ -115,6 +114,8 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
 
   protected async open(options: SqlPostgresOptions): Promise<Pool> {
     this._acquireTimeoutMs = options.pool?.acquireTimeoutMs ?? SQL_TIMEOUT_DEFAULTS.acquireMs;
+    // Loaded on the first open: an application whose connection never opens never loads pg.
+    const { default: pg } = await import('pg');
     const pool = new pg.Pool(this._configOf(options));
     // pg-pool listens to the errors of a client only while it is idle; a client that breaks while
     // it is checked out (a transaction, a stream, a statement of Kysely or knex) emits with nobody

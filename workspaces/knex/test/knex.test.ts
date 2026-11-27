@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, Injectable, packageGuard, Logger } from '@leyyo/core';
+import { config, connections, Injectable, packageGuard, Logger } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SqlBase,
   SqlDuplicateError,
   SqlTimeoutError,
   SqlRaisedError,
+  SqlHost,
   SqlSetup,
   sqls,
   type SqlFileOptions,
@@ -806,5 +807,31 @@ describe('time limits on the pool of the connection (dsr.10.3)', () => {
     pool.isFree = true;
     await assert.rejects(kx.native.raw('select sleep(10)'));
     testMatch.same((kx.database as BoundedDatabase).killed, [42]);
+  });
+});
+
+describe('connections opened on their first use', () => {
+  test('[sql-t307] a knex sharing a connection left for its first use opens it at its start, through the connection; eager does not keep them apart', async () => {
+    config.load({ sources: [testTool.source()] });
+    const main = SqlSqlite.create()
+      .configure({ ...FILE, eager: false })
+      .attach();
+    const kx = SqlKnex.create().configure('sqlite', FILE).attach();
+    const host = new SqlHost();
+    await host.connect();
+    try {
+      assert.equal(main.isConnected, false);
+      assert.equal(connections.find('sql', 'main')?.isIdle, true);
+      await new SqlKnexHost().resolve();
+      assert.equal(kx.isOwned, false);
+      assert.equal(kx.database, main);
+      assert.equal(main.isConnected, true);
+      // Opened through `connections`: its state and health check are the connection's own.
+      assert.equal(connections.find('sql', 'main')?.isIdle, false);
+      testMatch.same(await kx.native.raw('SELECT 1 AS one'), [{ one: 1 }]);
+    } finally {
+      await host.close();
+      connections.$testReset();
+    }
   });
 });

@@ -53,4 +53,9 @@ export class SqlMysqlConfig implements SqlMysqlOptions {
   @Field('leyyo.core.Integer') killTimeoutMs = SQL_MYSQL_KILL_TIMEOUT_DEFAULT_MS;
   /** `SQL_MYSQL_SSL`. */
   @Field('boolean | undefined') @Sealed() ssl: boolean | undefined;
+  /**
+   * `SQL_MYSQL_EAGER`: the connection opens at start; off when missing (it opens on its first
+   * statement). `SQL_EAGER` wins over it.
+   */
+  @Field('boolean | undefined') eager: boolean | undefined;
 }

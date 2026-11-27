@@ -59,4 +59,9 @@ export class SqlOracleConfig implements SqlOracleOptions {
   @Field('boolean | undefined') @Sealed() ssl: boolean | undefined;
   /** `SQL_ORACLE_LIB_DIR`. */
   @Field('leyyo.core.PlainText | undefined') @Sealed() libDir: string | undefined;
+  /**
+   * `SQL_ORACLE_EAGER`: the connection opens at start; when missing, off in thin mode (it opens
+   * on its first statement) and on in thick mode (`libDir`). `SQL_EAGER` wins over it.
+   */
+  @Field('boolean | undefined') eager: boolean | undefined;
 }

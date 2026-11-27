@@ -6,5 +6,3 @@ export {
   type SqlOracleOptions,
 } from './config/oracle.config.ts';
 export { SqlOracle, SqlOracleSetup, type SqlOracleNative } from './oracle.ts';
-// The only oracledb of the process; applications import it from here.
-export { default as oracledb } from 'oracledb';

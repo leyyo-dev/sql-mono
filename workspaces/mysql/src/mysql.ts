@@ -20,7 +20,6 @@ import {
   type SqlSettings,
   type SqlTransactionOptions,
 } from '@leyyo/sql';
-import mysql from 'mysql2/promise';
 import type { Connection, Pool, PoolConnection, PoolOptions, QueryOptions } from 'mysql2/promise';
 import type { Readable } from 'node:stream';
 import {
@@ -160,6 +159,8 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
     this._acquireTimeoutMs = this.acquireTimeoutOf(options);
     this._killTimeoutMs = options.killTimeoutMs ?? SQL_MYSQL_KILL_TIMEOUT_DEFAULT_MS;
     this._config = this._configOf(options);
+    // Loaded on the first open: an application whose connection never opens never loads mysql2.
+    const { default: mysql } = await import('mysql2/promise');
     const pool = mysql.createPool(this._config);
     try {
       await pool.query('SELECT 1');
@@ -363,6 +364,8 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
     let connection: Connection | undefined;
     try {
       const limit = this._killTimeoutMs > 0 ? this._killTimeoutMs : undefined;
+      // Loaded already: the connection is open (`_config` is set by `open`).
+      const { default: mysql } = await import('mysql2/promise');
       // mysql2 sets no connect timer for a `connectTimeout` of 0.
       connection = await mysql.createConnection({ ...this._config, connectTimeout: limit ?? 0 });
       // A connection of its own has no pool listening to it: a socket that breaks between its

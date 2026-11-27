@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   config,
+  connections,
   Injectable,
   OnBootstrap,
   packageAssets,
@@ -410,6 +411,28 @@ describe('at start', () => {
       testMatch.same((await sqls.get().execute('SELECT id FROM a')).rows, [{ id: 1 }]);
     } finally {
       await lifecycle.stop();
+    }
+  });
+
+  test('[sql-t308] with SQL_MIGRATE_ON_START and SQL_SEED_ON_START a connection left for its first use opens at start when it has steps; one without stays idle', async () => {
+    const main = SqlSqlite.create().configure(FILE).attach();
+    const other = SqlSqlite.create('other').configure(FILE).attach();
+    write('migrations/sqlite/main/V1__a.sql', 'CREATE TABLE a (id integer);');
+    write('seeds/sqlite/main/test/S1__a.sql', 'INSERT INTO a VALUES (1);');
+    config.$testReset();
+    load({ SQL_MIGRATE_ON_START: 'true', SQL_SEED_ON_START: 'true' });
+    const lifecycle = testTool.lifecycle([SqlSeedHost, SqlMigrateHost, SqlHost]);
+    await lifecycle.start();
+    try {
+      assert.equal(main.isConnected, true);
+      // Opened through `connections`, so its state and health check are its own.
+      assert.equal(connections.find('sql', 'main')?.isIdle, false);
+      assert.equal(other.isConnected, false);
+      assert.equal(connections.find('sql', 'other')?.isIdle, true);
+      testMatch.same((await main.execute('SELECT id FROM a')).rows, [{ id: 1 }]);
+    } finally {
+      await lifecycle.stop();
+      connections.$testReset();
     }
   });
 });

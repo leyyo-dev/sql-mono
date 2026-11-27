@@ -19,9 +19,9 @@ import {
   type SqlSettings,
   type SqlTransactionOptions,
 } from '@leyyo/sql';
-import oracledb from 'oracledb';
 import type { BindParameters, Connection, InitialiseOptions, Pool, PoolAttributes } from 'oracledb';
 import { SqlOracleConfig, type SqlOracleOptions } from './config/oracle.config.ts';
+import { type Oracledb, oracleLibrary } from './oracle-library.ts';
 
 const log = logger.named('leyyo.sql.SqlOracle');
 
@@ -76,7 +76,11 @@ class InstantClientLoader {
    * `leyyo.sql.oracle.client-mode` after a thin connection, `leyyo.sql.oracle.client-load` when
    * the client cannot be loaded.
    */
-  load(options: InitialiseOptions & { readonly libDir: string }, database: string): void {
+  load(
+    oracledb: Oracledb,
+    options: InitialiseOptions & { readonly libDir: string },
+    database: string,
+  ): void {
     if (this._libDir !== undefined) {
       if (this._libDir !== options.libDir) {
         throw new DeveloperError(
@@ -259,12 +263,14 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
     const timeoutMs = options.statementTimeoutMs ?? SQL_TIMEOUT_DEFAULTS.statementMs;
     this._timeoutMs = timeoutMs > 0 ? timeoutMs : undefined;
     const attributes = this._attributesOf(options);
+    // Loaded on the first open: an application whose connection never opens never loads oracledb.
+    const oracledb = await oracleLibrary.load();
     if (options.libDir === undefined) {
-      // SqlHost opens every connection at once: the ones that load the client go first.
+      // SqlHost opens the eager connections at once: the ones that load the client go first.
       await Promise.resolve();
       instantClient.useThin();
     } else {
-      instantClient.load({ ...this._library.client, libDir: options.libDir }, this.name);
+      instantClient.load(oracledb, { ...this._library.client, libDir: options.libDir }, this.name);
     }
     const pool = await oracledb.createPool(attributes);
     try {
@@ -275,6 +281,15 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
       throw e;
     }
     return pool;
+  }
+
+  /**
+   * A connection in thick mode (`libDir`) opens at start unless its `eager` or `SQL_EAGER` says
+   * otherwise: Instant Client is loaded once per process and never after a thin connection
+   * opened, so it is loaded at start, before any thin connection opens on its first statement.
+   */
+  protected override eagerOf(options: SqlOracleOptions): boolean {
+    return options.eager ?? (options.libDir !== undefined || super.eagerOf(options));
   }
 
   /** Oracle selects from `DUAL`. */
@@ -388,6 +403,7 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
     sql: string,
     params?: SqlParams,
   ): AsyncGenerator<R> {
+    const oracledb = await oracleLibrary.load();
     const stream = connection.queryStream<R>(sql, (params ?? []) as BindParameters, {
       outFormat: oracledb.OUT_FORMAT_OBJECT,
     });
@@ -416,6 +432,7 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
     params: SqlParams | undefined,
     autoCommit: boolean,
   ): Promise<SqlResult<R>> {
+    const oracledb = await oracleLibrary.load();
     const result = await connection.execute<R>(sql, (params ?? []) as BindParameters, {
       outFormat: oracledb.OUT_FORMAT_OBJECT,
       autoCommit,

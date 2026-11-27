@@ -81,6 +81,12 @@ The connection opens on its first statement (or transaction, stream, batch), and
 `pg` then; its config is still checked at start. `eager: true` (`SQL_POSTGRES_EAGER`, or `SQL_EAGER`
 for every connection) opens it at bootstrap (see "When a connection opens" of `@leyyo/sql`).
 
+A driver built on this one (the PostgreSQL drivers of search, vector, pubsub, ...) forks
+`SqlPostgresConfig` under its own prefix with `SQL_POSTGRES` as the fallback: a key of the fork
+that is not set, `_EAGER` among them, is read from `SQL_POSTGRES_*` (except the password, a secret
+that never falls back), and the fork's own key wins. So `SQL_POSTGRES_EAGER=true` makes such a
+driver's connection eager too, unless its own `_EAGER` says otherwise.
+
 Parameters are positional (`$1`, `$2`, ...). `native` is pg's `Pool`; transactions and streams go
 through it (`main.native.connect()`), and `main.mapError(e)` turns its errors into the error
 classes of `@leyyo/sql`. Where `.native(...)` and the options set the same thing, the options win

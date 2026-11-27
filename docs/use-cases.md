@@ -398,7 +398,7 @@ await sqls.get().execute('SELECT 1');
   it at their own start; migrations and seeds at start open only the connections they have steps
   for.
 
-**sql-u309** sql-t304, sql-t305, sql-t306, sql-t307, sql-t308
+**sql-u309** sql-t304, sql-t305, sql-t306, sql-t307, sql-t308, sql-t312
 
 ## Oracle thick mode opens at start (2026-11-27)
 
@@ -428,7 +428,7 @@ SqlOracle.configure(SQL_ORACLE_CONFIG); // thin: opens on its first statement
 - A missing or wrong Instant Client folder fails at start, not on the first request that needs it.
 - No `initOracleClient` call in the application's code.
 
-**sql-u310**
+**sql-u310** sql-t311
 
 ## At parity with NestJS
 

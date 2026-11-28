@@ -244,7 +244,8 @@ pool twice.
 
 **In NestJS.** Each module is tested by its own maintainers; nothing checks that they behave alike.
 
-**What Leyyo offers.** `@leyyo/sql/testing` holds the suite every driver must pass: setup checks,
+**What Leyyo offers.** `sqlSuite` of `@leyyo/sql-testing` (a dev dependency, next to
+Vitest) is the suite every driver must pass: setup checks,
 the pool, `execute`, the error classes. SQLite runs it always, in memory; the server drivers run it
 when their host is set (`SQL_POSTGRES_HOST`, ...).
 

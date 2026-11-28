@@ -47,6 +47,8 @@ npm install --save-dev vitest @leyyo/sql-testing
 
 ```ts
 import { sqlSuite } from '@leyyo/sql-testing';
+
+sqlSuite(2, { attach, dialect });
 ```
 
 It is a test package: a dev dependency of tests only, never a dependency of production code, so
@@ -54,4 +56,9 @@ an application installed with `npm ci --omit=dev` carries neither it nor Vitest.
 
 ## Exports
 
-- `sqlSuite`
+- `sqlSuite`: the behaviour every SQL driver must have; it works on a table of its own, drops it and closes the connection at the end.
+
+Types:
+
+- `SqlSuiteTarget`: what the suite runs on.
+- `SqlSuiteDialect`: the statements of the suite in the database's own dialect.

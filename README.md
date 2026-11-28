@@ -30,17 +30,18 @@ when a connection opens and re-exports it from its `/sdk` entry (`@leyyo/sql-pos
 library's own client (`native`). Errors of every library come out as the same error classes. Each
 workspace versions on its own.
 
-| Workspace | Folder                | Package               | What it is                                            |
-| --------- | --------------------- | --------------------- | ----------------------------------------------------- |
-| base      | `workspaces/base`     | `@leyyo/sql`          | the SQL base and the shared driver tests              |
-| sqlite    | `workspaces/sqlite`   | `@leyyo/sql-sqlite`   | the SQLite driver, on the built-in node:sqlite        |
-| postgres  | `workspaces/postgres` | `@leyyo/sql-postgres` | the PostgreSQL driver, on pg                          |
-| mysql     | `workspaces/mysql`    | `@leyyo/sql-mysql`    | the MySQL driver, on mysql2                           |
-| mssql     | `workspaces/mssql`    | `@leyyo/sql-mssql`    | the SQL Server driver, on mssql                       |
-| oracle    | `workspaces/oracle`   | `@leyyo/sql-oracle`   | the Oracle driver, on oracledb                        |
-| knex      | `workspaces/knex`     | `@leyyo/sql-knex`     | knex on a connection of any driver                    |
-| kysely    | `workspaces/kysely`   | `@leyyo/sql-kysely`   | Kysely on a connection of PostgreSQL, MySQL or SQLite |
-| migrate   | `workspaces/migrate`  | `@leyyo/sql-migrate`  | versioned migrations and seeds of the connections     |
+| Workspace | Folder                | Package               | What it is                                                         |
+| --------- | --------------------- | --------------------- | ------------------------------------------------------------------ |
+| base      | `workspaces/base`     | `@leyyo/sql`          | the SQL base                                                       |
+| testing   | `workspaces/testing`  | `@leyyo/sql-testing`  | the shared driver tests, on Vitest; a dev dependency of tests only |
+| sqlite    | `workspaces/sqlite`   | `@leyyo/sql-sqlite`   | the SQLite driver, on the built-in node:sqlite                     |
+| postgres  | `workspaces/postgres` | `@leyyo/sql-postgres` | the PostgreSQL driver, on pg                                       |
+| mysql     | `workspaces/mysql`    | `@leyyo/sql-mysql`    | the MySQL driver, on mysql2                                        |
+| mssql     | `workspaces/mssql`    | `@leyyo/sql-mssql`    | the SQL Server driver, on mssql                                    |
+| oracle    | `workspaces/oracle`   | `@leyyo/sql-oracle`   | the Oracle driver, on oracledb                                     |
+| knex      | `workspaces/knex`     | `@leyyo/sql-knex`     | knex on a connection of any driver                                 |
+| kysely    | `workspaces/kysely`   | `@leyyo/sql-kysely`   | Kysely on a connection of PostgreSQL, MySQL or SQLite              |
+| migrate   | `workspaces/migrate`  | `@leyyo/sql-migrate`  | versioned migrations and seeds of the connections                  |
 
 ## Commands
 

@@ -287,7 +287,8 @@ Each driver has a mapper from its library's errors to these classes; the origina
 
 ## 9. Tests
 
-- `@leyyo/sql/testing` ships the shared suite every driver must pass: setup checks, the pool,
+- `@leyyo/sql-testing` ships the shared suite every driver must pass (`sqlSuite`; a dev
+  dependency next to Vitest): setup checks, the pool,
   `execute`, the error classes.
 - SQLite runs it always (in memory). The others run it through their own config when its host is
   set (`SQL_POSTGRES_HOST`, `SQL_MYSQL_HOST`, `SQL_MSSQL_HOST`, `SQL_ORACLE_HOST`) and are skipped

@@ -88,7 +88,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
   `rejectionOf`, `settle`, a recording hook transport, `envOf` for the keys of a server); never
   copy them into a test file. `sqlSuite` keeps its own few lines, since its peer range of
   `@leyyo/core` predates `@leyyo/core/testing`.
-- Every driver runs the shared suite of `@leyyo/sql/testing/suite` (`sqlSuite`). SQLite runs it always,
+- Every driver runs the shared suite of `@leyyo/sql-testing` (`sqlSuite`). SQLite runs it always,
   in memory; the server drivers run it through their own config when its host is set and are
   skipped otherwise: `SQL_POSTGRES_HOST` (or `PGHOST`), `SQL_MYSQL_HOST`, `SQL_MSSQL_HOST`,
   `SQL_ORACLE_HOST` (or `SQL_ORACLE_CONNECT_STRING`), with the other `SQL_{DRIVER}_*` keys of the

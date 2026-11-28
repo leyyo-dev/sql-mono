@@ -23,6 +23,7 @@
   "type": "module",
   "workspaces": [
     "workspaces/base",
+    "workspaces/testing",
     "workspaces/sqlite",
     "workspaces/postgres",
     "workspaces/mysql",

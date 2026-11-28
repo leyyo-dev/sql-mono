@@ -23,7 +23,7 @@ import {
   sqls,
   type SqlNativeTransaction,
 } from '@leyyo/sql';
-import { sqlSuite } from '@leyyo/sql/testing/suite';
+import { sqlSuite } from '@leyyo/sql-testing';
 import { SqlOracle, SqlOracleConfig, type SqlOracleOptions } from '@leyyo/sql-oracle';
 
 // Runs against a real server when SQL_ORACLE_HOST or SQL_ORACLE_CONNECT_STRING is set, with the

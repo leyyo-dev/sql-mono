@@ -16,7 +16,7 @@ import {
   sqls,
   type SqlServerOptions,
 } from '@leyyo/sql';
-import { sqlSuite } from '@leyyo/sql/testing/suite';
+import { sqlSuite } from '@leyyo/sql-testing';
 import {
   SQL_MSSQL_CANCEL_TIMEOUT_DEFAULT_MS,
   SQL_MSSQL_CONFIG,

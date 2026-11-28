@@ -216,7 +216,7 @@ class TransferService {
   (`@leyyo/sql-knex`, `@leyyo/sql-kysely`) runs its own statements on the native client and does
   not join it.
 
-`@leyyo/sql/testing/suite` has `sqlSuite`, the tests every driver passes. A driver's config uses
+`@leyyo/sql-testing` has `sqlSuite`, the tests every driver passes. A driver's config uses
 `SqlPoolConfig` for its `pool` fields.
 
 ## When a connection opens

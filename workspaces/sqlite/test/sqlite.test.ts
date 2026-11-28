@@ -13,7 +13,7 @@ import {
   Transactional,
   type SqlNativeTransaction,
 } from '@leyyo/sql';
-import { sqlSuite } from '@leyyo/sql/testing/suite';
+import { sqlSuite } from '@leyyo/sql-testing';
 import { SQL_SQLITE_CONFIG, SqlSqlite, SqlSqliteConfig } from '@leyyo/sql-sqlite';
 import { attachHere, createHere } from './fixtures/attacher.ts';
 

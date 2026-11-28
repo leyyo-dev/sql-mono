@@ -82,6 +82,9 @@ class ReportService {
 
 **sql-e303** sql-t300 — A driver that lists `request` in its `connectionScopes` runs per request.
 
+**sql-d316** sql-t300 — `eager` with `connectionScope: 'request'`: refused
+(`leyyo.sql.eager-request`), the option at attach, or `SQL_EAGER=true` at start; never ignored.
+
 ## Statements in the database's own dialect, the client for the rest (2026-11-01)
 
 **Situation.** A team copies a statement from its database tool and wants it to run as it is, but

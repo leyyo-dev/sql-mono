@@ -103,6 +103,11 @@ The drivers of this repository run on Node.js pools and take `process` only; `re
 developer error at attach (`leyyo.sql.unsupported-scope`). A driver that runs per request (an edge
 driver) adds it to its `connectionScopes`.
 
+A connection of the `request` scope never opens at start, also on a driver that opens at start by
+default: `eager: true` in its options, or `SQL_{DRIVER}_EAGER` in its driver's config, is the
+developer error `leyyo.sql.eager-request`, at `.attach()` for options in code or at start for a
+config, and `SQL_EAGER=true` fails the start with it too while such a connection is attached.
+
 ### A taken unique value as the error of its field
 
 "This e-mail is taken" is no validation rule (a check before the write races, and an async check
@@ -228,6 +233,13 @@ SqlPostgres.named('reports').configure({ ...options, eager: true }); // opened a
 
 - The config of every connection is read and checked at bootstrap, opened or not: a missing or
   wrong key stops the start (`ConfigLoadError`) though nothing connects.
+- A config reference the driver cannot read is a developer error with core's keys, the same in every
+  area: `leyyo.core.config.no-config` when the setup is built (`.attach()`, or the start for a setup
+  that is not attached) and the driver has no config, so it takes options only, or its config is not
+  a `@Config` class (for a name other than `main`); `leyyo.core.config.wrong-config` when the
+  options are read at start and the reference names another driver's config. Both carry `area`
+  (`sql`) and `name` (the connection) in their params; `wrong-config` adds `expected` and `actual`,
+  the two config classes.
 - A connection that opens on its first statement loads its driver's library then (the driver
   imports it with `await import(...)`), so a process whose connection is never used never loads
   `pg`, `mysql2`, `mssql`, `oracledb` or `node:sqlite`. That first statement pays the connect and
@@ -441,22 +453,23 @@ The error classes the package defines.
 
 The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
 
-| Code                                | Message                                                     |
-| ----------------------------------- | ----------------------------------------------------------- |
-| `leyyo.core.setup.attached`         | This SQL setup is already attached; create a new one        |
-| `leyyo.sql.duplicate-name`          | A SQL connection of this name is already attached           |
-| `leyyo.sql.invalid-name`            | A SQL connection name is kebab-case                         |
-| `leyyo.sql.missing-options`         | A SQL setup needs .configure(...) before .attach()          |
-| `leyyo.sql.not-found`               | No SQL connection of this name                              |
-| `leyyo.sql.not-open`                | The native client exists once the connection is open        |
-| `leyyo.core.setup.repeated-option`  | .configure() can be called once on a SQL setup              |
-| `leyyo.sql.transaction-ended`       | A statement ran after the transaction ended                 |
-| `leyyo.sql.transaction-refused`     | A method of propagation never ran inside a transaction      |
-| `leyyo.sql.transaction-required`    | A method of propagation mandatory ran without a transaction |
-| `leyyo.sql.transactional-not-async` | @Transactional is on a method that returns no promise       |
-| `leyyo.sql.unsupported-scope`       | The driver does not run with this connection scope          |
-| `leyyo.sql.unsupported-transaction` | The database has no such transaction option                 |
-| `leyyo.sql.wrong-class`             | The SQL connection of this name is of another class         |
+| Code                                | Message                                                            |
+| ----------------------------------- | ------------------------------------------------------------------ |
+| `leyyo.core.setup.attached`         | This SQL setup is already attached; create a new one               |
+| `leyyo.sql.duplicate-name`          | A SQL connection of this name is already attached                  |
+| `leyyo.sql.eager-request`           | The connection opens a client per request and cannot open at start |
+| `leyyo.sql.invalid-name`            | A SQL connection name is kebab-case                                |
+| `leyyo.sql.missing-options`         | A SQL setup needs .configure(...) before .attach()                 |
+| `leyyo.sql.not-found`               | No SQL connection of this name                                     |
+| `leyyo.sql.not-open`                | The native client exists once the connection is open               |
+| `leyyo.core.setup.repeated-option`  | .configure() can be called once on a SQL setup                     |
+| `leyyo.sql.transaction-ended`       | A statement ran after the transaction ended                        |
+| `leyyo.sql.transaction-refused`     | A method of propagation never ran inside a transaction             |
+| `leyyo.sql.transaction-required`    | A method of propagation mandatory ran without a transaction        |
+| `leyyo.sql.transactional-not-async` | @Transactional is on a method that returns no promise              |
+| `leyyo.sql.unsupported-scope`       | The driver does not run with this connection scope                 |
+| `leyyo.sql.unsupported-transaction` | The database has no such transaction option                        |
+| `leyyo.sql.wrong-class`             | The SQL connection of this name is of another class                |
 
 ## Literals
 

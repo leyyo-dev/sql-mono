@@ -137,7 +137,9 @@ interface SqlFileOptions {
   without a breaking change. `process` is what every driver does today; a driver lists the scopes
   it runs in `connectionScopes` (a getter, as it is asked while the connection is built), and a
   scope it does not run is `leyyo.sql.unsupported-scope` at attach (options) or at the load
-  (config), never ignored. It is an option given in code: no driver config reads it from the
+  (config), never ignored. A connection of the `request` scope never opens at start, whatever
+  the driver's default: `eager: true`, `SQL_{DRIVER}_EAGER` or `SQL_EAGER=true` with it is
+  `leyyo.sql.eager-request`. It is an option given in code: no driver config reads it from the
   environment, since it follows the runtime, not the deployment. Opening and closing a client per
   request waits for an edge driver (sql-24) and work after the answer of core (common-212);
   connecting on the first call is there (section 15).

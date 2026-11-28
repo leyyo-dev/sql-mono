@@ -87,7 +87,7 @@ const local = SqlSqlite.create('cache').configure({ file: './data/cache.db' }).a
 - `.configure(value)`, required and once: the options (section 5), or the driver's config, given
   as its FQN (`SQL_POSTGRES_CONFIG`), the class or an arrow returning it. The config is read at
   bootstrap, after the config is loaded; the reference must name the driver's own config
-  (`leyyo.sql.wrong-config`). A connection named other than `main` reads
+  (`leyyo.core.config.wrong-config`). A connection named other than `main` reads
   `SQL_{DRIVER}_{NAME}_*` from a fork of the config that the setup makes for the name.
 - `.native(options)`, optional and once: the library's own options as they are (pg's pool config,
   mysql2's pool options, mssql's config, `{ pool, client }` of oracledb, `node:sqlite`'s options);

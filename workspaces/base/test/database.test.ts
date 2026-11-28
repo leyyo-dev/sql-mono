@@ -321,10 +321,10 @@ describe('configure', () => {
     config.load({ sources: [testTool.source({ SQLT_OTHER_FILE: 'x.db' }, 'env')] });
     const error = await testTool.rejectionOf(db.connect());
     assert.ok(error instanceof DeveloperError);
-    assert.equal(error.code, 'leyyo.sql.wrong-config');
+    assert.equal(error.code, 'leyyo.core.config.wrong-config');
     assert.equal(
       testTool.codeOf(() => BareDatabase.create('bare').configure(FAKE_CONFIG).attach()),
-      'leyyo.sql.no-config',
+      'leyyo.core.config.no-config',
     );
   });
 

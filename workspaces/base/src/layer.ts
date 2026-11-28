@@ -57,7 +57,7 @@ export interface SqlLayerConnections {
    * talks to the database through its own library (an ORM): it reads the settings and maps the
    * errors. It is no attach, so outside `attachGuard`.
    * @throws {DeveloperError} the errors of the driver's options and config
-   * (`leyyo.sql.missing-options`, `leyyo.sql.no-config`).
+   * (`leyyo.sql.missing-options`, `leyyo.core.config.no-config`).
    */
   build<B>(
     driver: {

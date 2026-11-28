@@ -70,6 +70,8 @@ export interface SqlServerOptions {
    * How long the client lives: `process` (default), one opened at start or on its first use and
    * shared until shutdown; `request`, one per request, only on a driver that runs so (an edge
    * driver), else a developer error (`leyyo.sql.unsupported-scope`).
+   * It never opens at start: with `eager: true` or `SQL_EAGER=true` the request scope is a
+   * developer error (`leyyo.sql.eager-request`).
    */
   readonly connectionScope?: SqlConnectionScope | undefined;
   /**
@@ -103,6 +105,8 @@ export interface SqlFileOptions {
    * How long the client lives: `process` (default), one opened at start or on its first use and
    * shared until shutdown; `request`, one per request, only on a driver that runs so (an edge
    * driver), else a developer error (`leyyo.sql.unsupported-scope`).
+   * It never opens at start: with `eager: true` or `SQL_EAGER=true` the request scope is a
+   * developer error (`leyyo.sql.eager-request`).
    */
   readonly connectionScope?: SqlConnectionScope | undefined;
   /**
@@ -147,7 +151,7 @@ export interface SqlSetupLeyyo<D extends SqlBase> {
   /**
    * Creates the connection without adding it to the pool, for a package that owns it (a knex):
    * no `attachGuard`, no name in `sqls`; the package opens and closes it.
-   * @throws {DeveloperError} `leyyo.sql.missing-options`, `leyyo.sql.no-config`,
+   * @throws {DeveloperError} `leyyo.sql.missing-options`, `leyyo.core.config.no-config`,
    * `leyyo.core.setup.attached`.
    */
   build(): D;
@@ -320,7 +324,7 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
    * on its first statement.
    * @throws {DeveloperError} `leyyo.core.pool.attach-in-construction`,
    * `leyyo.core.pool.attach-from-package` (`attachGuard`), `leyyo.sql.missing-options` without
-   * `.configure(...)`, `leyyo.sql.no-config` for a config given to a driver without one,
+   * `.configure(...)`, `leyyo.core.config.no-config` for a config given to a driver without one,
    * `leyyo.core.setup.attached`, `leyyo.sql.duplicate-name` and the checks of the connection.
    */
   attach(): D {

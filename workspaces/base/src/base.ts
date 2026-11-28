@@ -302,7 +302,9 @@ export abstract class SqlBase<
   get $leyyo(): SqlBaseLeyyo<O> {
     this._leyyo ??= {
       options: () => this._options(),
-      isEager: () => this._areaSettings()?.eager ?? this.eagerOf(this._options()),
+      isEager: () =>
+        !this._isPerRequest(this._areaSettings()?.eager) &&
+        (this._areaSettings()?.eager ?? this.eagerOf(this._options())),
       library: this._libraryGiven,
       setHooks: (own) => {
         this._ownHooks = own;
@@ -377,7 +379,7 @@ export abstract class SqlBase<
    * (`.hook(...)` of its setup) when it has any, else those of `sqls.hook(...)` and of every data
    * source.
    * @throws {ConfigLoadError} when the section's values are missing or wrong,
-   * {DeveloperError} `leyyo.sql.wrong-config` when the reference names another section,
+   * {DeveloperError} `leyyo.core.config.wrong-config` when the reference names another section,
    * {SqlUnavailableError} and the other error classes, mapped from the library's error. A second
    * call while one is in flight waits for that one, so only one client is ever opened.
    */
@@ -1077,12 +1079,15 @@ export abstract class SqlBase<
   }
 
   /**
-   * Refuses a `connectionScope` the driver does not run.
-   * @throws {DeveloperError} `leyyo.sql.unsupported-scope`.
+   * Refuses a `connectionScope` the driver does not run, and `eager: true` with the request scope.
+   * @throws {DeveloperError} `leyyo.sql.unsupported-scope`, `leyyo.sql.eager-request`.
    */
   private _checkScope(options: O): void {
     const scope = this._scopeOf(options);
     if (this.connectionScopes.includes(scope)) {
+      if (scope === 'request' && (options as { readonly eager?: boolean }).eager === true) {
+        this._refuseEagerRequest('eager: true');
+      }
       return;
     }
     const driver = this.constructor.name;
@@ -1104,6 +1109,40 @@ export abstract class SqlBase<
   private _scopeOf(options: O): SqlConnectionScope {
     const given = (options as { readonly connectionScope?: SqlConnectionScope }).connectionScope;
     return given ?? 'process';
+  }
+
+  /**
+   * Whether the connection has the request scope, so nothing opens it at start: its client opens
+   * per request.
+   * @throws {DeveloperError} `leyyo.sql.eager-request` when `SQL_EAGER` (`area`) turns it on.
+   */
+  private _isPerRequest(area: boolean | undefined): boolean {
+    if (this._scopeOf(this._options()) !== 'request') {
+      return false;
+    }
+    if (area === true) {
+      this._refuseEagerRequest('SQL_EAGER=true');
+    }
+    return true;
+  }
+
+  /**
+   * Refuses to open a connection with the request scope at start.
+   * @throws {DeveloperError} `leyyo.sql.eager-request`.
+   */
+  private _refuseEagerRequest(given: string): never {
+    const driver = this.constructor.name;
+    throw new DeveloperError(
+      'leyyo.sql.eager-request',
+      `${driver} (${this.name}) opens a client per request and cannot open at start (${given})`,
+      {
+        database: this.name,
+        driver,
+        given,
+        hint: 'With connectionScope request the client opens for each request and closes after it; at start there is no request, so the connection cannot be eager.',
+        fix: `Leave eager out of the options of the "${this.name}" connection (or set it false) and unset SQL_EAGER and SQL_<DRIVER>_EAGER, or use connectionScope process.`,
+      },
+    );
   }
 
   /**

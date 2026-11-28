@@ -1,11 +1,12 @@
 {
   "name": "@leyyo/sql",
-  "version": "2.0.30",
+  "version": "2.0.31",
   "description": "The SQL base of the Leyyo platform for Node.js: named connections, one execute, one set of errors and the shared driver tests",
   "keywords": [
     "leyyo",
     "sql",
     "database",
+    "stable",
     "typescript",
     "x-be-component",
     "x-mr-child"

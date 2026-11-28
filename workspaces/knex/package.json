@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/sql-knex",
-  "version": "2.0.18",
+  "version": "2.0.19",
   "description": "Knex queries on a SQL connection of the Leyyo SQL base",
   "keywords": [
     "leyyo",
@@ -8,6 +8,7 @@
     "database",
     "query-builder",
     "knex",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"

@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/sql-mysql",
-  "version": "2.0.17",
+  "version": "2.0.18",
   "description": "The MySQL driver of the Leyyo SQL base, on mysql2",
   "keywords": [
     "leyyo",
     "sql",
     "database",
     "mysql",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"

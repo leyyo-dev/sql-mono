@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/sql-postgres",
-  "version": "2.0.20",
+  "version": "2.0.21",
   "description": "The PostgreSQL driver of the Leyyo SQL base, on pg",
   "keywords": [
     "leyyo",
     "sql",
     "database",
     "postgres",
+    "stable",
     "typescript",
     "x-be-component",
     "x-mr-child"

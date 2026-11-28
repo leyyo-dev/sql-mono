@@ -41,7 +41,7 @@ const SQL: SqlServerOptions = {
   host: 'db.local',
   database: 'app',
   user: 'app',
-  password: 'Fener77!!',
+  password: 'Foobar123!!',
   pool: { max: 5 },
 };
 
@@ -65,8 +65,8 @@ describe('hooks', () => {
       hasNative: true,
       fields: { host: 'db.local', database: 'app', user: 'app', pool: { max: 5 } },
     });
-    testMatch.same(event?.fields['password'], sourceHookTool.digest('Fener77!!', KEY));
-    assert.ok(!JSON.stringify(event).includes('Fener77'));
+    testMatch.same(event?.fields['password'], sourceHookTool.digest('Foobar123!!', KEY));
+    assert.ok(!JSON.stringify(event).includes('Foobar123'));
     await db.close();
   });
 
@@ -78,7 +78,7 @@ describe('hooks', () => {
     await testTool.settle();
     assert.equal(got[0]?.fields['password'], undefined);
     testMatch.same(got[0]?.omitted, ['password']);
-    assert.ok(!JSON.stringify(got[0]).includes('Fener77'));
+    assert.ok(!JSON.stringify(got[0]).includes('Foobar123'));
     await db.close();
   });
 });

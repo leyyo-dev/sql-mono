@@ -95,9 +95,12 @@ standard TC39 decorators, `@leyyo/core` imported first.
   driver's README. Oracle runs in thin mode, or in thick mode when `SQL_ORACLE_LIB_DIR` names the
   folder of Instant Client. The live knex tests read the same keys, through the drivers'
   configs.
-- A local run, on the containers of `~/projects/manage/docker/README.md`, whose Env blocks give
-  the variables: `my-postgres`, `my-mysql`, `my-mssql` (SQL Server 2025, amd64) and `my-oracle`.
-  `my-mssql` answers with a self-signed certificate: the knex MSSQL tests need
+- A local run, on the containers of the leyyo catalog (`test-containers/README.md` of
+  leyyo/docker-compose), whose Env blocks give the variables: `ly-postgres`, `ly-mysql`, `ly-mssql`
+  (SQL Server 2025, amd64; heavy, start it alone and stop it after its tests) and `ly-oracle`
+  (heavy too). Start one with
+  `docker compose -f ~/projects/leyyo/docker-compose/test-containers/compose.yaml --profile postgres up -d`.
+  `ly-mssql` answers with a self-signed certificate: the knex MSSQL tests need
   `SQL_MSSQL_SSL=false` (tedious refuses the certificate otherwise).
 
 ## Before committing

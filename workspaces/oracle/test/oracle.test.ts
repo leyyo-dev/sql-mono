@@ -60,7 +60,7 @@ describe.skipIf(!isSet)('Oracle server', () => {
       rename: (t) => `UPDATE ${t} SET name = :name WHERE id = :id`,
       params: (id, name) => ({ id, name }),
       readOnly: 'refuses-writes',
-      // Oracle 23ai names the columns (my-oracle); an older one names only the constraint.
+      // Oracle 23ai names the columns (ly-oracle); an older one names only the constraint.
       fields: 'reported',
     },
   });

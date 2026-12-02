@@ -377,10 +377,14 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
         : ssl !== true && ssl.rejectUnauthorized === false
           ? 'unverified'
           : 'verified';
+    const { host, port } = this._targetOf(sql);
     transportPolicy.check({
       kind: 'postgres',
       name: this.name,
-      address: sql.port === undefined ? sql.host : `${sql.host}:${String(sql.port)}`,
+      address:
+        port === undefined || host.startsWith('/')
+          ? host
+          : `${host.includes(':') ? `[${host}]` : host}:${port}`,
       tls,
       hasCredentials: sql.password !== undefined,
       insecure: sql.insecure,
@@ -399,10 +403,78 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
     if (sql.ssl === false) {
       return { ssl: false };
     }
-    if (sql.ssl === true || !transportPolicy.isLoopback(sql.host)) {
+    if (sql.ssl === true || !transportPolicy.isLoopback(this._targetOf(sql).host)) {
       return { ssl: own ?? true };
     }
     return own === undefined ? {} : { ssl: own };
+  }
+
+  /**
+   * The server pg connects to: a `connectionString` of `.native(...)` wins over the options, as in
+   * pg (its host and port); else the options, an empty host being `localhost` (`_hostOf`). A
+   * connection string without a host stays empty and the policy refuses it, since pg would take
+   * `PGHOST` there. A host that starts with `/` is the folder of a Unix socket.
+   */
+  private _targetOf(sql: SqlPostgresOptions): { host: string; port: string | undefined } {
+    return (
+      this._connectionOf(this._library.connectionString) ?? {
+        host: this._hostOf(sql),
+        port: sql.port?.toString(),
+      }
+    );
+  }
+
+  /**
+   * The host pg gets: an empty one is `localhost`. pg would read `PGHOST` for it; variables come
+   * through the config instead (its host has `PGHOST` as an alias), so the transport policy checks
+   * the server pg really reaches.
+   */
+  private _hostOf(sql: SqlPostgresOptions): string {
+    return sql.host === '' ? 'localhost' : sql.host;
+  }
+
+  /**
+   * The host and port of a connection string as pg-connection-string reads them: a string that
+   * starts with `/` is a socket folder; `socket:/folder` too; the `host` and `port` query
+   * parameters win over the URL's; a URL without a host gives an empty one. `undefined` without a
+   * string, or for one pg could not read either (it fails when the connection opens).
+   */
+  private _connectionOf(
+    value: string | undefined,
+  ): { host: string; port: string | undefined } | undefined {
+    if (value === undefined || value === '') {
+      return undefined;
+    }
+    if (value.startsWith('/')) {
+      return { host: value.split(' ')[0] ?? '', port: undefined };
+    }
+    // pg reads a URL without a host (`postgres://user@/db`) through a stand-in host
+    const own = this._urlOf(value);
+    const url = own ?? this._urlOf(value.replace('@/', '@___DUMMY___/'));
+    if (url === undefined) {
+      return undefined;
+    }
+    if (url.protocol === 'socket:') {
+      return { host: decodeURI(url.pathname), port: undefined };
+    }
+    const hostname = own === undefined ? '' : url.hostname.replace(/^\[(.+)\]$/, '$1');
+    // an empty query parameter counts as missing, as in pg
+    const host = url.searchParams.get('host') ?? '';
+    const port = url.searchParams.get('port') ?? '';
+    const urlPort = url.port === '' ? undefined : url.port;
+    return {
+      host: host === '' ? decodeURIComponent(hostname) : host,
+      port: port === '' ? urlPort : port,
+    };
+  }
+
+  /** A URL of a connection string, relative ones against `postgres://base` as pg reads them. */
+  private _urlOf(value: string): URL | undefined {
+    try {
+      return new URL(value, 'postgres://base');
+    } catch {
+      return undefined;
+    }
   }
 
   /**
@@ -413,7 +485,7 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
   private _configOf(sql: SqlPostgresOptions): PoolConfig {
     const own = this._library;
     const leyyo: PoolConfig = {
-      host: sql.host,
+      host: this._hostOf(sql),
       database: sql.database,
       user: sql.user,
       ...(sql.password === undefined ? {} : { password: sql.password }),

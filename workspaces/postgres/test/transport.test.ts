@@ -97,4 +97,61 @@ describe('transport policy (common-1660)', () => {
     assert.equal((given[0] as { ssl?: unknown }).ssl, true);
     assert.equal('ssl' in (given[1] as object), false);
   });
+
+  test('[sql-t334] an empty host is localhost, given to pg and checked on loopback; it never reaches PGHOST', async () => {
+    load('production');
+    const given: unknown[] = [];
+    vi.spyOn(pg, 'Pool').mockImplementation(function (this: unknown, options: unknown) {
+      given.push(options);
+      throw new Error('no server in this test');
+    });
+    const db = SqlPostgres.create()
+      .configure({ ...OFF, host: '', ssl: false })
+      .attach();
+    testMatch.same(transportPolicy.exceptions(), []);
+    await assert.rejects(db.connect());
+    testMatch.like(given[0], { host: 'localhost', ssl: false });
+  });
+
+  test('[sql-t335] a connectionString of .native(...) is checked by its own host and port, as pg connects there', () => {
+    load('production');
+    assert.equal(
+      testTool.codeOf(() =>
+        SqlPostgres.create()
+          .configure({ ...OFF, host: '127.0.0.1', ssl: false })
+          .native({ connectionString: 'postgres://app:p@db.internal:6432/app' })
+          .attach(),
+      ),
+      'leyyo.core.transport.refused',
+    );
+    sqls.$testReset();
+    SqlPostgres.create('orders')
+      .configure({ ...OFF, ssl: false, insecure: { reason: 'legacy server on a closed network' } })
+      .native({ connectionString: 'postgres://app@[fd00::7]:6432/app?port=6433' })
+      .attach();
+    testMatch.like(transportPolicy.exceptions(), [{ name: 'orders', address: '[fd00::7]:6433' }]);
+    sqls.$testReset();
+    for (const connectionString of [
+      'postgres://app@localhost/app',
+      'postgres://app@db.internal/app?host=/var/run/postgresql',
+      'socket:/var/run/postgresql?db=app',
+      '/var/run/postgresql app',
+    ]) {
+      SqlPostgres.create()
+        .configure({ ...OFF, ssl: false })
+        .native({ connectionString })
+        .attach();
+      sqls.$testReset();
+    }
+    assert.equal(
+      testTool.codeOf(() =>
+        SqlPostgres.create()
+          .configure({ ...OFF, host: '127.0.0.1' })
+          .native({ connectionString: 'postgres://app@/app' })
+          .attach(),
+      ),
+      'leyyo.core.transport.invalid',
+    );
+    assert.equal(transportPolicy.exceptions().length, 1);
+  });
 });

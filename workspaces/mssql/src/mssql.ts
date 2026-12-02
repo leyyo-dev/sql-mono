@@ -1,4 +1,4 @@
-import { logger } from '@leyyo/core';
+import { logger, transportPolicy, type TransportTls } from '@leyyo/core';
 import {
   SqlAuthenticationError,
   SqlBase,
@@ -157,6 +157,19 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
   ) {
     super('mssql', name, settings, library);
     this._library = library ?? {};
+    // Options given in code are checked at attach; a config section when it is read.
+    if ('options' in settings) {
+      this._checkTransport(settings.options);
+    }
+  }
+
+  /**
+   * The options of the config, checked by the transport policy when they are read (at start).
+   * @throws {DeveloperError} `leyyo.core.transport.refused`, `leyyo.core.transport.no-reason`.
+   */
+  protected override toOptions(values: SqlMssqlOptions): SqlMssqlOptions {
+    this._checkTransport(values);
+    return values;
   }
 
   protected async open(options: SqlMssqlOptions): Promise<ConnectionPool> {
@@ -509,9 +522,46 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
       options: {
         cancelTimeout: SQL_MSSQL_CANCEL_TIMEOUT_DEFAULT_MS,
         ...own.options,
-        ...(sql.ssl === undefined ? {} : { encrypt: sql.ssl }),
+        ...this._encryptOf(sql),
         ...(sql.cancelTimeoutMs === undefined ? {} : { cancelTimeout: sql.cancelTimeoutMs }),
       },
     };
+  }
+
+  /**
+   * Reports the connection to the transport policy of `@leyyo/core` (common-1660): off loopback it
+   * goes encrypted with the certificate verified, unless it has an exception (`insecure`).
+   * `trustServerCertificate: true` (of `.native(...)`) takes any certificate: `unverified`.
+   * @throws {DeveloperError} `leyyo.core.transport.refused`, `leyyo.core.transport.no-reason`.
+   */
+  private _checkTransport(sql: SqlMssqlOptions): void {
+    const own = this._library;
+    // mssql encrypts and verifies when nothing says otherwise.
+    const isEncrypted = (this._encryptOf(sql).encrypt ?? own.options?.encrypt ?? true) !== false;
+    const isTrusted = own.options?.trustServerCertificate === true;
+    const tls: TransportTls = !isEncrypted ? 'none' : isTrusted ? 'unverified' : 'verified';
+    transportPolicy.check({
+      kind: 'mssql',
+      name: this.name,
+      address: sql.port === undefined ? sql.host : `${sql.host}:${String(sql.port)}`,
+      tls,
+      hasCredentials: sql.password !== undefined || own.authentication !== undefined,
+      insecure: sql.insecure,
+      setting:
+        'SQL_MSSQL_SSL, options of .native(...) (never trustServerCertificate: true), or SQL_MSSQL_INSECURE_REASON',
+    });
+  }
+
+  /**
+   * tedious's `encrypt` over the one of `.native(...)`: the one of `ssl`; when missing, on off
+   * loopback unless `.native(...)` sets it, and nothing on loopback (mssql's default).
+   */
+  private _encryptOf(sql: SqlMssqlOptions): { encrypt?: boolean } {
+    if (sql.ssl !== undefined) {
+      return { encrypt: sql.ssl };
+    }
+    return transportPolicy.isLoopback(sql.host) || this._library.options?.encrypt !== undefined
+      ? {}
+      : { encrypt: true };
   }
 }

@@ -1,4 +1,4 @@
-import { logger } from '@leyyo/core';
+import { logger, transportPolicy, type TransportTls } from '@leyyo/core';
 import {
   SqlAuthenticationError,
   SqlBase,
@@ -150,6 +150,19 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
   ) {
     super('mysql', name, settings, library);
     this._library = library ?? {};
+    // Options given in code are checked at attach; a config section when it is read.
+    if ('options' in settings) {
+      this._checkTransport(settings.options);
+    }
+  }
+
+  /**
+   * The options of the config, checked by the transport policy when they are read (at start).
+   * @throws {DeveloperError} `leyyo.core.transport.refused`, `leyyo.core.transport.no-reason`.
+   */
+  protected override toOptions(values: SqlMysqlOptions): SqlMysqlOptions {
+    this._checkTransport(values);
+    return values;
   }
 
   protected async open(options: SqlMysqlOptions): Promise<Pool> {
@@ -462,12 +475,49 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
       ...own,
       ...leyyo,
     };
-    if (sql.ssl === true) {
-      return { ...config, ssl: own.ssl ?? {} };
-    }
+    delete config.ssl;
+    const { ssl } = this._sslOf(sql);
+    return ssl === undefined ? config : { ...config, ssl };
+  }
+
+  /**
+   * Reports the connection to the transport policy of `@leyyo/core` (common-1660): off loopback it
+   * goes with TLS and the certificate verified, unless it has an exception (`insecure`).
+   * @throws {DeveloperError} `leyyo.core.transport.refused`, `leyyo.core.transport.no-reason`.
+   */
+  private _checkTransport(sql: SqlMysqlOptions): void {
+    const { ssl } = this._sslOf(sql);
+    const tls: TransportTls =
+      ssl === undefined
+        ? 'none'
+        : typeof ssl !== 'string' && ssl.rejectUnauthorized === false
+          ? 'unverified'
+          : 'verified';
+    transportPolicy.check({
+      kind: 'mysql',
+      name: this.name,
+      address: sql.port === undefined ? sql.host : `${sql.host}:${String(sql.port)}`,
+      tls,
+      hasCredentials: sql.password !== undefined,
+      insecure: sql.insecure,
+      setting:
+        'SQL_MYSQL_SSL, the ssl of .native(...) (a private CA: ssl: { ca }), or SQL_MYSQL_INSECURE_REASON',
+    });
+  }
+
+  /**
+   * The `ssl` of mysql2: none with `ssl: false`; with `ssl: true` the one of `.native(...)`, else
+   * verified TLS (`{}`); when `ssl` is missing, the one of `.native(...)`, else verified TLS off
+   * loopback and none on loopback.
+   */
+  private _sslOf(sql: SqlMysqlOptions): Pick<PoolOptions, 'ssl'> {
+    const own = this._library.ssl;
     if (sql.ssl === false) {
-      delete config.ssl;
+      return {};
     }
-    return config;
+    if (sql.ssl === true || !transportPolicy.isLoopback(sql.host)) {
+      return { ssl: own ?? {} };
+    }
+    return own === undefined ? {} : { ssl: own };
   }
 }

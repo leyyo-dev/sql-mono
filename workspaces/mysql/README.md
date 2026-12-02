@@ -67,7 +67,25 @@ await main.execute('UPDATE users SET name = :name WHERE id = :id', { id: 7, name
 | `SQL_MYSQL_STREAM_IDLE_TIMEOUT_MS`                                      | `streamIdleTimeoutMs` |
 | `SQL_MYSQL_KILL_TIMEOUT_MS`                                             | `killTimeoutMs`       |
 | `SQL_MYSQL_SSL`                                                         | `ssl`                 |
+| `SQL_MYSQL_INSECURE_REASON`                                             | `insecure.reason`     |
 | `SQL_MYSQL_EAGER`                                                       | `eager`               |
+
+**Behaviour change (2026-12-02, common-1660):** TLS is on by default off loopback, with the
+server's certificate verified, in every environment, through the transport policy of
+`@leyyo/core` (`transportPolicy`). Before, TLS was off unless `ssl` was set.
+
+- Without `ssl` (`SQL_MYSQL_SSL`), a host off loopback gets mysql2's `ssl: {}` (or the `ssl` of
+  `.native(...)`), which verifies the certificate; a server without TLS then fails the connect.
+  On loopback (`localhost`, `127.0.0.1`, `::1`) nothing changes: no TLS setting.
+- `ssl: false` or `.native({ ssl: { rejectUnauthorized: false } })` off loopback is refused at
+  attach (or when the config is read, at start) with `leyyo.core.transport.refused` (sql-t325).
+- Fix: turn TLS on at the server and give its CA, `.native({ ssl: { ca } })`, never
+  `rejectUnauthorized: false`. Only when something else protects the path (a service mesh doing
+  mTLS, a legacy server on a closed network), give the connection an exception with its reason,
+  `.configure({ ..., ssl: false, insecure: { reason: 'mTLS by the mesh' } })` or
+  `SQL_MYSQL_INSECURE_REASON`, or trust the network once with `TRANSPORT_TRUSTED_HOSTS`. The
+  reason is required in `staging` and `production`; every exception is warned about once and
+  listed in the health output (`transport-exceptions`, sql-t326).
 
 mysql2 reads no environment variable of its own, so the keys have no aliases. The options are
 the same without a config: `.configure({ host, port: 3306, database, user, password })`.
@@ -123,6 +141,7 @@ user needs the right to kill its own threads, which every MySQL user has (`PROCE
 | `SQL_MYSQL_STREAM_IDLE_TIMEOUT_MS`  | integer              | 60000      |        |         |
 | `SQL_MYSQL_KILL_TIMEOUT_MS`         | integer              | 5000       |        |         |
 | `SQL_MYSQL_SSL`                     | boolean \| undefined | (optional) |        |         |
+| `SQL_MYSQL_INSECURE_REASON`         | text \| undefined    | (optional) |        |         |
 | `SQL_MYSQL_EAGER`                   | boolean \| undefined | (optional) |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.

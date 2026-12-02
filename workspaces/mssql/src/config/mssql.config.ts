@@ -1,4 +1,13 @@
-import { Config, Field, Host, Port, Sealed, Secret } from '@leyyo/core';
+import {
+  Config,
+  Field,
+  Host,
+  Port,
+  Sealed,
+  Secret,
+  TransportInsecureConfig,
+  type TransportInsecure,
+} from '@leyyo/core';
 import { SqlPoolConfig, type SqlServerOptions, sqlLimits } from '@leyyo/sql';
 
 /** The FQN of `SqlMssqlConfig`, its token in `.configure(...)`. */
@@ -20,6 +29,13 @@ export type SqlMssqlOptions = SqlServerOptions & {
    * waits as long as it takes.
    */
   readonly cancelTimeoutMs?: number | undefined;
+  /**
+   * The exception from the transport policy of `@leyyo/core` (common-1660): off loopback the
+   * connection goes encrypted with the certificate verified (`encrypt` on there) unless it has
+   * `insecure: { reason }`, which lets `ssl: false` or `trustServerCertificate: true` through. The
+   * reason is required in `staging` and `production`.
+   */
+  readonly insecure?: TransportInsecure | undefined;
 };
 
 /**
@@ -53,8 +69,13 @@ export class SqlMssqlConfig implements SqlMssqlOptions {
   @Field('leyyo.core.Integer') streamIdleTimeoutMs = 60000;
   /** `SQL_MSSQL_CANCEL_TIMEOUT_MS`: 5 s for stopping a timed-out statement; `0` turns it off. */
   @Field('leyyo.core.Integer') cancelTimeoutMs = SQL_MSSQL_CANCEL_TIMEOUT_DEFAULT_MS;
-  /** `SQL_MSSQL_SSL`. */
+  /**
+   * `SQL_MSSQL_SSL`: tedious's `encrypt`; when missing, on with the certificate verified off
+   * loopback, and mssql's default on loopback.
+   */
   @Field('boolean | undefined') @Sealed() ssl: boolean | undefined;
+  /** `SQL_MSSQL_INSECURE_REASON`: the exception from the transport policy, with its reason. */
+  @Field(TransportInsecureConfig) @Sealed() insecure!: TransportInsecureConfig;
   /**
    * `SQL_MSSQL_EAGER`: the connection opens at start; off when missing (it opens on its first
    * statement). `SQL_EAGER` wins over it.

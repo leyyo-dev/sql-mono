@@ -41,11 +41,18 @@ import { mssql } from '@leyyo/sql-mssql/sdk'; // was: import { mssql } from '@le
 ```
 
 ```ts
+import { readFileSync } from 'node:fs';
 import { SQL_MSSQL_CONFIG, SqlMssql } from '@leyyo/sql-mssql';
 
 const main = SqlMssql.create()
   .configure(SQL_MSSQL_CONFIG) // SQL_MSSQL_*
-  .native({ options: { trustServerCertificate: true, instanceName: 'SQLEXPRESS' } }) // mssql's own config
+  // mssql's own config: a server signed by a private CA is verified against that CA
+  .native({
+    options: {
+      instanceName: 'SQLEXPRESS',
+      cryptoCredentialsDetails: { ca: readFileSync('/etc/ssl/certs/db-ca.pem', 'utf8') },
+    },
+  })
   .attach();
 
 await main.execute('UPDATE users SET name = @name WHERE id = @id', { id: 7, name: 'Ada' });
@@ -65,7 +72,26 @@ await main.execute('SELECT * FROM users WHERE id = @p0', [7]);
 | `SQL_MSSQL_STREAM_IDLE_TIMEOUT_MS`                                      | `streamIdleTimeoutMs` |
 | `SQL_MSSQL_CANCEL_TIMEOUT_MS`                                           | `cancelTimeoutMs`     |
 | `SQL_MSSQL_SSL`                                                         | `ssl`                 |
+| `SQL_MSSQL_INSECURE_REASON`                                             | `insecure.reason`     |
 | `SQL_MSSQL_EAGER`                                                       | `eager`               |
+
+**Behaviour change (2026-12-02, common-1660):** off loopback the connection is encrypted with
+the server's certificate verified, in every environment, through the transport policy of
+`@leyyo/core` (`transportPolicy`). Before, `encrypt` was left to mssql unless `ssl` was set, and
+`trustServerCertificate: true` went through unchecked.
+
+- Without `ssl` (`SQL_MSSQL_SSL`), a host off loopback gets `encrypt: true` (unless
+  `.native({ options: { encrypt } })` sets it). On loopback nothing changes: mssql's default.
+- `ssl: false`, `options.encrypt: false` or `options.trustServerCertificate: true` (any
+  certificate, so an impostor's too) off loopback is refused at attach (or when the config is
+  read, at start) with `leyyo.core.transport.refused` (sql-t328).
+- Fix: give the server's CA, `.native({ options: { cryptoCredentialsDetails: { ca } } })`, never
+  `trustServerCertificate: true`. Only when something else protects the path, give the connection
+  an exception with its reason, `insecure: { reason }` or `SQL_MSSQL_INSECURE_REASON`, or trust the
+  network once with `TRANSPORT_TRUSTED_HOSTS`. The reason is required in `staging` and
+  `production`; every exception is warned about once and listed in the health output
+  (`transport-exceptions`, sql-t329). A local server in a container (`localhost`) with its
+  self-signed certificate still takes `trustServerCertificate: true`.
 
 mssql reads no environment variable of its own, so the keys have no aliases. The options are the
 same without a config: `.configure({ host, port: 1433, database, user, password })`.
@@ -125,6 +151,7 @@ checked out with its locks held.
 | `SQL_MSSQL_STREAM_IDLE_TIMEOUT_MS`  | integer              | 60000      |        |         |
 | `SQL_MSSQL_CANCEL_TIMEOUT_MS`       | integer              | 5000       |        |         |
 | `SQL_MSSQL_SSL`                     | boolean \| undefined | (optional) |        |         |
+| `SQL_MSSQL_INSECURE_REASON`         | text \| undefined    | (optional) |        |         |
 | `SQL_MSSQL_EAGER`                   | boolean \| undefined | (optional) |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.

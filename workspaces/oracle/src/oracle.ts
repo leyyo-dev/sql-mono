@@ -1,4 +1,4 @@
-import { DeveloperError, logger } from '@leyyo/core';
+import { DeveloperError, logger, transportPolicy, type TransportTls } from '@leyyo/core';
 import {
   SqlAuthenticationError,
   SqlBase,
@@ -257,6 +257,19 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
   ) {
     super('oracle', name, settings, library);
     this._library = library ?? {};
+    // Options given in code are checked at attach; a config section when it is read.
+    if ('options' in settings) {
+      this._checkTransport(settings.options);
+    }
+  }
+
+  /**
+   * The options of the config, checked by the transport policy when they are read (at start).
+   * @throws {DeveloperError} `leyyo.core.transport.refused`, `leyyo.core.transport.no-reason`.
+   */
+  protected override toOptions(values: SqlOracleOptions): SqlOracleOptions {
+    this._checkTransport(values);
+    return values;
   }
 
   /** @throws {DeveloperError} `leyyo.sql.oracle.missing-connect`. */
@@ -581,12 +594,69 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
         },
       );
     }
-    const scheme = sql.ssl === true ? 'tcps://' : '';
+    const scheme = this._isTcps(sql) ? 'tcps://' : '';
     const port = sql.port === undefined ? '' : `:${String(sql.port)}`;
     // 10 s by default (`SQL_TIMEOUT_DEFAULTS.connectMs`); `0` leaves oracledb's own.
     const connectMs = sql.connectTimeoutMs ?? SQL_TIMEOUT_DEFAULTS.connectMs;
     const timeout = connectMs > 0 ? `?connect_timeout=${String(Math.ceil(connectMs / 1000))}` : '';
     return `${scheme}${sql.host}${port}/${sql.database}${timeout}`;
+  }
+
+  /** Whether a connect string built from the options uses TCPS: `ssl`, else on off loopback. */
+  private _isTcps(sql: SqlOracleOptions): boolean {
+    return sql.ssl ?? (sql.host !== undefined && !transportPolicy.isLoopback(sql.host));
+  }
+
+  /**
+   * Reports the connection to the transport policy of `@leyyo/core` (common-1660): off loopback it
+   * goes over TCPS with the server's certificate and name verified, unless it has an exception
+   * (`insecure`). A connect string is read for its protocol (`tcps://`, `(PROTOCOL=TCPS)`), its
+   * hosts (`HOST=`) and `ssl_server_dn_match`; a TNS alias names no host (oracledb resolves it from
+   * `tnsnames.ora`), so it is not checked here. Without a host or a connect string the open fails
+   * on its own (`leyyo.sql.oracle.missing-connect`).
+   * @throws {DeveloperError} `leyyo.core.transport.refused`, `leyyo.core.transport.no-reason`.
+   */
+  private _checkTransport(sql: SqlOracleOptions): void {
+    const own = this._library.pool ?? {};
+    const given = sql.connectString ?? own.connectString;
+    let hosts: string[];
+    let isTcps: boolean;
+    let isDnSkipped = own.sslServerDNMatch === false;
+    if (given === undefined) {
+      if (sql.host === undefined) {
+        return;
+      }
+      hosts = [sql.port === undefined ? sql.host : `${sql.host}:${String(sql.port)}`];
+      isTcps = this._isTcps(sql);
+    } else {
+      const descriptorHosts = [...given.matchAll(/\(\s*HOST\s*=\s*([^)\s]+)\s*\)/gi)].map(
+        (i) => i[1] ?? '',
+      );
+      const easy = /^(?:(tcps?):\/\/)?([^/:?()\s]+|\[[^\]]+\])(?::\d+)?(?:[/?]|$)/i.exec(given);
+      if (descriptorHosts.length > 0) {
+        hosts = descriptorHosts;
+        isTcps = /\(\s*PROTOCOL\s*=\s*TCPS\s*\)/i.test(given);
+      } else if (easy !== null && (/[/:]/.test(given) || easy[1] !== undefined)) {
+        hosts = [easy[2] ?? ''];
+        isTcps = easy[1]?.toLowerCase() === 'tcps';
+      } else {
+        return; // a TNS alias
+      }
+      isDnSkipped ||= /ssl_server_dn_match\s*=\s*(false|off|no)\b/i.test(given);
+    }
+    const tls: TransportTls = !isTcps ? 'none' : isDnSkipped ? 'unverified' : 'verified';
+    // The first host that leaves the machine decides; all on loopback go as they are.
+    const address = hosts.find((i) => !transportPolicy.isLoopback(i)) ?? hosts[0] ?? '';
+    transportPolicy.check({
+      kind: 'oracle',
+      name: this.name,
+      address,
+      tls,
+      hasCredentials: sql.password !== undefined || own.password !== undefined,
+      insecure: sql.insecure,
+      setting:
+        'SQL_ORACLE_SSL, a tcps:// SQL_ORACLE_CONNECT_STRING (a private CA: the walletLocation of .native({ pool })), or SQL_ORACLE_INSECURE_REASON',
+    });
   }
 
   /** The Oracle error number: `errorNum`, or the `ORA-nnnnn` the message starts with. */

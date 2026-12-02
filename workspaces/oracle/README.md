@@ -60,8 +60,29 @@ await main.execute('UPDATE users SET name = :name WHERE id = :id', { id: 7, name
 | `SQL_ORACLE_POOL_MIN`, `_MAX`, `_IDLE_TIMEOUT_MS`, `_ACQUIRE_TIMEOUT_MS`            | `pool`                      |
 | `SQL_ORACLE_CONNECT_TIMEOUT_MS`, `_STATEMENT_TIMEOUT_MS`, `_STREAM_IDLE_TIMEOUT_MS` | the timeouts                |
 | `SQL_ORACLE_SSL`                                                                    | `ssl`                       |
+| `SQL_ORACLE_INSECURE_REASON`                                                        | `insecure.reason`           |
 | `SQL_ORACLE_LIB_DIR`                                                                | `libDir`                    |
 | `SQL_ORACLE_EAGER`                                                                  | `eager`                     |
+
+**Behaviour change (2026-12-02, common-1660):** off loopback the connection goes over TCPS with
+the server's certificate and name verified, in every environment, through the transport policy
+of `@leyyo/core` (`transportPolicy`). Before, the Easy Connect string was plain TCP unless `ssl`
+was set.
+
+- Without `ssl` (`SQL_ORACLE_SSL`), a host off loopback gets a `tcps://` Easy Connect string; a
+  listener without TCPS then fails the connect. On loopback nothing changes: plain TCP.
+- `ssl: false`, a `connectString` that is plain TCP (`host:1521/service`, `(PROTOCOL=TCP)`) or
+  that turns the name check off (`ssl_server_dn_match=false`), or
+  `.native({ pool: { sslServerDNMatch: false } })` off loopback is refused at attach (or when the
+  config is read, at start) with `leyyo.core.transport.refused` (sql-t331). A TNS alias names no
+  host (oracledb resolves it from `tnsnames.ora`), so it is not checked: give it `PROTOCOL=TCPS`
+  there.
+- Fix: open a TCPS listener (port 2484 by convention) and give a private CA in a wallet,
+  `.native({ pool: { walletLocation } })`. Only when something else protects the path, give the
+  connection an exception with its reason, `insecure: { reason }` or `SQL_ORACLE_INSECURE_REASON`,
+  or trust the network once with `TRANSPORT_TRUSTED_HOSTS`. The reason is required in `staging`
+  and `production`; every exception is warned about once and listed in the health output
+  (`transport-exceptions`, sql-t332).
 
 - **Mode.** Without `libDir` oracledb runs in thin mode and needs nothing installed. With it,
   oracledb loads Oracle Instant Client from that folder (thick mode), which servers before 12.1
@@ -78,7 +99,7 @@ await main.execute('UPDATE users SET name = :name WHERE id = :id', { id: 7, name
   connection set to `eager: false` fails its first statement with
   `leyyo.sql.oracle.client-mode` when a thin connection opened before it.
 - **Where.** `database` is the service name; the driver builds an Easy Connect string (`tcps://`
-  with `ssl`). A TNS alias or a full connect string goes to `connectString`, and then `host` and
+  with `ssl`, and off loopback when `ssl` is missing). A TNS alias or a full connect string goes to `connectString`, and then `host` and
   `database` are not needed; without either the connection fails when it opens.
 - **Statements** take `:name` (an object) or `:1`, `:2` (an array), commit on their own, and give
   rows as objects with the column names as Oracle returns them (upper case unless quoted).
@@ -129,6 +150,7 @@ when the server ends it.
 | `SQL_ORACLE_STATEMENT_TIMEOUT_MS`    | integer              | 300000     |        |         |
 | `SQL_ORACLE_STREAM_IDLE_TIMEOUT_MS`  | integer              | 60000      |        |         |
 | `SQL_ORACLE_SSL`                     | boolean \| undefined | (optional) |        |         |
+| `SQL_ORACLE_INSECURE_REASON`         | text \| undefined    | (optional) |        |         |
 | `SQL_ORACLE_LIB_DIR`                 | text \| undefined    | (optional) |        |         |
 | `SQL_ORACLE_EAGER`                   | boolean \| undefined | (optional) |        |         |
 

@@ -169,7 +169,7 @@ describe('error mapping', () => {
       registry
         .decoratorsOf(SqlMysqlConfig, { member: field })
         .some((e) => e.def.isA(registry.get(Sealed)));
-    for (const field of ['host', 'port', 'database', 'user', 'password', 'ssl']) {
+    for (const field of ['host', 'port', 'database', 'user', 'password', 'ssl', 'insecure']) {
       assert.equal(isSealed(field), true, field);
     }
     assert.equal(isSealed('connectTimeoutMs'), false);

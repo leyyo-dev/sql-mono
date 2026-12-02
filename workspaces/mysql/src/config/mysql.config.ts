@@ -1,4 +1,13 @@
-import { Config, Field, Host, Port, Sealed, Secret } from '@leyyo/core';
+import {
+  Config,
+  Field,
+  Host,
+  Port,
+  Sealed,
+  Secret,
+  TransportInsecureConfig,
+  type TransportInsecure,
+} from '@leyyo/core';
 import { SqlPoolConfig, type SqlServerOptions, sqlLimits } from '@leyyo/sql';
 
 /** The FQN of `SqlMysqlConfig`, its token in `.configure(...)`. */
@@ -18,6 +27,13 @@ export type SqlMysqlOptions = SqlServerOptions & {
    * when missing, `0` waits as long as they take.
    */
   readonly killTimeoutMs?: number | undefined;
+  /**
+   * The exception from the transport policy of `@leyyo/core` (common-1660): off loopback the
+   * connection goes with TLS and the certificate verified (`ssl` defaults to on there) unless it
+   * has `insecure: { reason }`, which lets `ssl: false` or `rejectUnauthorized: false` through.
+   * The reason is required in `staging` and `production`.
+   */
+  readonly insecure?: TransportInsecure | undefined;
 };
 
 /**
@@ -51,8 +67,13 @@ export class SqlMysqlConfig implements SqlMysqlOptions {
   @Field('leyyo.core.Integer') streamIdleTimeoutMs = 60000;
   /** `SQL_MYSQL_KILL_TIMEOUT_MS`: 5 s for stopping a timed-out statement; `0` turns it off. */
   @Field('leyyo.core.Integer') killTimeoutMs = SQL_MYSQL_KILL_TIMEOUT_DEFAULT_MS;
-  /** `SQL_MYSQL_SSL`. */
+  /**
+   * `SQL_MYSQL_SSL`: TLS; when missing, on with the certificate verified off loopback and off on
+   * loopback.
+   */
   @Field('boolean | undefined') @Sealed() ssl: boolean | undefined;
+  /** `SQL_MYSQL_INSECURE_REASON`: the exception from the transport policy, with its reason. */
+  @Field(TransportInsecureConfig) @Sealed() insecure!: TransportInsecureConfig;
   /**
    * `SQL_MYSQL_EAGER`: the connection opens at start; off when missing (it opens on its first
    * statement). `SQL_EAGER` wins over it.

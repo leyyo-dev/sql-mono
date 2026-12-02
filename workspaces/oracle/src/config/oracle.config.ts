@@ -1,4 +1,13 @@
-import { Config, Field, Host, Port, Sealed, Secret } from '@leyyo/core';
+import {
+  Config,
+  Field,
+  Host,
+  Port,
+  Sealed,
+  Secret,
+  TransportInsecureConfig,
+  type TransportInsecure,
+} from '@leyyo/core';
 import { SqlPoolConfig, type SqlServerOptions, sqlLimits } from '@leyyo/sql';
 
 /** The FQN of `SqlOracleConfig`, its token in `.configure(...)`. */
@@ -22,6 +31,14 @@ export type SqlOracleOptions = Omit<SqlServerOptions, 'host' | 'database'> & {
    * the same folder.
    */
   readonly libDir?: string | undefined;
+  /**
+   * The exception from the transport policy of `@leyyo/core` (common-1660): off loopback the
+   * connection goes over TCPS with the server's certificate and name verified (`ssl` defaults to
+   * on there) unless it has `insecure: { reason }`, which lets `ssl: false`, a `tcp` connect
+   * string or `sslServerDNMatch: false` through. The reason is required in `staging` and
+   * `production`.
+   */
+  readonly insecure?: TransportInsecure | undefined;
 };
 
 /**
@@ -55,8 +72,13 @@ export class SqlOracleConfig implements SqlOracleOptions {
   @Field('leyyo.core.Integer') statementTimeoutMs = 300000;
   /** `SQL_ORACLE_STREAM_IDLE_TIMEOUT_MS`: 60 s without a read ends a stream; `0` turns it off. */
   @Field('leyyo.core.Integer') streamIdleTimeoutMs = 60000;
-  /** `SQL_ORACLE_SSL`. */
+  /**
+   * `SQL_ORACLE_SSL`: TCPS; when missing, on off loopback and off on loopback. Not used with
+   * `connectString`, whose protocol decides.
+   */
   @Field('boolean | undefined') @Sealed() ssl: boolean | undefined;
+  /** `SQL_ORACLE_INSECURE_REASON`: the exception from the transport policy, with its reason. */
+  @Field(TransportInsecureConfig) @Sealed() insecure!: TransportInsecureConfig;
   /** `SQL_ORACLE_LIB_DIR`. */
   @Field('leyyo.core.PlainText | undefined') @Sealed() libDir: string | undefined;
   /**

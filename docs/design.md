@@ -75,7 +75,8 @@ const main = SqlPostgres.create().configure(SQL_POSTGRES_CONFIG).attach(); // SQ
 
 const reports = SqlPostgres.create('reports')
   .configure({ host, port, database, user, password, pool: { max: 20 } })
-  .native({ ssl: { rejectUnauthorized: false } })
+  // a server signed by a private CA is verified against that CA, never rejectUnauthorized: false
+  .native({ ssl: { ca: readFileSync('/etc/ssl/certs/db-ca.pem', 'utf8') } })
   .attach();
 
 const local = SqlSqlite.create('cache').configure({ file: './data/cache.db' }).attach();
@@ -132,6 +133,13 @@ interface SqlFileOptions {
   `connectString` instead, and then `host` and `database` are not required.
 - MSSQL's named instance (`instanceName`) and `trustServerCertificate` go to `.native(...)`;
   `ssl` sets `options.encrypt`.
+- Transport (common-1660, 2026-12-02): every server driver reports its connection to
+  `transportPolicy` of `@leyyo/core` at attach (or when its config is read): off loopback TLS is
+  on by default with the certificate verified (PostgreSQL and MySQL `ssl`, MSSQL `encrypt`, Oracle
+  `tcps://`), and plain or unverified TLS (`ssl: false`, `rejectUnauthorized: false`,
+  `trustServerCertificate: true`, `ssl_server_dn_match=false`) is refused unless the connection
+  has `insecure: { reason }` (`SQL_<DRIVER>_INSECURE_REASON`) or its host is in
+  `TRANSPORT_TRUSTED_HOSTS`. Loopback is exempt. SQLite is a file.
 - `connectionScope` (`docs/edge.md` E9 of leyyo/common-mono, sql-22, 2026-11-27) reserves the
   shape of a client per request for edge runtimes before 1.0, so an edge driver is added later
   without a breaking change. `process` is what every driver does today; a driver lists the scopes

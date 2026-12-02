@@ -268,6 +268,7 @@ describe('error mapping', () => {
       'ssl',
       'connectString',
       'libDir',
+      'insecure',
     ]) {
       assert.equal(isSealed(field), true, field);
     }

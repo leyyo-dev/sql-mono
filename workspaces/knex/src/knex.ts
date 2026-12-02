@@ -130,9 +130,12 @@ export class SqlKnex extends SqlLayerItemBase<SqlKnexTypeEntry, SqlKnexNative> {
    * The knex instance, created on first use once the connection is open.
    * @throws {DeveloperError} `leyyo.sql.knex.not-resolved` before bootstrap,
    * `leyyo.sql.not-open` while the connection is closed.
+   * @throws {SqlUnavailableError} while an optional connection it shares is down; it is built once
+   * the connection is back.
    */
   get native(): Knex {
     if (this._native === undefined) {
+      this.assertUp();
       const database = this.database;
       const entry = this.entry;
       const pool = entry.isPooled

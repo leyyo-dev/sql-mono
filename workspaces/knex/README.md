@@ -70,7 +70,10 @@ class UserService {
   parameter: it says when a connection opens, not where it goes, so a connection that differs only
   in it is shared. A shared connection left for its first statement opens at the knex's start,
   after `SqlHost`, through the connection itself, so its state and health check are its own; the
-  knex reads its client then. A type
+  knex reads its client then. A shared connection that is `.optional()` and cannot open never
+  stops the start: it is logged as down and tried again in the background, `native` fails at once
+  with `SqlUnavailableError` (503) while it is down, and the knex builds its client on its first
+  use once the connection is back (sql-t319). A type
   whose driver is not installed stops the start (`leyyo.sql.knex.missing-driver`).
 - **`await`.** `native` runs on the connection: `await`, transactions and streams work on every
   type, and knex never closes the connection. On PostgreSQL, MySQL and Oracle (and on the pooled

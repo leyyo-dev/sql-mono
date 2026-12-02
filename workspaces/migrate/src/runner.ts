@@ -14,7 +14,7 @@ export interface SqlMigrate {
    */
   migrate(args?: readonly string[]): Promise<readonly MigrateReport[]>;
   /**
-   * Applies the pending seeds of `DEPLOY_ENV` (`CommonConfig.deployEnv`), selected as `migrate`
+   * Applies the pending seeds of `DEPLOY_ENV` (`deployment.environment`), selected as `migrate`
    * selects. Run it after the migrations, with every connection open and the container ready.
    * @throws {DeveloperError} the developer errors of `migrate`.
    * @throws {BaseError} the error of a failing step; the steps before it stay applied.

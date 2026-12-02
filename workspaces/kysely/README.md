@@ -82,7 +82,10 @@ class UserService {
   is not a parameter: it says when a connection opens, not where it goes, so a connection that
   differs only in it is shared. A shared connection left for its first statement opens at the
   instance's start, after `SqlHost`, through the connection itself, so its state and health check
-  are its own; the instance reads its client then.
+  are its own; the instance reads its client then. A shared connection that is `.optional()` and
+  cannot open never stops the start: it is logged as down and tried again in the background,
+  `native` fails at once with `SqlUnavailableError` (503) while it is down, and the instance builds
+  its Kysely on its first use once the connection is back (sql-t320).
   A type whose driver is not installed stops the start (`leyyo.sql.kysely.missing-driver`).
 - `native` is a `Kysely<DB>` on the connection's own client, through Kysely's dialect of the type:
   the `pg` pool (PostgreSQL), the callback pool under the `mysql2` pool (MySQL), the `node:sqlite`

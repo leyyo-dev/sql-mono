@@ -111,7 +111,9 @@ PROCEDURE | FUNCTION | PACKAGE | TRIGGER | TYPE`) ends at a line of `/`. MySQL's
 ## Seeds
 
 Seeds are the starting data of an environment (`DEPLOY_ENV`), applied once each, after the
-migrations, with `kind` `seed` in the same history.
+migrations, with `kind` `seed` in the same history. A process that states neither `DEPLOY_ENV`
+nor `NODE_ENV` runs the seeds of `production` (`deployment.environment` of `@leyyo/core`, read by
+leyyo/migrate-mono), never the development seeds.
 
 - **Tables of `@leyyo/entity`** are seeded in code, through the entity's repository, so system
   fields, cache invalidation and outbox events happen; upsert by fixed ids, so a seed never adds a

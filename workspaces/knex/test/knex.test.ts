@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { config, connections, Injectable, packageGuard, Logger } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
@@ -8,6 +11,7 @@ import {
   SqlTimeoutError,
   SqlRaisedError,
   SqlHost,
+  SqlUnavailableError,
   SqlSetup,
   sqls,
   type SqlFileOptions,
@@ -832,6 +836,36 @@ describe('connections opened on their first use', () => {
     } finally {
       await host.close();
       connections.$testReset();
+    }
+  });
+});
+
+describe('an optional connection down at start', () => {
+  test('[sql-t319] a knex sharing it does not stop the start, fails with SqlUnavailableError while it is down and works once it is back', async () => {
+    vi.useFakeTimers();
+    config.load({ sources: [testTool.source()] });
+    const dir = mkdtempSync(join(tmpdir(), 'leyyo-knex-'));
+    // SQLite cannot open a file in a folder that does not exist: down until the folder is made.
+    const file = join(dir, 'later', 'knex.db');
+    const main = SqlSqlite.create().configure({ file }).optional().attach();
+    const kx = SqlKnex.create().configure('sqlite', { file }).attach();
+    const host = new SqlHost();
+    try {
+      await host.connect();
+      await new SqlKnexHost().resolve();
+      assert.equal(kx.database, main);
+      assert.equal(connections.find('sql', 'main')?.isUp, false);
+      assert.throws(() => kx.native, SqlUnavailableError);
+      mkdirSync(join(dir, 'later'));
+      await vi.advanceTimersByTimeAsync(1000);
+      assert.equal(connections.find('sql', 'main')?.isUp, true);
+      vi.useRealTimers();
+      testMatch.same(await kx.native.raw('SELECT 1 AS one'), [{ one: 1 }]);
+    } finally {
+      vi.useRealTimers();
+      await host.close();
+      connections.$testReset();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

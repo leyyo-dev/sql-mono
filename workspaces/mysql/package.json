@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/sql-mysql",
-  "version": "2.0.19",
+  "version": "2.0.20",
   "description": "The MySQL driver of the Leyyo SQL base, on mysql2",
   "keywords": [
     "leyyo",
@@ -61,11 +61,11 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.112",
+    "@leyyo/core": "^2.0.137",
     "@leyyo/sql": "^2.0.2"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.112",
+    "@leyyo/core": "^2.0.137",
     "@leyyo/sql": "*",
     "@leyyo/sql-testing": "*"
   },

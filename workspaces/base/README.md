@@ -263,7 +263,8 @@ SqlPostgres.named('reports').configure({ ...options, eager: true }); // opened a
   make the connection eager.
 - The migrations and seeds of `@leyyo/sql-migrate` that run at start open only the connections
   they have steps for; knex and Kysely open a connection they share at their own start (see their
-  READMEs).
+  READMEs); an optional one that is down there does not stop the start, and their `native` fails
+  with `SqlUnavailableError` until it is back.
 - After shutdown nothing opens a connection again: its statements fail with `SqlUnavailableError`.
 - `connection.$leyyo.isEager()` tells what the settings decided, once the config is loaded.
 
@@ -391,8 +392,10 @@ its own:
   type, `database`, `isOwned`, `resolve()` loads the driver at bootstrap, `close()`).
   `sqlLayerConnections.resolve(driver, ...)` shares an attached connection with the same
   parameters (all options but `eager`, which says when a connection opens, not where it goes),
-  opening it then when it was left for its first statement, or opens one of the layer's own
-  (`{layer}-{name}`). The host and the inject decorator stay in the layer's package: the lifecycle
+  opening it then when it was left for its first statement (an optional one that cannot open is
+  shared all the same and tried again by `connections`; the item's `assertUp()` fails with its
+  `SqlUnavailableError` before the layer builds its client while it is down), or opens one of the
+  layer's own (`{layer}-{name}`). The host and the inject decorator stay in the layer's package: the lifecycle
   and the build read them from the class they are written on.
 - A driver loads its library in `open(options)` with `await import(...)` (its types with
   `import type`) and re-exports it from its `/sdk` entry only, never from its main entry, so

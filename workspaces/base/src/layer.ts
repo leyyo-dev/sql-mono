@@ -69,7 +69,9 @@ export interface SqlLayerConnections {
     source: object | string,
   ): B;
   /**
-   * Shares or opens the connection of a layer item.
+   * Shares or opens the connection of a layer item. A shared connection that is `.optional()` and
+   * cannot open is shared all the same, without stopping the start: `connections` tries it again,
+   * and the item fails with its unavailable error until it is back.
    * @throws {DeveloperError} `leyyo.sql.ambiguous-share` when several attached connections match,
    * the errors of the driver's config and of its connect.
    */
@@ -132,7 +134,24 @@ class SqlLayerConnectionsImpl implements SqlLayerConnections {
       // The item reads the connection's client when it is made, so a connection left for its
       // first statement opens here, through `connections` when `SqlHost` registered it.
       const connection = connections.find('sql', shared.name);
-      await (connection === undefined ? shared.connect() : connection.ensureOpen());
+      if (connection === undefined) {
+        await shared.connect();
+        return { database: shared, isOwned: false };
+      }
+      try {
+        await connection.ensureOpen();
+      } catch (e) {
+        // An optional connection that is down never stops the start: `connections` marked it down
+        // and tries it again; the item builds its client on its first use once it is back, and
+        // fails with the connection's unavailable error until then (`SqlLayerItemBase.assertUp`).
+        if (connection.isRequired || e instanceof DeveloperError) {
+          throw e;
+        }
+        connectionsLog.warn(`A ${label} waits for its optional SQL connection`, e, {
+          [label]: name,
+          connection: shared.name,
+        });
+      }
       return { database: shared, isOwned: false };
     }
     // A connection of its own has a name of its own: under the item's name it would share the
@@ -550,6 +569,17 @@ export class SqlLayerItemBase<E extends SqlLayerTypeEntry, N> implements SqlLaye
       throw this._spec.errors.notResolved(this.name);
     }
     return this._database;
+  }
+
+  /**
+   * Fails at once with the connection's unavailable error (`SqlUnavailableError`) while an
+   * optional connection it shares is known to be down; a layer calls it before it builds its
+   * client on the connection, which exists only once the connection is open.
+   * @throws {SqlUnavailableError} while the connection is down.
+   * @throws {DeveloperError} the layer's `not-resolved` error before bootstrap.
+   */
+  assertUp(): void {
+    connections.find('sql', this.database.name)?.assertUp();
   }
 
   /** Whether the item opened its connection itself, instead of sharing an attached one. */

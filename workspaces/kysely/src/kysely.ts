@@ -130,8 +130,13 @@ export class SqlKysely<DB extends SqlKyselyDatabase = SqlKyselyDatabase> extends
    * connection is open.
    * @throws {DeveloperError} `leyyo.sql.kysely.not-resolved` before bootstrap,
    * `leyyo.sql.not-open` while the connection is closed.
+   * @throws {SqlUnavailableError} while an optional connection it shares is down; it is built once
+   * the connection is back.
    */
   get native(): Kysely<DB> {
+    if (this._native === undefined) {
+      this.assertUp();
+    }
     this._native ??= new Kysely<DB>({
       ...this.options,
       dialect: this.entry.dialectOf(this.database),

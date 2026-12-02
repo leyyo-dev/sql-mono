@@ -1,8 +1,18 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { Injectable, Logger } from '@leyyo/core';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { config, connections, Injectable, Logger } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { SqlRaisedError, SqlTimeoutError, sqls, type SqlServerOptions } from '@leyyo/sql';
+import {
+  SqlHost,
+  SqlRaisedError,
+  SqlTimeoutError,
+  SqlUnavailableError,
+  sqls,
+  type SqlServerOptions,
+} from '@leyyo/sql';
 import {
   InjectKysely,
   kyselies,
@@ -459,5 +469,38 @@ describe('time limits on a MySQL pool (dsr.10.3)', () => {
     fake.free();
     await assert.rejects(item.native.selectFrom('kysely_note').selectAll().execute());
     testMatch.same(killQuery.mock.calls, [[1]]);
+  });
+});
+
+describe('an optional connection down at start', () => {
+  test('[sql-t320] a Kysely instance sharing it does not stop the start, fails with SqlUnavailableError while it is down and works once it is back', async () => {
+    vi.useFakeTimers();
+    config.load({ sources: [testTool.source()] });
+    const dir = mkdtempSync(join(tmpdir(), 'leyyo-kysely-'));
+    // SQLite cannot open a file in a folder that does not exist: down until the folder is made.
+    const file = join(dir, 'later', 'kysely.db');
+    const main = SqlSqlite.create().configure({ file }).optional().attach();
+    const item = SqlKysely.create().configure('sqlite', { file }).attach();
+    const host = new SqlHost();
+    try {
+      await host.connect();
+      await new SqlKyselyHost().resolve();
+      assert.equal(item.database, main);
+      assert.throws(() => item.native, SqlUnavailableError);
+      mkdirSync(join(dir, 'later'));
+      await vi.advanceTimersByTimeAsync(1000);
+      assert.equal(connections.find('sql', 'main')?.isUp, true);
+      vi.useRealTimers();
+      const { sql } = kysely;
+      const { rows } = await sql<{ one: number }>`SELECT 1 AS one`.execute(item.native);
+      testMatch.same(rows, [{ one: 1 }]);
+    } finally {
+      vi.useRealTimers();
+      await new SqlKyselyHost().close();
+      await host.close();
+      connections.$testReset();
+      config.$testReset();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -1,11 +1,29 @@
-import { Alias, Config, Field, Host, Port, Sealed, Secret } from '@leyyo/core';
+import {
+  Alias,
+  Config,
+  Field,
+  Host,
+  Port,
+  Sealed,
+  Secret,
+  TransportInsecureConfig,
+  type TransportInsecure,
+} from '@leyyo/core';
 import { SqlPoolConfig, type SqlServerOptions, sqlLimits } from '@leyyo/sql';
 
 /** The FQN of `SqlPostgresConfig`, its token in `.configure(...)`. */
 export const SQL_POSTGRES_CONFIG = 'leyyo.sql.postgres.SqlPostgresConfig';
 
 /** The options of a PostgreSQL connection. */
-export type SqlPostgresOptions = SqlServerOptions;
+export interface SqlPostgresOptions extends SqlServerOptions {
+  /**
+   * The exception from the transport policy of `@leyyo/core` (common-1660): off loopback the
+   * connection goes with TLS and the certificate verified (`ssl` defaults to on there) unless it
+   * has `insecure: { reason }`, which lets `ssl: false` or `rejectUnauthorized: false` through.
+   * The reason is required in `staging` and `production`.
+   */
+  readonly insecure?: TransportInsecure | undefined;
+}
 
 /**
  * The config of a PostgreSQL connection, `SQL_POSTGRES_*`, read only when a connection uses it
@@ -37,8 +55,13 @@ export class SqlPostgresConfig implements SqlPostgresOptions {
   @Field('leyyo.core.Integer') statementTimeoutMs = 300000;
   /** `SQL_POSTGRES_STREAM_IDLE_TIMEOUT_MS`: 60 s without a read ends a stream; `0` turns it off. */
   @Field('leyyo.core.Integer') streamIdleTimeoutMs = 60000;
-  /** `SQL_POSTGRES_SSL`. */
+  /**
+   * `SQL_POSTGRES_SSL`: TLS; when missing, on with the certificate verified off loopback and off on
+   * loopback (pg's `PGSSLMODE` decides there).
+   */
   @Field('boolean | undefined') @Sealed() ssl: boolean | undefined;
+  /** `SQL_POSTGRES_INSECURE_REASON`: the exception from the transport policy, with its reason. */
+  @Field(TransportInsecureConfig) @Sealed() insecure!: TransportInsecureConfig;
   /**
    * `SQL_POSTGRES_EAGER`: the connection opens at start; off when missing (it opens on its first
    * statement). `SQL_EAGER` wins over it.

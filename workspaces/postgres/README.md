@@ -51,12 +51,14 @@ import { pg } from '@leyyo/sql-postgres/sdk'; // was: import { pg } from '@leyyo
 ```
 
 ```ts
+import { readFileSync } from 'node:fs';
 import { SQL_POSTGRES_CONFIG, SqlPostgres } from '@leyyo/sql-postgres';
 
 const main = SqlPostgres.create().configure(SQL_POSTGRES_CONFIG).attach(); // SQL_POSTGRES_*
 const reports = SqlPostgres.create('reports')
   .configure({ host, port: 5432, database, user, password, pool: { max: 20 }, ssl: true })
-  .native({ ssl: { rejectUnauthorized: false } }) // pg's own pool options
+  // pg's own pool options: a server signed by a private CA is verified against that CA
+  .native({ ssl: { ca: readFileSync('/etc/ssl/certs/db-ca.pem', 'utf8') } })
   .attach();
 
 await main.execute('UPDATE users SET name = $2 WHERE id = $1', [7, 'Ada']);
@@ -74,7 +76,25 @@ await main.execute('UPDATE users SET name = $2 WHERE id = $1', [7, 'Ada']);
 | `SQL_POSTGRES_STATEMENT_TIMEOUT_MS`                                        | `statementTimeoutMs`  |
 | `SQL_POSTGRES_STREAM_IDLE_TIMEOUT_MS`                                      | `streamIdleTimeoutMs` |
 | `SQL_POSTGRES_SSL`                                                         | `ssl`                 |
+| `SQL_POSTGRES_INSECURE_REASON`                                             | `insecure.reason`     |
 | `SQL_POSTGRES_EAGER`                                                       | `eager`               |
+
+**Behaviour change (2026-12-02, common-1660):** TLS is on by default off loopback, with the
+server's certificate verified, in every environment, through the transport policy of
+`@leyyo/core` (`transportPolicy`). Before, TLS was off unless `ssl` was set.
+
+- Without `ssl` (`SQL_POSTGRES_SSL`), a host off loopback gets `ssl: true` (or the `ssl` of
+  `.native(...)`); a server without TLS then fails the connect. On loopback (`localhost`,
+  `127.0.0.1`, `::1`, a Unix socket) nothing changes: no TLS setting, so pg's `PGSSLMODE` decides.
+- `ssl: false` or `.native({ ssl: { rejectUnauthorized: false } })` off loopback is refused at
+  attach (or when the config is read, at start) with `leyyo.core.transport.refused` (sql-t321).
+- Fix: turn TLS on at the server and give its CA, `.native({ ssl: { ca } })`, never
+  `rejectUnauthorized: false`. Only when something else protects the path (a service mesh doing
+  mTLS, a legacy server on a closed network), give the connection an exception with its reason,
+  `.configure({ ..., ssl: false, insecure: { reason: 'mTLS by the mesh' } })` or
+  `SQL_POSTGRES_INSECURE_REASON`. The reason is required in `staging` and `production`; every
+  exception is warned about once and listed in the health output (`transport-exceptions`,
+  sql-t322).
 
 pg's own variables are aliases of the keys (`SQL_POSTGRES_HOST` wins); the password has none,
 since secrets never move through aliases. A connection named `reports` reads
@@ -130,6 +150,7 @@ while the statement still runs. A cursor's `FETCH` of a stream has the same limi
 | `SQL_POSTGRES_STATEMENT_TIMEOUT_MS`    | integer              | 300000     |        |              |
 | `SQL_POSTGRES_STREAM_IDLE_TIMEOUT_MS`  | integer              | 60000      |        |              |
 | `SQL_POSTGRES_SSL`                     | boolean \| undefined | (optional) |        |              |
+| `SQL_POSTGRES_INSECURE_REASON`         | text \| undefined    | (optional) |        |              |
 | `SQL_POSTGRES_EAGER`                   | boolean \| undefined | (optional) |        |              |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.

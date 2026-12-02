@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/sql-migrate",
-  "version": "2.0.14",
+  "version": "2.0.15",
   "description": "Versioned migrations and seeds of the SQL connections of the Leyyo SQL base",
   "keywords": [
     "leyyo",
@@ -57,15 +57,17 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.141",
-    "@leyyo/sql": "^2.0.8",
-    "@leyyo/migrate": "^2.0.5"
+    "@leyyo/core": "^2.0.144",
+    "@leyyo/lock": "^0.1.4",
+    "@leyyo/migrate": "^2.0.20",
+    "@leyyo/sql": "^2.0.8"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.141",
+    "@leyyo/core": "^2.0.144",
+    "@leyyo/lock": "^0.1.4",
+    "@leyyo/migrate": "^2.0.20",
     "@leyyo/sql": "*",
     "@leyyo/sql-postgres": "*",
-    "@leyyo/sql-sqlite": "*",
-    "@leyyo/migrate": "^2.0.5"
+    "@leyyo/sql-sqlite": "*"
   }
 }

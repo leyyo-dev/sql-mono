@@ -1,4 +1,4 @@
-import { DeveloperError, logger } from '@leyyo/core';
+import { DeveloperError, logger, transportPolicy, type TransportTls } from '@leyyo/core';
 import {
   SqlAuthenticationError,
   SqlBase,
@@ -110,6 +110,19 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
   ) {
     super('postgres', name, settings, library);
     this._library = library ?? {};
+    // Options given in code are checked at attach; a config section when it is read.
+    if ('options' in settings) {
+      this._checkTransport(settings.options);
+    }
+  }
+
+  /**
+   * The options of the config, checked by the transport policy when they are read (at start).
+   * @throws {DeveloperError} `leyyo.core.transport.refused`, `leyyo.core.transport.no-reason`.
+   */
+  protected override toOptions(values: SqlPostgresOptions): SqlPostgresOptions {
+    this._checkTransport(values);
+    return values;
   }
 
   protected async open(options: SqlPostgresOptions): Promise<Pool> {
@@ -352,6 +365,47 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
   }
 
   /**
+   * Reports the connection to the transport policy of `@leyyo/core` (common-1660): off loopback it
+   * goes with TLS and the certificate verified, unless it has an exception (`insecure`).
+   * @throws {DeveloperError} `leyyo.core.transport.refused`, `leyyo.core.transport.no-reason`.
+   */
+  private _checkTransport(sql: SqlPostgresOptions): void {
+    const { ssl } = this._sslOf(sql);
+    const tls: TransportTls =
+      ssl === undefined || ssl === false
+        ? 'none'
+        : ssl !== true && ssl.rejectUnauthorized === false
+          ? 'unverified'
+          : 'verified';
+    transportPolicy.check({
+      kind: 'postgres',
+      name: this.name,
+      address: sql.port === undefined ? sql.host : `${sql.host}:${String(sql.port)}`,
+      tls,
+      hasCredentials: sql.password !== undefined,
+      insecure: sql.insecure,
+      setting:
+        'SQL_POSTGRES_SSL, the ssl of .native(...) (a private CA: ssl: { ca }), or SQL_POSTGRES_INSECURE_REASON',
+    });
+  }
+
+  /**
+   * The `ssl` of pg: off with `ssl: false`; with `ssl: true` the one of `.native(...)`, else
+   * verified TLS; when `ssl` is missing, the one of `.native(...)`, else verified TLS off loopback
+   * and nothing on loopback (pg reads `PGSSLMODE` then).
+   */
+  private _sslOf(sql: SqlPostgresOptions): Pick<PoolConfig, 'ssl'> {
+    const own = this._library.ssl;
+    if (sql.ssl === false) {
+      return { ssl: false };
+    }
+    if (sql.ssl === true || !transportPolicy.isLoopback(sql.host)) {
+      return { ssl: own ?? true };
+    }
+    return own === undefined ? {} : { ssl: own };
+  }
+
+  /**
    * The pool config: `.native(...)` with the options over it. Without them, a client opens within
    * 10 s, a statement runs at most 5 min (`statement_timeout`, `SQL_TIMEOUT_DEFAULTS`; `0` leaves
    * the server's setting) and TCP keepalive finds a peer that died while a client was idle.
@@ -375,7 +429,7 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
       ...(sql.statementTimeoutMs === undefined
         ? {}
         : { statement_timeout: sql.statementTimeoutMs }),
-      ...(sql.ssl === undefined ? {} : { ssl: sql.ssl ? (own.ssl ?? true) : false }),
+      ...this._sslOf(sql),
     };
     const overridden = Object.keys(leyyo).filter(
       (k) => k !== 'ssl' && own[k as keyof PoolConfig] !== undefined,

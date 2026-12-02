@@ -84,6 +84,11 @@ await main.execute('UPDATE users SET name = :name WHERE id = :id', { id: 7, name
   rows as objects with the column names as Oracle returns them (upper case unless quoted).
   Transactions go through `native` (oracledb's `Pool`), and `main.mapError(e)` turns its errors
   into the error classes of `@leyyo/sql`; `RAISE_APPLICATION_ERROR` keeps its own message.
+- **Long texts.** A string param longer than 32767 bytes (the largest `VARCHAR2` bind) is bound as
+  a `CLOB` (sql-t324): oracledb would bind it as a `LONG`, which only a `LONG` column takes
+  (ORA-01461), so a JSON document or a text over 32 KiB could not be written (found by the record
+  stores of leyyo/entity-mono on ly-oracle, 2026-12-02). Such a param fits a `CLOB` or `JSON`
+  column; a comparison with a `VARCHAR2` column never takes one that long anyway.
 
 Timeouts (2026-11-15) are generous ceilings that only stop waiting forever; they never cut normal
 work short, and `0` turns each off. A connection opens within `connectTimeoutMs` (10 s, the

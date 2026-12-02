@@ -41,11 +41,13 @@ import { mysql } from '@leyyo/sql-mysql/sdk'; // was: import { mysql } from '@le
 ```
 
 ```ts
+import { readFileSync } from 'node:fs';
 import { SQL_MYSQL_CONFIG, SqlMysql } from '@leyyo/sql-mysql';
 
 const main = SqlMysql.create()
   .configure(SQL_MYSQL_CONFIG) // SQL_MYSQL_*
-  .native({ ssl: { rejectUnauthorized: false }, timezone: 'Z' }) // mysql2's own pool options
+  // mysql2's own pool options: a server signed by a private CA is verified against that CA
+  .native({ ssl: { ca: readFileSync('/etc/ssl/certs/db-ca.pem', 'utf8') }, timezone: 'Z' })
   .attach();
 
 await main.execute('UPDATE users SET name = ? WHERE id = ?', ['Ada', 7]);

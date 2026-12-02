@@ -191,6 +191,8 @@ const ERROR_NUMS: Readonly<Record<number, SqlErrorClass>> = {
 
 /** `RAISE_APPLICATION_ERROR` takes the numbers from 20000 to 20999. */
 const USER_NUMS = { first: 20000, last: 20999 };
+/** The longest string oracledb binds as a `VARCHAR2`; a longer one goes as a `CLOB`. */
+const MAX_VARCHAR_BIND_BYTES = 32_767;
 
 /**
  * Codes of oracledb (`NJS-xxx`) for a statement that ran out of time or a connection that broke,
@@ -404,7 +406,7 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
     params?: SqlParams,
   ): AsyncGenerator<R> {
     const oracledb = await oracleLibrary.load();
-    const stream = connection.queryStream<R>(sql, (params ?? []) as BindParameters, {
+    const stream = connection.queryStream<R>(sql, this._binds(oracledb, params), {
       outFormat: oracledb.OUT_FORMAT_OBJECT,
     });
     try {
@@ -433,7 +435,7 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
     autoCommit: boolean,
   ): Promise<SqlResult<R>> {
     const oracledb = await oracleLibrary.load();
-    const result = await connection.execute<R>(sql, (params ?? []) as BindParameters, {
+    const result = await connection.execute<R>(sql, this._binds(oracledb, params), {
       outFormat: oracledb.OUT_FORMAT_OBJECT,
       autoCommit,
     });
@@ -441,6 +443,27 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
       return { rows: result.rows, affected: 0 };
     }
     return { rows: [], affected: result.rowsAffected ?? 0 };
+  }
+
+  /**
+   * The binds of a statement: a string longer than a `VARCHAR2` bind takes (32767 bytes) goes as a
+   * `CLOB`; oracledb would bind it as a `LONG`, which only a `LONG` column takes (ORA-01461), so a
+   * JSON document or a text of more than 32 KiB could not be written.
+   */
+  private _binds(oracledb: Oracledb, params: SqlParams | undefined): BindParameters {
+    const bind = (value: unknown): unknown =>
+      typeof value === 'string' && Buffer.byteLength(value) > MAX_VARCHAR_BIND_BYTES
+        ? { val: value, type: oracledb.DB_TYPE_CLOB }
+        : value;
+    if (params === undefined) {
+      return [];
+    }
+    if (Array.isArray(params)) {
+      return params.map(bind) as BindParameters;
+    }
+    return Object.fromEntries(
+      Object.entries(params).map(([key, value]) => [key, bind(value)]),
+    ) as BindParameters;
   }
 
   protected errorClassOf(e: unknown): SqlErrorClass | undefined {

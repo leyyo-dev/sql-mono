@@ -1,6 +1,5 @@
 import { DeveloperError } from '@leyyo/core';
 import {
-  SqlDeadlockError,
   SqlTimeoutError,
   type SqlBase,
   type SqlExecutor,
@@ -8,9 +7,8 @@ import {
   type SqlTransaction,
 } from '@leyyo/sql';
 import {
-  migrateLease,
+  migrateLock,
   sqlSplitter,
-  type LeaseStore,
   type MigrateHistoryRow,
   type MigrateKind,
   type MigrateSession,
@@ -20,8 +18,6 @@ import {
 
 /** The history table on every connection. */
 const TABLE = 'leyyo_migrations';
-/** The lease table of a database without a lock a transaction holds (Spanner). */
-const LEASE_TABLE = 'leyyo_migrations_lease';
 
 /** What differs between the databases: the history's DDL, the lock and the transaction of a step. */
 interface SqlMigrateDialect {
@@ -34,7 +30,7 @@ interface SqlMigrateDialect {
   readonly history: string;
   /** Counts the history tables (`n`), for a database without `IF NOT EXISTS`. */
   readonly historyCount?: string;
-  /** Takes the lock; it waits while another process holds it. Unused with `lease`. */
+  /** Takes the lock; it waits while another process holds it. Unused with `isLockStore`. */
   readonly lock: string;
   /** Whether the lock statement's answer says the lock was taken. */
   readonly isLocked?: (row: Readonly<Record<string, unknown>> | undefined) => boolean;
@@ -57,27 +53,12 @@ interface SqlMigrateDialect {
   /** The parameters of `insert` for a database that binds them by name (Spanner). */
   readonly bind?: (values: readonly unknown[]) => SqlParams;
   /**
-   * A lease row in place of the lock, for a database whose transactions cannot stay open while
-   * the steps run (Spanner ends an idle one after 10 seconds, and runs schema changes outside
-   * transactions): `migrateLease` of `@leyyo/migrate` over short read-write transactions.
+   * The lock of `@leyyo/lock` (`migrateLock` of `@leyyo/migrate`, in the lock store the
+   * application attaches) in place of the database's own, for a database whose transactions
+   * cannot stay open while the steps run (Spanner ends an idle one after 10 seconds, and runs
+   * schema changes outside transactions).
    */
-  readonly lease?: SqlLeaseDialect;
-}
-
-/** The statements of a lease row: one row (`id` `main`) with its holder and its time. */
-interface SqlLeaseDialect {
-  /** Creates the lease table when it is missing. */
-  readonly create: string;
-  /** Counts the lease tables (`n`). */
-  readonly count: string;
-  /** The holder (`owner`) and the time (`until`, epoch ms) of the row. */
-  readonly select: string;
-  /** Adds the row: `owner`, `until`. */
-  readonly insert: string;
-  /** Changes the row: `owner`, `until`. */
-  readonly update: string;
-  /** Removes the row. */
-  readonly remove: string;
+  readonly isLockStore?: boolean;
 }
 
 const COLUMNS = 'kind, version, name, checksum, applied_at, duration_ms';
@@ -186,14 +167,7 @@ const DIALECTS: Readonly<Record<string, SqlMigrateDialect>> = {
       appliedAt,
       durationMs,
     }),
-    lease: {
-      create: `CREATE TABLE IF NOT EXISTS ${LEASE_TABLE} (id STRING(16) NOT NULL, owner STRING(255) NOT NULL, until INT64 NOT NULL) PRIMARY KEY (id)`,
-      count: `SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = '' AND table_name = '${LEASE_TABLE}'`,
-      select: `SELECT owner, until FROM ${LEASE_TABLE} WHERE id = 'main'`,
-      insert: `INSERT INTO ${LEASE_TABLE} (id, owner, until) VALUES ('main', @owner, @until)`,
-      update: `UPDATE ${LEASE_TABLE} SET owner = @owner, until = @until WHERE id = 'main'`,
-      remove: `DELETE FROM ${LEASE_TABLE} WHERE id = 'main'`,
-    },
+    isLockStore: true,
   },
   oracle: {
     isTransactional: false,
@@ -213,66 +187,6 @@ interface HeldTransaction {
   readonly tx: SqlTransaction;
   /** Runs `last` in the transaction (when given) and commits it. */
   end(last?: string): Promise<void>;
-}
-
-/**
- * The lease of a database without a lock a transaction can hold (Spanner): one row, read and
- * written in one short read-write transaction, so two processes never both take it; a transaction
- * the database aborts for a conflict did not take it.
- */
-class SqlLeaseStore implements LeaseStore {
-  constructor(
-    private readonly _db: SqlBase,
-    private readonly _lease: SqlLeaseDialect,
-  ) {}
-
-  take(owner: string, until: number): Promise<boolean> {
-    return this._change(
-      (row) => (row === undefined ? 'insert' : row.until <= Date.now() ? 'update' : undefined),
-      owner,
-      until,
-    );
-  }
-
-  renew(owner: string, until: number): Promise<boolean> {
-    return this._change((row) => (row?.owner === owner ? 'update' : undefined), owner, until);
-  }
-
-  async release(owner: string): Promise<void> {
-    await this._change((row) => (row?.owner === owner ? 'remove' : undefined), owner, 0);
-  }
-
-  /** Reads the row and writes what `decide` says, in one transaction. */
-  private async _change(
-    decide: (
-      row: { readonly owner: string; readonly until: number } | undefined,
-    ) => 'insert' | 'update' | 'remove' | undefined,
-    owner: string,
-    until: number,
-  ): Promise<boolean> {
-    try {
-      return await this._db.transaction(async (tx) => {
-        const { rows } = await tx.execute(this._lease.select);
-        const found = rows[0] === undefined ? undefined : lowered(rows[0]);
-        const action = decide(
-          found === undefined
-            ? undefined
-            : { owner: String(found['owner']), until: Number(found['until']) },
-        );
-        if (action === undefined) {
-          return false;
-        }
-        await tx.execute(this._lease[action], action === 'remove' ? undefined : { owner, until });
-        return true;
-      });
-    } catch (e) {
-      if (e instanceof SqlDeadlockError) {
-        // Another process wrote the row at the same time: the lease is not ours this round.
-        return false;
-      }
-      throw e;
-    }
-  }
 }
 
 /**
@@ -309,8 +223,8 @@ export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
 
   /** Holds the lock of the connection while `work` runs, with the history created when it is missing. */
   async locked<T>(work: (session: MigrateSession<SqlBase>) => Promise<T>): Promise<T> {
-    if (this._dialect.lease !== undefined) {
-      return this._lockedByLease(this._dialect.lease, work);
+    if (this._dialect.isLockStore === true) {
+      return this._lockedByLockStore(work);
     }
     return this._dialect.isTransactional
       ? this._lockedInTransaction(work)
@@ -380,24 +294,22 @@ export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
   }
 
   /**
-   * Spanner: a lease row (`migrateLease`) in place of a lock, each check a short read-write
-   * transaction; the steps run on the connection, each on its own.
+   * Spanner: the lock of `@leyyo/lock` (`migrateLock`, in the lock store the application
+   * attaches) in place of the database's own; the steps run on the connection, each on its own.
+   * @throws {DeveloperError} when the application attached no lock store (`locks.use(...)`).
    */
-  private async _lockedByLease<T>(
-    lease: SqlLeaseDialect,
+  private async _lockedByLockStore<T>(
     work: (session: MigrateSession<SqlBase>) => Promise<T>,
   ): Promise<T> {
     await this._ensureTable(this._dialect.history, this._dialect.historyCount);
-    await this._ensureTable(lease.create, lease.count);
-    return migrateLease.hold(
-      new SqlLeaseStore(this._db, lease),
+    return migrateLock.hold(
       (held) => {
         const session = this._session(this._db);
         return work({
           applied: () => session.applied(),
-          apply: (step) => {
-            // Another process may hold the lease by now: no step runs without it.
-            held.check();
+          apply: async (step) => {
+            // Another process may hold the lock by now: no step runs without it.
+            await held.check();
             return session.apply(step);
           },
         });

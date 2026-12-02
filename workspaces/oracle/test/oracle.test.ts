@@ -66,6 +66,41 @@ describe.skipIf(!isSet)('Oracle server', () => {
   });
 });
 
+describe.skipIf(!isSet)('Oracle long texts', () => {
+  test('[sql-t324] a string longer than a VARCHAR2 bind is written as a CLOB, by position and by name', async () => {
+    config.load({ sources: [envSource()] });
+    const database = SqlOracle.create('long-text').configure(config.get(SqlOracleConfig)).attach();
+    await database.connect();
+    const table = `long_text_${String(process.pid)}`;
+    try {
+      await database.execute(`CREATE TABLE ${table} (id NUMBER PRIMARY KEY, body CLOB)`);
+      const long = 'x'.repeat(100_000);
+      await database.execute(`INSERT INTO ${table} (id, body) VALUES (:1, :2)`, [1, long]);
+      await database.execute(`INSERT INTO ${table} (id, body) VALUES (:id, :body)`, {
+        id: 2,
+        body: `${long}y`,
+      });
+      await database.execute(`INSERT INTO ${table} (id, body) VALUES (:1, :2)`, [3, 'short']);
+      const { rows } = await database.execute<{ id: number; n: number }>(
+        `SELECT id AS "id", DBMS_LOB.GETLENGTH(body) AS "n" FROM ${table} ORDER BY id`,
+      );
+      assert.deepEqual(
+        rows.map((r) => [r.id, r.n]),
+        [
+          [1, 100_000],
+          [2, 100_001],
+          [3, 5],
+        ],
+      );
+    } finally {
+      await database.execute(`DROP TABLE ${table} PURGE`).catch(() => undefined);
+      await database.close();
+      sqls.$testReset();
+      config.$testReset();
+    }
+  }, 60_000);
+});
+
 describe('error mapping', () => {
   afterEach(() => {
     sqls.$testReset();

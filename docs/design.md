@@ -173,7 +173,8 @@ sqls.list();
   ```ts
   @Injectable()
   class ReportService {
-    @InjectSql('reports') accessor db!: SqlBase;
+    @InjectSql('reports')
+    accessor db!: SqlBase;
     @InjectSql(SqlPostgres, 'reports') accessor pg!: SqlPostgres; // typed `native`
   }
   ```

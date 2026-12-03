@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/sql-oracle",
-  "version": "2.0.28",
+  "version": "2.0.29",
   "description": "The Oracle driver of the Leyyo SQL base, on oracledb in thick mode with Oracle Instant Client",
   "keywords": [
     "leyyo",
@@ -39,7 +39,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=24"
@@ -62,7 +63,7 @@
   },
   "peerDependencies": {
     "@leyyo/core": "^2.0.144",
-    "@leyyo/sql": "^2.0.0"
+    "@leyyo/sql": "^2.0.37"
   },
   "devDependencies": {
     "@leyyo/core": "^2.0.144",

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/sql-sqlite",
-  "version": "2.0.25",
+  "version": "2.0.26",
   "description": "The SQLite driver of the Leyyo SQL base, on the built-in node:sqlite",
   "keywords": [
     "leyyo",
@@ -34,7 +34,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=24"
@@ -57,7 +58,7 @@
   },
   "peerDependencies": {
     "@leyyo/core": "^2.0.144",
-    "@leyyo/sql": "^2.0.0"
+    "@leyyo/sql": "^2.0.37"
   },
   "devDependencies": {
     "@leyyo/core": "^2.0.144",

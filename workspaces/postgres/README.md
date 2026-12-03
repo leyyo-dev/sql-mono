@@ -95,6 +95,16 @@ server's certificate verified, in every environment, through the transport polic
   `SQL_POSTGRES_INSECURE_REASON`. The reason is required in `staging` and `production`; every
   exception is warned about once and listed in the health output (`transport-exceptions`,
   sql-t322).
+- The report names the host pg really reaches. An empty `host` (`SQL_POSTGRES_HOST=`) is given
+  to pg as `localhost` and checked on loopback; it never falls through to pg's `PGHOST`
+  (sql-t334). A `connectionString` of `.native(...)` is checked by its own host and port, not by
+  the options', as pg connects there: the `host` and `port` query parameters win over the URL's, a
+  string that starts with `/` or `socket:` is a socket folder (loopback), and a URL without a host
+  (`postgres://app@/app`) is refused with `leyyo.core.transport.invalid` (sql-t335).
+- The ssl settings of a connection string (`sslmode`, `ssl=0`, `sslcert`, ...) are not read into
+  the report; pg lets them win over the `ssl` option, so the report may show TLS that pg does not
+  use. Give TLS through `ssl` and `.native({ ssl })`, not through a connection string (a known gap,
+  in the to-do list).
 
 pg's own variables are aliases of the keys (`SQL_POSTGRES_HOST` wins); the password has none,
 since secrets never move through aliases. A connection named `reports` reads

@@ -62,7 +62,8 @@ SqlSqlite.create('cache').configure({ file: './data/cache.db' }).attach();
 
 @Injectable()
 class ReportService {
-  @InjectSql(SqlPostgres, 'reports') accessor pg!: SqlPostgres; // typed `native`: pg's Pool
+  @InjectSql(SqlPostgres, 'reports')
+  accessor pg!: SqlPostgres; // typed `native`: pg's Pool
 }
 ```
 

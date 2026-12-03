@@ -175,7 +175,8 @@ sqls.list();
   class ReportService {
     @InjectSql('reports')
     accessor db!: SqlBase;
-    @InjectSql(SqlPostgres, 'reports') accessor pg!: SqlPostgres; // typed `native`
+    @InjectSql(SqlPostgres, 'reports')
+    accessor pg!: SqlPostgres; // typed `native`
   }
   ```
   Without a name it is `main`. A missing connection, or one of another class, is a

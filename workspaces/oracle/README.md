@@ -30,10 +30,10 @@ Stability: experimental, no stability promise yet.
 # @leyyo/sql-oracle
 
 The Oracle driver of `@leyyo/sql`, on `oracledb`. Applications import `oracledb` from
-`@leyyo/sql-oracle/sdk` and never install it themselves.
+`@leyyo/sql-oracle/sdk` and never install it themselves (sql-t340).
 
 The library is loaded when a connection opens, never when the driver is imported: importing
-`@leyyo/sql-oracle` loads no oracledb. It is re-exported from the `/sdk` entry only; an application
+`@leyyo/sql-oracle` loads no oracledb (sql-t340). It is re-exported from the `/sdk` entry only; an application
 that imported `oracledb` from `@leyyo/sql-oracle` changes the import (breaking):
 
 ```ts
@@ -94,7 +94,7 @@ was set.
   stream, batch), and the driver loads `oracledb` then. A connection in thick mode (`libDir`) is
   eager by default and opens at bootstrap: Instant Client is loaded once per process and never
   after a thin connection has opened, so it is loaded at start, before any thin connection opens
-  on its first statement. `eager` (`SQL_ORACLE_EAGER`) of the connection, or `SQL_EAGER` for every
+  on its first statement (sql-t311). `eager` (`SQL_ORACLE_EAGER`) of the connection, or `SQL_EAGER` for every
   connection, wins over both defaults (see "When a connection opens" of `@leyyo/sql`); a thick
   connection set to `eager: false` fails its first statement with
   `leyyo.sql.oracle.client-mode` when a thin connection opened before it.
@@ -112,13 +112,14 @@ was set.
   column; a comparison with a `VARCHAR2` column never takes one that long anyway.
 
 Timeouts (2026-11-15) are generous ceilings that only stop waiting forever; they never cut normal
-work short, and `0` turns each off. A connection opens within `connectTimeoutMs` (10 s, the
+work short, and `0` turns each off (sql-t229). A connection opens within `connectTimeoutMs` (10 s, the
 `connect_timeout` of the Easy Connect string built from `host`; a `connectString` keeps its own); a
 caller waits for a free connection at most `pool.acquireTimeoutMs` (10 s, oracledb's
 `queueTimeout`, whose own default is 60 s), then `SqlTimeoutError` (504, `NJS-040`; a busy pool
 never marks the connection down); a statement runs at most `statementTimeoutMs` (5 min, the
 `callTimeout` of each round trip); a stream whose reader takes no row for `streamIdleTimeoutMs`
-(60 s) ends and gives its connection back, and the reader's next read throws `SqlTimeoutError`.
+(60 s) ends and gives its connection back, and the reader's next read throws `SqlTimeoutError`
+(sql-t229, sql-t230).
 A statement past its `callTimeout` is `SqlTimeoutError` (504, `NJS-123`); a connection that broke,
 was refused, timed out or lost contact is `SqlUnavailableError` (503, `NJS-500`, `NJS-501`,
 `NJS-503`, `NJS-510`, `NJS-511`, `NJS-521`, `NJS-530`, `NJS-003`), in thin and thick mode alike.

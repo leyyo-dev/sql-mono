@@ -300,6 +300,37 @@ describe('error mapping', () => {
     testMatch.same(closes, [{ drop: true }]);
   });
 
+  test('[sql-t341] a level Oracle has not runs as the next stronger one it has', async () => {
+    const db = SqlOracle.create().configure(SQL).attach();
+    const sent: string[] = [];
+    const connection = {
+      execute: (sql: string) => {
+        sent.push(sql);
+        return Promise.resolve({});
+      },
+    };
+    const pool = { getConnection: () => Promise.resolve(connection) };
+    const begin = (
+      db as unknown as {
+        begin(native: unknown, options: object): Promise<SqlNativeTransaction>;
+      }
+    ).begin.bind(db);
+    for (const isolation of [
+      'read-uncommitted',
+      'read-committed',
+      'repeatable-read',
+      'serializable',
+    ]) {
+      await begin(pool, { isolation });
+    }
+    testMatch.same(sent, [
+      'SET TRANSACTION ISOLATION LEVEL READ COMMITTED',
+      'SET TRANSACTION ISOLATION LEVEL READ COMMITTED',
+      'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE',
+      'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE',
+    ]);
+  });
+
   test('[sql-t227] the NJS codes oracledb really gives: a call timeout is 504, a broken or refused connection 503', () => {
     const db = SqlOracle.create().configure(SQL).attach();
     // oracledb rewrites DPI-1067 to NJS-123 in thick mode; thin mode gives NJS-123 itself

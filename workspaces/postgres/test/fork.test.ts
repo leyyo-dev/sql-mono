@@ -43,4 +43,42 @@ describe('a fork of the config', () => {
     const own = SqlPostgres.create().configure(config.get(ForkPostgresConfig)).attach();
     assert.equal(own.$leyyo.isEager(), false);
   });
+
+  test('[sql-t350] the password has no alias and no fallback: PGPASSWORD and SQL_POSTGRES_PASSWORD of a fork are never read', () => {
+    config.load({
+      sources: [
+        testTool.source(
+          {
+            PGHOST: 'pg-host',
+            PGUSER: 'pg-user',
+            PGPASSWORD: 'pg-secret',
+            SQL_POSTGRES_DATABASE: 'x',
+          },
+          'env',
+        ),
+      ],
+    });
+    const own = config.get(SqlPostgresConfig);
+    // pg's own variables are aliases of the other keys.
+    assert.equal(own.host, 'pg-host');
+    assert.equal(own.user, 'pg-user');
+    assert.equal(own.password, undefined);
+    config.$testReset();
+    config.load({
+      sources: [
+        testTool.source(
+          {
+            SQL_POSTGRES_HOST: 'localhost',
+            SQL_POSTGRES_DATABASE: 'x',
+            SQL_POSTGRES_USER: 'x',
+            SQL_POSTGRES_PASSWORD: 'secret',
+          },
+          'env',
+        ),
+      ],
+    });
+    const fork = config.get(ForkPostgresConfig);
+    assert.equal(fork.host, 'localhost');
+    assert.equal(fork.password, undefined);
+  });
 });

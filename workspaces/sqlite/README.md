@@ -84,7 +84,7 @@ takes no row for `streamIdleTimeoutMs` (60 s) ends and frees the connection, and
 read throws `SqlTimeoutError`. `0` turns each off.
 
 SQLite runs in this process, so a statement never goes on behind a caller that gave up: a statement
-runs synchronously on the thread (`node:sqlite`), and no timer can stop it while it runs. There is
+runs synchronously on the thread (`node:sqlite`), and no timer can stop it while it runs (sql-t351). There is
 no statement timeout therefore, and nothing to cancel; `node:sqlite` has no way to interrupt a
 running statement (SQLite's `sqlite3_interrupt` is not exposed). A long statement blocks the
 event loop until it ends: bound its work in SQL (`LIMIT`, an index) or run it in a worker thread

@@ -30,10 +30,10 @@ Stability: experimental, no stability promise yet.
 # @leyyo/sql-mysql
 
 The MySQL (and MariaDB) driver of `@leyyo/sql`, on `mysql2`. Applications import `mysql` (the promise API of mysql2) from
-`@leyyo/sql-mysql/sdk` and never install it themselves.
+`@leyyo/sql-mysql/sdk` and never install it themselves (sql-t338).
 
 The library is loaded when a connection opens, never when the driver is imported: importing
-`@leyyo/sql-mysql` loads no mysql2. It is re-exported from the `/sdk` entry only; an application
+`@leyyo/sql-mysql` loads no mysql2 (sql-t338). It is re-exported from the `/sdk` entry only; an application
 that imported `mysql` from `@leyyo/sql-mysql` changes the import (breaking):
 
 ```ts
@@ -100,24 +100,24 @@ Parameters are `?` (an array) or `:name` (an object; `namedPlaceholders` is on u
 (`main.native.getConnection()`), and `main.mapError(e)` turns its errors into the error classes of
 `@leyyo/sql`. `pool.min` is mysql2's `maxIdle`, `statementTimeoutMs` the `timeout` of every
 `execute`; a `stream` gets it only until its statement answers, never while the reader takes the
-rows. Where `.native(...)` and the options set the same thing, the options win and a warning
+rows (sql-t197). Where `.native(...)` and the options set the same thing, the options win and a warning
 is logged.
 
 Timeouts (2026-11-15) are generous ceilings that only stop waiting forever; they never cut normal
-work short, and `0` turns each off. A connection opens within `connectTimeoutMs` (10 s, mysql2's
+work short, and `0` turns each off (sql-t197, sql-t199). A connection opens within `connectTimeoutMs` (10 s, mysql2's
 `connectTimeout`); a caller waits for a free connection at most `pool.acquireTimeoutMs` (10 s;
 mysql2's pool has no such timeout and would queue forever, so the driver bounds the wait, and a
 connection that comes after it gave up goes back at once), then `SqlTimeoutError` (504; a busy
 pool never marks the connection down); a statement runs at most `statementTimeoutMs` (5 min, the
 `timeout` of the query, counted on the client); a stream whose reader takes no row for
 `streamIdleTimeoutMs` (60 s) ends, its connection is closed, and the reader's next read throws
-`SqlTimeoutError`. TCP keepalive is on (`enableKeepAlive`).
+`SqlTimeoutError` (sql-t199, sql-t201). TCP keepalive is on (`enableKeepAlive`).
 
 A statement past `statementTimeoutMs` would keep running on the server, since mysql2 only gives up
 on it: its connection is destroyed, never given back to the pool, and the statement is stopped with
 `KILL QUERY` from a connection opened for it (`killQuery(threadId)`, within `killTimeoutMs`, 5 s
 by default (`SQL_MYSQL_KILL_TIMEOUT_DEFAULT_MS`), for the connect and again for the statement; `0`
-sets no limit; the caller gets its `SqlTimeoutError` at once and never waits for it). A kill that fails is logged as a warning. The
+sets no limit; the caller gets its `SqlTimeoutError` at once and never waits for it; sql-t205, sql-t208). A kill that fails is logged as a warning. The
 user needs the right to kill its own threads, which every MySQL user has (`PROCESS` or
 `CONNECTION_ADMIN` only for the threads of others).
 

@@ -41,7 +41,7 @@ Stability: experimental, no stability promise yet.
 # @leyyo/sql-kysely
 
 Kysely on a SQL database of a type: `postgres`, `mysql`, `sqlite`, and the types other packages
-register. Applications import `kysely` from here and never install it themselves; they install the
+register. Applications import `kysely` from here and never install it themselves (sql-t346); they install the
 driver of the type they use (`@leyyo/sql-postgres`, ...), an optional peer of this package, loaded
 at bootstrap.
 
@@ -74,7 +74,7 @@ class UserService {
   connection of that name. `.native(options)` takes Kysely's own config without the dialect.
 - **The connection.** At bootstrap the instance loads the driver of the type and opens a
   connection of its own with it, named `kysely-{name}` so it never shares the state, metrics or
-  hooks of an attached connection of the instance's name; it is not in `sqls`, and the instance
+  hooks of an attached connection of the instance's name (sql-t140); it is not in `sqls`, and the instance
   closes it at shutdown (a failure to close is logged as a warning). When
   the application has attached a connection of that driver with the same parameters (the options
   and no `.native(...)` of the driver), the instance shares it instead, and that connection's
@@ -93,7 +93,7 @@ class UserService {
   connection in the driver's queue (`SqlSqlite.lease()`), so the statements of other code on the
   same connection wait for a Kysely transaction instead of running inside it, and the other way
   round; a statement of the connection itself (`database.execute`) inside the work of a Kysely
-  transaction waits forever, so run it on the transaction. Destroying the Kysely instance never ends that pool or closes that database.
+  transaction waits forever, so run it on the transaction. Destroying the Kysely instance never ends that pool or closes that database (sql-t139, sql-t144).
   Errors are Kysely's and the library's; `kx.database.mapError(e)` maps them to the error classes
   of `@leyyo/sql`.
 - MSSQL and Oracle are not types yet: Kysely's MSSQL dialect runs on tedious, not on the `mssql`

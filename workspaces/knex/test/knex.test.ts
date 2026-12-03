@@ -596,6 +596,30 @@ describe('await on SQLite', () => {
     testMatch.same(await k('t').select('id', 'name'), [{ id: 2, name: 'two' }]);
   });
 
+  test('[sql-t347] knex never closes a shared connection: destroying it and its shutdown leave it open', async () => {
+    const database = SqlSqlite.create().configure(FILE).attach();
+    await database.connect();
+    try {
+      const kx = SqlKnex.create().configure('sqlite', FILE).attach();
+      const host = new SqlKnexHost();
+      await host.resolve();
+      assert.equal(kx.isOwned, false);
+      await kx.native.raw('select 1');
+      await kx.native.destroy();
+      await host.close();
+      assert.equal(database.isConnected, true);
+      await assert.doesNotReject(database.ping());
+    } finally {
+      await database.close();
+    }
+  });
+
+  test('[sql-t345] applications take knex from the package: it is the library itself', async () => {
+    const { knex } = await import('@leyyo/sql-knex');
+    const library = await import('knex');
+    assert.equal(knex, library.default);
+  });
+
   test('[sql-t126] inserts give the row id, updates the changes; dates and booleans are numbers', async () => {
     const kx = SqlKnex.create().configure('sqlite', FILE).attach();
     await new SqlKnexHost().resolve();

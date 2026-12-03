@@ -31,7 +31,7 @@ Stability: experimental, no stability promise yet.
 # @leyyo/sql-knex
 
 Knex on a SQL database of a type: `postgres`, `mysql`, `mssql`, `oracle`, `sqlite`, and the types
-other packages register. Applications import `knex` from here and never install it themselves;
+other packages register. Applications import `knex` from here and never install it themselves (sql-t345);
 they install the driver of the type they use (`@leyyo/sql-postgres`, ...), an optional peer of this
 package, loaded at bootstrap.
 
@@ -62,7 +62,7 @@ class UserService {
   `pool`; the client follows the type unless it is given there.
 - **The connection.** At bootstrap the knex loads the driver of the type and opens a connection
   of its own with it, named `knex-{name}` so it never shares the state, metrics or hooks of an
-  attached connection of the knex's name; it is not in `sqls`, and the knex closes it at shutdown
+  attached connection of the knex's name (sql-t114); it is not in `sqls`, and the knex closes it at shutdown
   (a failure to close is logged as a warning). When the
   application has attached a connection of that driver with the same parameters (the options and
   no `.native(...)` of the driver), the knex shares it instead, and that connection's lifecycle
@@ -76,12 +76,12 @@ class UserService {
   use once the connection is back (sql-t319). A type
   whose driver is not installed stops the start (`leyyo.sql.knex.missing-driver`).
 - **`await`.** `native` runs on the connection: `await`, transactions and streams work on every
-  type, and knex never closes the connection. On PostgreSQL, MySQL and Oracle (and on the pooled
+  type, and knex never closes the connection (sql-t121, sql-t347). On PostgreSQL, MySQL and Oracle (and on the pooled
   types of other packages) it takes the connection's own pool. On MSSQL it leases the tedious
   connections of the mssql pool, one per query or transaction (knex loads `tedious`, the one mssql
   installs). On SQLite it runs on the `node:sqlite` database through a knex client of its own and
   holds it like the connection's own transactions do (`SqlSqlite.lease()`), so the connection's
-  statements wait for a knex transaction and never run inside it; `useNullAsDefault` is on.
+  statements wait for a knex transaction and never run inside it (sql-t125); `useNullAsDefault` is on.
   Streams on PostgreSQL need `pg-query-stream`, which knex loads and this package does not
   install.
 - `execute(query)` runs a query, a raw statement or a schema change through the connection's

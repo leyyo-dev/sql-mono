@@ -30,10 +30,10 @@ Stability: experimental, no stability promise yet.
 # @leyyo/sql-mssql
 
 The Microsoft SQL Server (and Azure SQL) driver of `@leyyo/sql`, on `mssql` (tedious). Applications import `mssql` from
-`@leyyo/sql-mssql/sdk` and never install it themselves.
+`@leyyo/sql-mssql/sdk` and never install it themselves (sql-t339).
 
 The library is loaded when a connection opens, never when the driver is imported: importing
-`@leyyo/sql-mssql` loads no mssql. It is re-exported from the `/sdk` entry only; an application that
+`@leyyo/sql-mssql` loads no mssql (sql-t339). It is re-exported from the `/sdk` entry only; an application that
 imported `mssql` from `@leyyo/sql-mssql` changes the import (breaking):
 
 ```ts
@@ -107,12 +107,12 @@ into the error classes of `@leyyo/sql`. `ssl` sets `options.encrypt`. Where `.na
 options set the same thing, the options win and a warning is logged.
 
 Timeouts (2026-11-15) are generous ceilings that only stop waiting forever; they never cut normal
-work short. A connection opens within `connectTimeoutMs` (10 s, `connectionTimeout`); a caller
+work short (sql-t176, sql-t177). A connection opens within `connectTimeoutMs` (10 s, `connectionTimeout`); a caller
 waits for a free connection at most `pool.acquireTimeoutMs` (10 s, tarn's `acquireTimeoutMillis`),
 then `SqlTimeoutError` (504; a busy pool never marks the connection down); a statement runs at most
 `statementTimeoutMs` (5 min, `requestTimeout`; mssql's own default of 15 s would cut normal work
 short); a stream whose reader takes no row for `streamIdleTimeoutMs` (60 s) cancels its request
-and the reader's next read throws `SqlTimeoutError`. `0` turns the statement and stream timeouts
+and the reader's next read throws `SqlTimeoutError` (sql-t177, sql-t178). `0` turns the statement and stream timeouts
 off; tarn and tedious cannot wait forever, so `0` of the connect and acquire timeouts waits as long
 as a timer can (about 24 days). tedious keeps TCP keepalive on by itself.
 
@@ -129,7 +129,7 @@ A transaction whose work fails while one of its statements still runs (`Promise.
 (`EREQINPROG`), and only a rollback or a commit gives the connection back. The driver cancels the
 running statements, waits for them (at most `cancelTimeoutMs`) and rolls back again; when that fails too, it
 closes the connection and gives it back, and the pool replaces it. The connection is never left
-checked out with its locks held.
+checked out with its locks held (sql-t181, sql-t182).
 
 <!-- lists:start -->
 

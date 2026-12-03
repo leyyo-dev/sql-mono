@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, onTestFinished, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -304,6 +304,26 @@ describe('seeds', () => {
       ],
     );
     testMatch.same((await sqlMigrate.seed())[0]?.applied, []);
+  });
+
+  test('[sql-t349] without DEPLOY_ENV and NODE_ENV the seeds of production run, never the development ones', async () => {
+    config.$testReset();
+    // Vitest states NODE_ENV (test); neither is stated here.
+    vi.stubEnv('NODE_ENV', undefined);
+    vi.stubEnv('DEPLOY_ENV', undefined);
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    config.load({ sources: [testTool.source({}, 'env')] });
+    const db = await sqlite();
+    write('migrations/sqlite/main/V1__roles.sql', 'CREATE TABLE roles (name text PRIMARY KEY);');
+    write('seeds/sqlite/main/development/S1__dev.sql', "INSERT INTO roles VALUES ('dev');");
+    write('seeds/sqlite/main/production/S1__owner.sql', "INSERT INTO roles VALUES ('owner');");
+    await sqlMigrate.migrate();
+    await sqlMigrate.seed();
+    testMatch.same((await db.execute('SELECT name FROM roles ORDER BY name')).rows, [
+      { name: 'owner' },
+    ]);
   });
 });
 

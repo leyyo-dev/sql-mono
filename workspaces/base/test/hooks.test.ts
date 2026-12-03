@@ -99,6 +99,28 @@ describe('hooks', () => {
     assert.equal(opened.length, 1);
   });
 
+  test('[sql-t344] a hook that never settles delays neither connect nor close; statements send nothing', async () => {
+    const calls: string[] = [];
+    const never = new Promise<void>(() => undefined);
+    sqls.hook({
+      opened: () => {
+        calls.push('opened');
+        return never;
+      },
+      closed: () => {
+        calls.push('closed');
+        return never;
+      },
+    });
+    const db = FakeDatabase.create().configure(FILE).attach();
+    await db.connect();
+    await db.execute('SELECT 1');
+    await db.transaction((tx) => tx.execute('SELECT 2'));
+    await db.close();
+    await testTool.settle();
+    testMatch.same(calls, ['opened', 'closed']);
+  });
+
   test('[sql-t95] a connection that fails to open sends nothing', async () => {
     const opened: SourceOpened[] = [];
     sqls.hook({ opened: (e) => void opened.push(e) });

@@ -40,10 +40,10 @@ Stability: stable — follows semantic versioning from 1.0.
 # @leyyo/sql-postgres
 
 The PostgreSQL driver of `@leyyo/sql`, on `pg`. Applications import `pg` from
-`@leyyo/sql-postgres/sdk` and never install it themselves.
+`@leyyo/sql-postgres/sdk` and never install it themselves (sql-t337).
 
 The library is loaded when a connection opens, never when the driver is imported: importing
-`@leyyo/sql-postgres` loads no pg. It is re-exported from the `/sdk` entry only; an application that
+`@leyyo/sql-postgres` loads no pg (sql-t337). It is re-exported from the `/sdk` entry only; an application that
 imported `pg` from `@leyyo/sql-postgres` changes the import (breaking):
 
 ```ts
@@ -107,7 +107,7 @@ server's certificate verified, in every environment, through the transport polic
   in the to-do list).
 
 pg's own variables are aliases of the keys (`SQL_POSTGRES_HOST` wins); the password has none,
-since secrets never move through aliases. A connection named `reports` reads
+since secrets never move through aliases (sql-t350). A connection named `reports` reads
 `SQL_POSTGRES_REPORTS_*`, without aliases.
 
 The connection opens on its first statement (or transaction, stream, batch), and the driver loads
@@ -117,7 +117,7 @@ for every connection) opens it at bootstrap (see "When a connection opens" of `@
 A driver built on this one (the PostgreSQL drivers of search, vector, pubsub, ...) forks
 `SqlPostgresConfig` under its own prefix with `SQL_POSTGRES` as the fallback: a key of the fork
 that is not set, `_EAGER` among them, is read from `SQL_POSTGRES_*` (except the password, a secret
-that never falls back), and the fork's own key wins. So `SQL_POSTGRES_EAGER=true` makes such a
+that never falls back), and the fork's own key wins (sql-t312, sql-t350). So `SQL_POSTGRES_EAGER=true` makes such a
 driver's connection eager too, unless its own `_EAGER` says otherwise.
 
 Parameters are positional (`$1`, `$2`, ...). `native` is pg's `Pool`; transactions and streams go
@@ -126,13 +126,13 @@ classes of `@leyyo/sql`. Where `.native(...)` and the options set the same thing
 and a warning is logged.
 
 Timeouts (2026-11-15) are generous ceilings that only stop waiting forever; they never cut normal
-work short, and `0` turns each off. A client opens within `connectTimeoutMs` (10 s, pg's
+work short, and `0` turns each off (sql-t251). A client opens within `connectTimeoutMs` (10 s, pg's
 `connectionTimeoutMillis`); a caller waits for a free client at most `pool.acquireTimeoutMs` (10 s;
 pg's pool also ends that wait at `connectTimeoutMs`, it has one timer for both), then
 `SqlTimeoutError` (504; a busy pool never marks the connection down); a statement runs at most
 `statementTimeoutMs` (5 min, `statement_timeout`; `0` leaves the server's setting); a stream whose
 reader takes no row for `streamIdleTimeoutMs` (60 s) ends and gives its client back, and the
-reader's next read throws `SqlTimeoutError`. TCP keepalive is on (`keepAlive`), so a peer that died
+reader's next read throws `SqlTimeoutError` (sql-t251, sql-t252). TCP keepalive is on (`keepAlive`), so a peer that died
 while a client was idle is found. `.native(...)` may set pg's own values; the options win.
 
 A statement past `statementTimeoutMs` is stopped by the server itself: the limit is the session's

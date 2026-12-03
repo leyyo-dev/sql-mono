@@ -1,4 +1,4 @@
-import { afterEach, describe, test } from 'vitest';
+import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { config, packageGuard, registry, Sealed } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
@@ -260,6 +260,48 @@ describe('SQLite', () => {
     const behind = db.execute<{ one: number }>('SELECT 1 AS one');
     lease.release();
     testMatch.same((await behind).rows, [{ one: 1 }]);
+    await db.close();
+  });
+
+  test('[sql-t351] a write whose caller gave up waiting never runs after it', async () => {
+    const db = SqlSqlite.create().configure({ file: ':memory:', acquireTimeoutMs: 50 }).attach();
+    await db.connect();
+    await db.execute('CREATE TABLE t (id INTEGER PRIMARY KEY)');
+    const lease = await db.lease();
+    await assert.rejects(db.execute('INSERT INTO t (id) VALUES (1)'), SqlTimeoutError);
+    lease.release();
+    await testTool.settle(100);
+    testMatch.same((await db.execute('SELECT id FROM t')).rows, []);
+    await db.close();
+  });
+
+  test('[sql-t342] every isolation level runs as serializable: a plain BEGIN, never refused', async () => {
+    const db = SqlSqlite.create().configure({ file: ':memory:' }).attach();
+    await db.connect();
+    await db.execute('CREATE TABLE t (id INTEGER PRIMARY KEY)');
+    const exec = vi.spyOn(db.native, 'exec');
+    const levels = [
+      'read-uncommitted',
+      'read-committed',
+      'repeatable-read',
+      'serializable',
+    ] as const;
+    for (const [index, isolation] of levels.entries()) {
+      await db.transaction((tx) => tx.execute('INSERT INTO t (id) VALUES (?)', [index]), {
+        isolation,
+      });
+    }
+    testMatch.same((await db.execute('SELECT id FROM t ORDER BY id')).rows, [
+      { id: 0 },
+      { id: 1 },
+      { id: 2 },
+      { id: 3 },
+    ]);
+    testMatch.same(
+      exec.mock.calls.map((c) => c[0]).filter((sql) => sql.startsWith('BEGIN')),
+      ['BEGIN', 'BEGIN', 'BEGIN', 'BEGIN'],
+    );
+    exec.mockRestore();
     await db.close();
   });
 

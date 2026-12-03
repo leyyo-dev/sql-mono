@@ -44,7 +44,7 @@ Versioned schema changes (migrations) and starting data (seeds) of the SQL conne
 `@leyyo/sql`, in Flyway's model: forward only, each step once, recorded in a history table on its
 connection. It works on every attached connection of `postgres`, `mysql`, `mssql`, `oracle` and
 `sqlite`, and of the NewSQL drivers of leyyo/newsql-mono, which join the same pool:
-`cockroachdb`, `yugabytedb`, `tidb` and `spanner`; it never depends on a driver. It is the SQL area of `@leyyo/migrate` (leyyo/migrate-mono),
+`cockroachdb`, `yugabytedb`, `tidb` and `spanner`; it never depends on a driver (sql-t348). It is the SQL area of `@leyyo/migrate` (leyyo/migrate-mono),
 the engine every data source area shares (its order, history, checksums, selection, tasks and
 `leyyo.migrate.*` errors); this package gives the SQL files, the history table, the locks and the
 transactions.
@@ -117,7 +117,7 @@ PROCEDURE | FUNCTION | PACKAGE | TRIGGER | TYPE`) ends at a line of `/`. MySQL's
 Seeds are the starting data of an environment (`DEPLOY_ENV`), applied once each, after the
 migrations, with `kind` `seed` in the same history. A process that states neither `DEPLOY_ENV`
 nor `NODE_ENV` runs the seeds of `production` (`deployment.environment` of `@leyyo/core`, read by
-leyyo/migrate-mono), never the development seeds.
+leyyo/migrate-mono), never the development seeds (sql-t349).
 
 - **Tables of `@leyyo/entity`** are seeded in code, through the entity's repository, so system
   fields, cache invalidation and outbox events happen; upsert by fixed ids, so a seed never adds a

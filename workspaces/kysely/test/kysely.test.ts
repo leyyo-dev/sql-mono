@@ -335,6 +335,12 @@ describe.skipIf(env['SQL_MYSQL_HOST'] === undefined)('MySQL server', () => {
 });
 
 describe('configure and named', () => {
+  test('[sql-t346] applications take kysely from the package: it is the library itself', async () => {
+    const library = await import('kysely');
+    assert.equal(kysely.Kysely, library.Kysely);
+    assert.equal(kysely.sql, library.sql);
+  });
+
   test('[sql-t147] the static configure and named start a setup that is attached at the start', async () => {
     SqlKysely.configure('sqlite', { file: ':memory:' });
     SqlKysely.named('cache').configure('sqlite', { file: ':memory:' });

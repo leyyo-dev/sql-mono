@@ -89,7 +89,7 @@ after `.attach()`.
 Errors: `SqlUnavailableError` (503), `SqlTimeoutError` (504: a statement timeout, a lock or a
 busy file waited for too long, no free connection of the pool in time, a stream whose reader stopped
 reading, a statement the server interrupted), `SqlQuotaError` (429: a limit of the server, too many
-connections or no resources left for now; a busy server never marks the connection down), `SqlDuplicateError` (409: a unique constraint or a primary key, the
+connections or no resources left for now; a busy server never marks the connection down; sql-t195, sql-t245), `SqlDuplicateError` (409: a unique constraint or a primary key, the
 row is there already), `SqlIntegrityError` (422: a foreign key, check or not-null constraint),
 `SqlDeadlockError` (409), `SqlAuthenticationError` (500: refused credentials or rights, a problem of the setup),
 `SqlRaisedError` (the database's own message), `SqlQueryError` and `SqlDatabaseError` for anything
@@ -109,14 +109,14 @@ driver) adds it to its `connectionScopes`.
 A connection of the `request` scope never opens at start, also on a driver that opens at start by
 default: `eager: true` in its options, or `SQL_{DRIVER}_EAGER` in its driver's config, is the
 developer error `leyyo.sql.eager-request`, at `.attach()` for options in code or at start for a
-config, and `SQL_EAGER=true` fails the start with it too while such a connection is attached.
+config, and `SQL_EAGER=true` fails the start with it too while such a connection is attached (sql-t300).
 
 ### A taken unique value as the error of its field
 
 "This e-mail is taken" is no validation rule (a check before the write races, and an async check
 tells strangers which accounts exist): the unique constraint guards, and the write's error names
 the field. `SqlDuplicateError` carries `constraint`, `table` and `fields` (the columns of the key,
-typed as `error.table` and `error.fields`), never the values:
+typed as `error.table` and `error.fields`), never the values (sql-t284, sql-t288):
 
 | Database   | `table` | `fields`                                                        |
 | ---------- | ------- | --------------------------------------------------------------- |
@@ -165,14 +165,14 @@ await db.batch('INSERT INTO tags (id, name) VALUES ($1, $2)', tags.map((t) => [t
   when it throws, which it throws again as it is (an error of the work's own code is never
   mapped to a SQL error class); a COMMIT the database refuses (PostgreSQL answers ROLLBACK for a
   transaction a failed statement aborted) throws too; a statement after the work ended is a developer error
-  (`leyyo.sql.transaction-ended`). `isolation` (`SqlIsolation`: `read-uncommitted`,
+  (`leyyo.sql.transaction-ended`; sql-t68, sql-t74). `isolation` (`SqlIsolation`: `read-uncommitted`,
   `read-committed`, `repeatable-read`, `serializable`) and `isReadOnly` are the database's own;
   one it has not is a developer error (`leyyo.sql.unsupported-transaction`: SQL Server has no
-  read-only transaction). Oracle runs the next stronger level it has, SQLite always serializable.
+  read-only transaction). Oracle runs the next stronger level it has, SQLite always serializable (sql-t341, sql-t342).
   `retries` runs the whole work again after a `SqlDeadlockError` (a deadlock, a serialization
   failure), waiting 50, 100, 200... ms (at most 1 s, each spread by ±20 %, through `retryTool` of
   `@leyyo/util-retry`); the work then does nothing but its statements. Without it the work runs
-  once, on every driver, also those of leyyo/newsql-mono. `signal` of the options ends the waits:
+  once, on every driver, also those of leyyo/newsql-mono (sql-t70). `signal` of the options ends the waits:
   the last `SqlDeadlockError` is thrown.
 - `stream` reads rows as they come where the library can (a server-side cursor on PostgreSQL,
   row streams on MySQL, SQL Server and Oracle, `iterate` on SQLite); breaking off the loop ends
@@ -245,7 +245,7 @@ SqlPostgres.named('reports').configure({ ...options, eager: true }); // opened a
   the two config classes.
 - A connection that opens on its first statement loads its driver's library then (the driver
   imports it with `await import(...)`), so a process whose connection is never used never loads
-  `pg`, `mysql2`, `mssql`, `oracledb` or `node:sqlite`. That first statement pays the connect and
+  `pg`, `mysql2`, `mssql`, `oracledb` or `node:sqlite` (sql-t304, sql-t337). That first statement pays the connect and
   the load, and a wrong password or an unreachable server shows on it, not at start. Concurrent
   first statements share one open.
 - A first open that fails costs that statement: a required connection fails it with the mapped
@@ -289,7 +289,7 @@ that inject it (`@InjectSql`).
 
 `SqlHost` registers a non-critical health check per connection, `sql-<name>` (`ping`), in
 `healthChecks` of `@leyyo/core`; a connection that has not opened yet is `UP` (idle) without a ping,
-which never opens it, and `sqlMetrics` measures the statements through `metricFactory` of
+which never opens it (sql-t304), and `sqlMetrics` measures the statements through `metricFactory` of
 `@leyyo/core`, creating its metrics at their first use:
 
 | Metric                       | Labels                 |
@@ -300,10 +300,10 @@ which never opens it, and `sqlMetrics` measures the statements through `metricFa
 `result` is `ok` or `error`. Every statement counts once: one of `execute` or of a transaction, a
 stream (timed until its last row is read; a reader that stops early ends it `ok`) and a `batch`,
 whether the driver sends its sets at once (Oracle's `executeMany`) or one after the other. `ping`
-is not measured, and the SQL text never becomes a label.
+is not measured, and the SQL text never becomes a label (sql-t101).
 The package never depends on `@leyyo/app-infra`: when the application imports it, it plugs
 itself into these contracts, runs the checks and serves the metrics; without it nothing is checked
-or measured. A test plugs the recorder of `testTool.infra()` (`@leyyo/core/testing`) instead.
+or measured (sql-t343). A test plugs the recorder of `testTool.infra()` (`@leyyo/core/testing`) instead.
 
 ## Statement log
 
@@ -333,7 +333,7 @@ sends on the pool itself (`@leyyo/sql-knex`, `@leyyo/sql-kysely`) are logged by 
 (knex's `query` event, Kysely's `log`).
 
 Hooks never carry statements: they tell what a connection is, not what it does (`docs/hooks.md`
-of leyyo/common-mono, "Metadata, never measurements").
+of leyyo/common-mono, "Metadata, never measurements"; sql-t344).
 
 ## Hooks
 
@@ -351,7 +351,7 @@ options and whether `.native(...)` was given; `closed` (`SourceClosed`) carries 
 connection was open. A field marked `@Secret()` in the driver's config (the password) goes out as
 an HMAC digest with the hook's `digestKey`, and is left out without one; objects only code gives
 are left out too. A transport sends them on `sql.opened` and `sql.closed`. Hooks never delay or
-fail the connection; nothing is built while none is attached. The contract is in `docs/hooks.md`
+fail the connection; nothing is built while none is attached (sql-t93, sql-t94, sql-t344). The contract is in `docs/hooks.md`
 of leyyo/common-mono.
 
 A hook is attached at three levels:
@@ -399,7 +399,7 @@ its own:
   and the build read them from the class they are written on.
 - A driver loads its library in `open(options)` with `await import(...)` (its types with
   `import type`) and re-exports it from its `/sdk` entry only, never from its main entry, so
-  importing the driver loads no library. `static defaultEager` (`false` on `SqlBase`) says whether
+  importing the driver loads no library (sql-t337, sql-t338). `static defaultEager` (`false` on `SqlBase`) says whether
   its connections open at bootstrap when neither their `eager` nor `SQL_EAGER` says; a memory
   driver that loads nothing sets `true`. A driver whose connections must open at start in some
   setups overrides `eagerOf(options)` (Oracle's thick mode). `static direction` (`mixed`) says what
@@ -411,7 +411,7 @@ its own:
 
 Every default timeout is a generous ceiling that only stops a caller from waiting forever; it never
 cuts normal work short, each is a field of the driver's options and config, and `0` turns it off
-(`SQL_TIMEOUT_DEFAULTS` holds them, 2026-11-15):
+(`SQL_TIMEOUT_DEFAULTS` holds them, 2026-11-15; sql-t76, sql-t251):
 
 | Field                      | Default | What it bounds                                                                                      |
 | -------------------------- | ------- | --------------------------------------------------------------------------------------------------- |
@@ -422,7 +422,7 @@ cuts normal work short, each is a field of the driver's options and config, and 
 | `acquireTimeoutMs` (files) | 60 s    | a SQLite statement waiting for the one connection (`SqlFileOptions`)                                |
 
 A busy pool is `SqlTimeoutError` (504), never `SqlUnavailableError`: it never marks an optional
-connection down. A driver bounds a wait its library leaves open with `acquireWithin(...)` of
+connection down (sql-t87, sql-t252). A driver bounds a wait its library leaves open with `acquireWithin(...)` of
 `SqlBase` (a connection that comes after the wait gave up goes back at once); `stream()` of
 `SqlBase` ends a stream nobody reads (`streamIdleTimeoutOf(options)`, `streamIdleTimeoutMs` of the
 options by default), for every driver.

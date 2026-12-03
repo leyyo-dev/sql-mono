@@ -189,6 +189,13 @@ other ids on every database a seed runs on, so a seed never writes them and neve
 
 ## Running
 
+The tasks and the start switches exist once the application imports the package; an application
+whose steps are SQL files only imports it for that, in `src/main.ts`:
+
+```ts
+import '@leyyo/sql-migrate';
+```
+
 | How                       | What                                                                       |
 | ------------------------- | -------------------------------------------------------------------------- |
 | `leyyo run sql.migrate`   | the migrations of every attached connection that has some                  |

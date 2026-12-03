@@ -56,14 +56,17 @@ export const FAKE_CONFIG = 'sql.test.FakeConfig';
 /** The config of the fake driver, `SQLT_FAKE_*`. */
 @Config(FAKE_CONFIG, { prefix: 'SQLT_FAKE', onDemand: true })
 export class FakeConfig implements SqlFileOptions {
-  @Field('leyyo.core.PlainText') file!: string;
-  @Field('boolean | undefined') isReadOnly: boolean | undefined;
+  @Field('leyyo.core.PlainText')
+  file!: string;
+  @Field('boolean | undefined')
+  isReadOnly: boolean | undefined;
 }
 
 /** Another config, which the fake driver refuses. */
 @Config('sql.test.OtherConfig', { prefix: 'SQLT_OTHER', onDemand: true })
 export class OtherConfig implements SqlFileOptions {
-  @Field('leyyo.core.PlainText') file!: string;
+  @Field('leyyo.core.PlainText')
+  file!: string;
 }
 
 /** The library options of the fake driver. */

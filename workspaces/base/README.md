@@ -45,8 +45,10 @@ SqlPostgres.create('reports') // reads SQL_POSTGRES_REPORTS_*
 
 @Injectable()
 class ReportService {
-  @InjectSql('reports') accessor db!: SqlBase;
-  @InjectSql(SqlPostgres, 'reports') accessor pg!: SqlPostgres; // typed `native`
+  @InjectSql('reports')
+  accessor db!: SqlBase;
+  @InjectSql(SqlPostgres, 'reports')
+  accessor pg!: SqlPostgres; // typed `native`
 
   async totals(): Promise<unknown[]> {
     const { rows } = await this.db.execute('SELECT * FROM totals WHERE year = $1', [2026]);

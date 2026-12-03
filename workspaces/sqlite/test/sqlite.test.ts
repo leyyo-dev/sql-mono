@@ -133,7 +133,8 @@ describe('SQLite', () => {
     );
     testMatch.same((await db.execute<{ id: number }>('SELECT id FROM t')).rows, []);
     class Outside {
-      @Transactional({ propagation: 'not-supported' }) async log(): Promise<void> {
+      @Transactional({ propagation: 'not-supported' })
+      async log(): Promise<void> {
         await db.execute('INSERT INTO t (id) VALUES (3)');
       }
     }
@@ -430,31 +431,37 @@ describe('@Transactional', () => {
   class OrderService {
     readonly repo = new OrderRepo();
 
-    @Transactional() async placeTwo(fail: boolean): Promise<void> {
+    @Transactional()
+    async placeTwo(fail: boolean): Promise<void> {
       await this.repo.insert(1);
       await this.inner(fail);
     }
 
-    @Transactional() async inner(fail: boolean): Promise<void> {
+    @Transactional()
+    async inner(fail: boolean): Promise<void> {
       await this.repo.insert(2);
       if (fail) {
         throw new SqlRaisedError('stop');
       }
     }
 
-    @Transactional({ propagation: 'mandatory' }) async needsOne(): Promise<void> {
+    @Transactional({ propagation: 'mandatory' })
+    async needsOne(): Promise<void> {
       await this.repo.insert(3);
     }
 
-    @Transactional({ propagation: 'never' }) async refusesOne(): Promise<void> {
+    @Transactional({ propagation: 'never' })
+    async refusesOne(): Promise<void> {
       await this.repo.insert(4);
     }
 
-    @Transactional() async callsRefusing(): Promise<void> {
+    @Transactional()
+    async callsRefusing(): Promise<void> {
       await this.refusesOne();
     }
 
-    @Transactional({ propagation: 'supports' }) async either(): Promise<void> {
+    @Transactional({ propagation: 'supports' })
+    async either(): Promise<void> {
       await this.repo.insert(5);
     }
   }

@@ -61,7 +61,8 @@ SqlKysely.create('reports')
 
 @Injectable()
 class UserService {
-  @InjectKysely() accessor kx!: SqlKysely<Database>;
+  @InjectKysely()
+  accessor kx!: SqlKysely<Database>;
 
   async rename(id: number, name: string): Promise<void> {
     await this.kx.native.updateTable('users').set({ name }).where('id', '=', id).execute();

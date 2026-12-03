@@ -80,7 +80,8 @@ describe('setup and the pool', () => {
   test('[sql-t137] @InjectKysely reads the pool on every access', () => {
     @Injectable()
     class Notes {
-      @InjectKysely('notes') accessor kx!: SqlKysely<Database>;
+      @InjectKysely('notes')
+      accessor kx!: SqlKysely<Database>;
     }
     const notes = new Notes();
     const item = SqlKysely.create('notes').configure('sqlite', { file: ':memory:' }).attach();

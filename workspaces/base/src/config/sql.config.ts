@@ -15,5 +15,6 @@ export class SqlConfig {
    * statement. When unset each connection's own `eager` decides (off by default: a connection
    * opens on its first statement).
    */
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('boolean | undefined')
+  eager: boolean | undefined;
 }

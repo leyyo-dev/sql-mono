@@ -258,8 +258,10 @@ describe('setup and the pool', () => {
   test('[sql-t111] injects a knex by its name, `main` without one', () => {
     @Injectable()
     class ReportService {
-      @InjectKnex() accessor main!: SqlKnex;
-      @InjectKnex('reports') accessor reports!: SqlKnex;
+      @InjectKnex()
+      accessor main!: SqlKnex;
+      @InjectKnex('reports')
+      accessor reports!: SqlKnex;
     }
     const service = new ReportService();
     const main = SqlKnex.create().configure('sqlite', FILE).attach();

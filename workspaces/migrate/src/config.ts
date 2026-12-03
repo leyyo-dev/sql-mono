@@ -13,7 +13,8 @@ export class SqlMigrateConfig {
    * `SQL_MIGRATE_ON_START` (`leyyo start --migrate`): applies the pending migrations of every
    * attached connection at bootstrap, once its connection is open and before anything serves.
    */
-  @Field('boolean') onStart = false;
+  @Field('boolean')
+  onStart = false;
 }
 
 /** Whether the seeds run when the application starts, `SQL_SEED_*`. */
@@ -24,5 +25,6 @@ export class SqlSeedConfig {
    * attached connection at the end of bootstrap, after the migrations, once every connection is
    * open and the container is ready, before anything serves.
    */
-  @Field('boolean') onStart = false;
+  @Field('boolean')
+  onStart = false;
 }

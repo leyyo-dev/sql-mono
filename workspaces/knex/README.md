@@ -47,7 +47,8 @@ SqlKnex.create('reports')
 
 @Injectable()
 class UserService {
-  @InjectKnex() accessor kx!: SqlKnex;
+  @InjectKnex()
+  accessor kx!: SqlKnex;
 
   async rename(id: number, name: string): Promise<void> {
     await this.kx.native('users').where({ id }).update({ name }); // PostgreSQL, MySQL, Oracle

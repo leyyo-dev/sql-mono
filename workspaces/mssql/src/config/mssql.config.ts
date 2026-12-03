@@ -50,35 +50,58 @@ export type SqlMssqlOptions = SqlServerOptions & {
 })
 export class SqlMssqlConfig implements SqlMssqlOptions {
   /** `SQL_MSSQL_HOST`. */
-  @Field('leyyo.core.PlainText') @Host() @Sealed() host!: string;
+  @Field('leyyo.core.PlainText')
+  @Host()
+  @Sealed()
+  host!: string;
   /** `SQL_MSSQL_PORT`. */
-  @Field('leyyo.core.Integer | undefined') @Port() @Sealed() port: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  @Port()
+  @Sealed()
+  port: number | undefined;
   /** `SQL_MSSQL_DATABASE`. */
-  @Field('leyyo.core.PlainText') @Sealed() database!: string;
+  @Field('leyyo.core.PlainText')
+  @Sealed()
+  database!: string;
   /** `SQL_MSSQL_USER`. */
-  @Field('leyyo.core.PlainText') @Sealed() user!: string;
+  @Field('leyyo.core.PlainText')
+  @Sealed()
+  user!: string;
   /** `SQL_MSSQL_PASSWORD`. */
-  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() password: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Secret()
+  @Sealed()
+  password: string | undefined;
   /** `SQL_MSSQL_POOL_MIN`, `_POOL_MAX`, `_POOL_IDLE_TIMEOUT_MS`, `_POOL_ACQUIRE_TIMEOUT_MS` (10 s). */
-  @Field(SqlPoolConfig) pool!: SqlPoolConfig;
+  @Field(SqlPoolConfig)
+  pool!: SqlPoolConfig;
   /** `SQL_MSSQL_CONNECT_TIMEOUT_MS`: 10 s, `0` turns it off. */
-  @Field('leyyo.core.Integer') connectTimeoutMs = 10000;
+  @Field('leyyo.core.Integer')
+  connectTimeoutMs = 10000;
   /** `SQL_MSSQL_STATEMENT_TIMEOUT_MS`: 5 min, a ceiling; `0` turns it off. */
-  @Field('leyyo.core.Integer') statementTimeoutMs = 300000;
+  @Field('leyyo.core.Integer')
+  statementTimeoutMs = 300000;
   /** `SQL_MSSQL_STREAM_IDLE_TIMEOUT_MS`: 60 s without a read ends a stream; `0` turns it off. */
-  @Field('leyyo.core.Integer') streamIdleTimeoutMs = 60000;
+  @Field('leyyo.core.Integer')
+  streamIdleTimeoutMs = 60000;
   /** `SQL_MSSQL_CANCEL_TIMEOUT_MS`: 5 s for stopping a timed-out statement; `0` turns it off. */
-  @Field('leyyo.core.Integer') cancelTimeoutMs = SQL_MSSQL_CANCEL_TIMEOUT_DEFAULT_MS;
+  @Field('leyyo.core.Integer')
+  cancelTimeoutMs = SQL_MSSQL_CANCEL_TIMEOUT_DEFAULT_MS;
   /**
    * `SQL_MSSQL_SSL`: tedious's `encrypt`; when missing, on with the certificate verified off
    * loopback, and mssql's default on loopback.
    */
-  @Field('boolean | undefined') @Sealed() ssl: boolean | undefined;
+  @Field('boolean | undefined')
+  @Sealed()
+  ssl: boolean | undefined;
   /** `SQL_MSSQL_INSECURE_REASON`: the exception from the transport policy, with its reason. */
-  @Field(TransportInsecureConfig) @Sealed() insecure!: TransportInsecureConfig;
+  @Field(TransportInsecureConfig)
+  @Sealed()
+  insecure!: TransportInsecureConfig;
   /**
    * `SQL_MSSQL_EAGER`: the connection opens at start; off when missing (it opens on its first
    * statement). `SQL_EAGER` wins over it.
    */
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('boolean | undefined')
+  eager: boolean | undefined;
 }

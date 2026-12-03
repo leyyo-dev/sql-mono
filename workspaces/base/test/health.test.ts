@@ -77,7 +77,8 @@ describe('health checks', () => {
     FakeDatabase.create('friends').configure({ file: ':memory:' }).attach();
     @Injectable()
     class FriendRepo {
-      @InjectSql('friends') accessor db!: SqlBase;
+      @InjectSql('friends')
+      accessor db!: SqlBase;
     }
     const host = new SqlHost();
     await host.connect();

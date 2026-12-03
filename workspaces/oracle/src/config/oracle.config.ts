@@ -53,37 +53,63 @@ export type SqlOracleOptions = Omit<SqlServerOptions, 'host' | 'database'> & {
 })
 export class SqlOracleConfig implements SqlOracleOptions {
   /** `SQL_ORACLE_HOST`. */
-  @Field('leyyo.core.PlainText | undefined') @Host() @Sealed() host: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Host()
+  @Sealed()
+  host: string | undefined;
   /** `SQL_ORACLE_PORT`. */
-  @Field('leyyo.core.Integer | undefined') @Port() @Sealed() port: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  @Port()
+  @Sealed()
+  port: number | undefined;
   /** `SQL_ORACLE_DATABASE`: the service name. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() database: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  database: string | undefined;
   /** `SQL_ORACLE_CONNECT_STRING`. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() connectString: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  connectString: string | undefined;
   /** `SQL_ORACLE_USER`. */
-  @Field('leyyo.core.PlainText') @Sealed() user!: string;
+  @Field('leyyo.core.PlainText')
+  @Sealed()
+  user!: string;
   /** `SQL_ORACLE_PASSWORD`. */
-  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() password: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Secret()
+  @Sealed()
+  password: string | undefined;
   /** `SQL_ORACLE_POOL_MIN`, `_POOL_MAX`, `_POOL_IDLE_TIMEOUT_MS`, `_POOL_ACQUIRE_TIMEOUT_MS` (10 s). */
-  @Field(SqlPoolConfig) pool!: SqlPoolConfig;
+  @Field(SqlPoolConfig)
+  pool!: SqlPoolConfig;
   /** `SQL_ORACLE_CONNECT_TIMEOUT_MS`: 10 s, `0` turns it off. */
-  @Field('leyyo.core.Integer') connectTimeoutMs = 10000;
+  @Field('leyyo.core.Integer')
+  connectTimeoutMs = 10000;
   /** `SQL_ORACLE_STATEMENT_TIMEOUT_MS`: 5 min, a ceiling; `0` turns it off. */
-  @Field('leyyo.core.Integer') statementTimeoutMs = 300000;
+  @Field('leyyo.core.Integer')
+  statementTimeoutMs = 300000;
   /** `SQL_ORACLE_STREAM_IDLE_TIMEOUT_MS`: 60 s without a read ends a stream; `0` turns it off. */
-  @Field('leyyo.core.Integer') streamIdleTimeoutMs = 60000;
+  @Field('leyyo.core.Integer')
+  streamIdleTimeoutMs = 60000;
   /**
    * `SQL_ORACLE_SSL`: TCPS; when missing, on off loopback and off on loopback. Not used with
    * `connectString`, whose protocol decides.
    */
-  @Field('boolean | undefined') @Sealed() ssl: boolean | undefined;
+  @Field('boolean | undefined')
+  @Sealed()
+  ssl: boolean | undefined;
   /** `SQL_ORACLE_INSECURE_REASON`: the exception from the transport policy, with its reason. */
-  @Field(TransportInsecureConfig) @Sealed() insecure!: TransportInsecureConfig;
+  @Field(TransportInsecureConfig)
+  @Sealed()
+  insecure!: TransportInsecureConfig;
   /** `SQL_ORACLE_LIB_DIR`. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() libDir: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  libDir: string | undefined;
   /**
    * `SQL_ORACLE_EAGER`: the connection opens at start; when missing, off in thin mode (it opens
    * on its first statement) and on in thick mode (`libDir`). `SQL_EAGER` wins over it.
    */
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('boolean | undefined')
+  eager: boolean | undefined;
 }

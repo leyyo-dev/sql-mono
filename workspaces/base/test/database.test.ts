@@ -259,10 +259,14 @@ describe('injection', () => {
   test('[sql-t59] injects a connection by its name and by its class', () => {
     @Injectable()
     class ReportService {
-      @InjectSql() accessor main!: SqlBase;
-      @InjectSql('reports') accessor reports!: SqlBase;
-      @InjectSql(FakeDatabase, 'reports') accessor typed!: FakeDatabase;
-      @InjectSql(OtherDatabase, 'reports') accessor wrong!: OtherDatabase;
+      @InjectSql()
+      accessor main!: SqlBase;
+      @InjectSql('reports')
+      accessor reports!: SqlBase;
+      @InjectSql(FakeDatabase, 'reports')
+      accessor typed!: FakeDatabase;
+      @InjectSql(OtherDatabase, 'reports')
+      accessor wrong!: OtherDatabase;
     }
     const service = new ReportService();
     const main = FakeDatabase.create().configure(FILE).attach();

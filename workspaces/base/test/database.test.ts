@@ -402,6 +402,46 @@ describe('transactions, streams and batches', () => {
     );
   });
 
+  test('[sql-t354] afterCommit runs its work after the commit, never after a rollback', async () => {
+    const db = FakeDatabase.create().configure(FILE).attach();
+    await db.connect();
+    const ran: string[] = [];
+    await db.transaction(async (tx) => {
+      tx.afterCommit(() => ran.push('first'));
+      await tx.execute('INSERT 1');
+      tx.afterCommit(() => ran.push('second'));
+      assert.equal(ran.length, 0, 'nothing runs before the commit');
+    });
+    testMatch.same(ran, ['first', 'second']);
+    ran.length = 0;
+    await assert.rejects(
+      db.transaction(async (tx) => {
+        tx.afterCommit(() => ran.push('rolled back'));
+        await tx.execute('INSERT 2');
+        throw new TypeError('the work fails');
+      }),
+      TypeError,
+    );
+    testMatch.same(ran, []);
+  });
+
+  test('[sql-t355] a throw of afterCommit work is logged and stops neither the commit nor the rest', async () => {
+    const db = FakeDatabase.create().configure(FILE).attach();
+    await db.connect();
+    const ran: string[] = [];
+    const answer = await db.transaction(async (tx) => {
+      tx.afterCommit(() => {
+        throw new TypeError('the work after the commit fails');
+      });
+      tx.afterCommit(() => ran.push('still runs'));
+      await tx.execute('INSERT 1');
+      return 'kept';
+    });
+    assert.equal(answer, 'kept');
+    testMatch.same(ran, ['still runs']);
+    assert.ok(db.native.calls.some((c) => c.sql === 'COMMIT'));
+  });
+
   test('[sql-t69] a statement after the work ended is a developer error', async () => {
     const db = FakeDatabase.create().configure(FILE).attach();
     await db.connect();

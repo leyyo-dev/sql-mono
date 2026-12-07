@@ -5,6 +5,7 @@ import {
   type ConnectionDirection,
   connections,
   DeveloperError,
+  logger,
   networkErrors,
   sourceHookTool,
   sourceSettings,
@@ -29,6 +30,8 @@ import { sqlTransactionScope } from './sql-transaction-scope.ts';
 import { sqlHooks, type SqlHook } from './hooks.ts';
 import { sqlMetrics } from './metrics.ts';
 import { sqlStatementLog, type SqlStatement } from './statement-log.ts';
+
+const log = logger.named('leyyo.sql.SqlBase');
 
 /**
  * The isolation levels as the SQL standard writes them (`SET TRANSACTION ISOLATION LEVEL ...`);
@@ -87,7 +90,15 @@ export interface SqlExecutor {
 }
 
 /** A transaction: its statements are committed together, or rolled back together. */
-export type SqlTransaction = SqlExecutor;
+export interface SqlTransaction extends SqlExecutor {
+  /**
+   * Runs `work` once the transaction committed, in the order given; never after a rollback. Work
+   * of a transaction that joined an open one runs after the commit of that one. A throw of the work
+   * is logged and stops neither the commit nor the other work. For what must happen only when the
+   * data is kept: a memory outbox of `@leyyo/outbox`, a local cache to clear.
+   */
+  afterCommit(work: () => void): void;
+}
 
 /** Options of `transaction`. */
 export interface SqlTransactionOptions {
@@ -710,8 +721,13 @@ export abstract class SqlBase<
         throw error;
       }
     };
+    const committed: (() => void)[] = [];
     const facade: SqlTransaction = {
       execute,
+      afterCommit: (work) => {
+        assertOpen();
+        committed.push(work);
+      },
       stream: <R>(sql: string, params?: SqlParams): AsyncIterable<R> => {
         assertOpen();
         return tx.stream === undefined
@@ -748,6 +764,15 @@ export abstract class SqlBase<
     } catch (e) {
       await tx.rollback().catch(() => undefined);
       throw this.mapError(e, 'transaction');
+    }
+    for (const work of committed) {
+      try {
+        work();
+      } catch (e) {
+        log.warn('work after the commit of a transaction failed', BaseError.cast(e), {
+          database: this.name,
+        });
+      }
     }
     return result;
   }

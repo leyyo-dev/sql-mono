@@ -185,6 +185,10 @@ await db.batch('INSERT INTO tags (id, name) VALUES ($1, $2)', tags.map((t) => [t
 - Inside the work of a transaction, every `execute`, `stream` and `batch` of the same connection
   (a repository's, which knows no `tx`) runs in it, and a `transaction(...)` of the connection
   joins it; work that goes on after the transaction ended (a task it started) runs outside it.
+- `tx.afterCommit(work)` runs `work` once the transaction committed, in the order given, and
+  never after a rollback; in a transaction that joined an open one it waits for that one's commit.
+  A throw of the work is logged and changes nothing else (sql-t354, sql-t355). The memory outbox of
+  `@leyyo/outbox` sends its messages from there.
 - SQLite has one connection: a transaction or a stream holds it, and other statements wait. A
   statement that leaves the transaction while it holds the connection (`@Transactional` with
   `requires-new` or `not-supported` inside one) would wait forever; it is a developer error

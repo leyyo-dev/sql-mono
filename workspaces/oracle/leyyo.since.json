@@ -1,0 +1,17 @@
+{
+  "leyyo.sql.oracle.SqlOracleConfig": "2.0.0",
+  "leyyo.sql.oracle.SqlOracleConfig.connectString": "2.0.0",
+  "leyyo.sql.oracle.SqlOracleConfig.connectTimeoutMs": "2.0.0",
+  "leyyo.sql.oracle.SqlOracleConfig.database": "2.0.0",
+  "leyyo.sql.oracle.SqlOracleConfig.eager": "2.0.0",
+  "leyyo.sql.oracle.SqlOracleConfig.host": "2.0.0",
+  "leyyo.sql.oracle.SqlOracleConfig.insecure": "2.0.0",
+  "leyyo.sql.oracle.SqlOracleConfig.libDir": "2.0.0",
+  "leyyo.sql.oracle.SqlOracleConfig.password": "2.0.0",
+  "leyyo.sql.oracle.SqlOracleConfig.pool": "2.0.0",
+  "leyyo.sql.oracle.SqlOracleConfig.port": "2.0.0",
+  "leyyo.sql.oracle.SqlOracleConfig.ssl": "2.0.0",
+  "leyyo.sql.oracle.SqlOracleConfig.statementTimeoutMs": "2.0.0",
+  "leyyo.sql.oracle.SqlOracleConfig.streamIdleTimeoutMs": "2.0.0",
+  "leyyo.sql.oracle.SqlOracleConfig.user": "2.0.0"
+}

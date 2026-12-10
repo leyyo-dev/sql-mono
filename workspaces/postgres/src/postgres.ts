@@ -84,6 +84,13 @@ const SQLSTATE = /^[0-9A-Z]{5}$/;
 const CURSOR_ROWS = 500;
 
 /**
+ * How long a broken-off stream waits for the ROLLBACK that ends its cursor before it discards the
+ * client. A healthy server answers in milliseconds; a peer silent this long has stalled, and a
+ * fresh client is cheaper than holding the reader's `return()` and the checkout.
+ */
+const STREAM_END_MS = 1_000;
+
+/**
  * A PostgreSQL database through a pg pool: `SqlPostgres.create().configure(SQL_POSTGRES_CONFIG)
  * .attach()` reads `SQL_POSTGRES_*`, `.configure({ host, database, user, password })` takes the
  * options. Parameters are positional, `$1`, `$2`, ... (an array).
@@ -125,10 +132,14 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
     return values;
   }
 
-  protected async open(options: SqlPostgresOptions): Promise<Pool> {
+  protected override readonly canAbortOpen = true;
+
+  protected async open(options: SqlPostgresOptions, signal?: AbortSignal): Promise<Pool> {
+    signal?.throwIfAborted();
     this._acquireTimeoutMs = options.pool?.acquireTimeoutMs ?? SQL_TIMEOUT_DEFAULTS.acquireMs;
     // Loaded on the first open: an application whose connection never opens never loads pg.
     const { default: pg } = await import('pg');
+    signal?.throwIfAborted();
     const pool = new pg.Pool(this._configOf(options));
     // pg-pool listens to the errors of a client only while it is idle; a client that breaks while
     // it is checked out (a transaction, a stream, a statement of Kysely or knex) emits with nobody
@@ -147,11 +158,28 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
     // An idle client that breaks emits on the pool too; without a listener the process would exit.
     // Its own listener has logged it already.
     pool.on('error', () => undefined);
+    let client: PoolClient | undefined;
+    const discard = (): void => {
+      const pending = client;
+      client = undefined;
+      pending?.release(true);
+    };
+    signal?.addEventListener('abort', discard, { once: true });
     try {
-      await pool.query('SELECT 1');
+      client = await pool.connect();
+      signal?.throwIfAborted();
+      await client.query('SELECT 1');
+      signal?.throwIfAborted();
+      client.release();
     } catch (e) {
+      discard();
       await pool.end().catch(() => undefined);
+      if (signal?.aborted) {
+        throw new SqlUnavailableError({ database: this.name, op: 'connect' });
+      }
       throw e;
+    } finally {
+      signal?.removeEventListener('abort', discard);
     }
     return pool;
   }
@@ -229,7 +257,7 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
 
   /**
    * The rows through a server-side cursor, a few at a time, on a client of its own in a read
-   * transaction; breaking off closes it and gives the client back.
+   * transaction; breaking off rolls it back and gives the client back (`_endStream`).
    * @yields {R} Each row.
    */
   protected override async *streamRows<R>(
@@ -237,11 +265,13 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
     sql: string,
     params?: SqlParams,
   ): AsyncGenerator<R> {
+    this._assertPositional(params);
     const client = await this._clientOf(native);
     let isEnded = false;
     try {
       await client.query('BEGIN');
-      yield* this._cursor<R>(client, sql, params);
+      // COMMIT closes the cursor; a broken-off stream's ROLLBACK does.
+      yield* this._cursor<R>(client, sql, params, false);
       const answer = await client.query('COMMIT');
       isEnded = true;
       if (answer.command === 'ROLLBACK') {
@@ -251,15 +281,31 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
       if (isEnded) {
         client.release();
       } else {
-        // Failed or broken off: the open transaction ends with its cursor. Only a client whose
-        // rollback failed is broken; a healthy one goes back to the pool.
-        let broken: Error | boolean | undefined;
-        await client.query('ROLLBACK').catch((e: unknown) => {
-          broken = e instanceof Error ? e : true;
-        });
-        client.release(broken);
+        await this._endStream(client);
       }
     }
+  }
+
+  /**
+   * Ends a stream that was broken off or failed: ROLLBACK closes its cursor and transaction, and a
+   * client that answers in `STREAM_END_MS` goes back to the pool (one whose ROLLBACK failed is not
+   * given out again). A peer that stopped answering costs the client: it is discarded and its
+   * socket destroyed, so the reader's `return()` never hangs.
+   */
+  private async _endStream(client: PoolClient): Promise<void> {
+    let failure: Error | boolean | undefined;
+    const rollback = client.query('ROLLBACK').then(
+      () => undefined,
+      (e: unknown) => {
+        failure = e instanceof Error ? e : true;
+      },
+    );
+    if (await this.settlesWithin(rollback, STREAM_END_MS)) {
+      client.release(failure);
+      return;
+    }
+    client.release(true);
+    client.connection.stream.destroy();
   }
 
   /**
@@ -278,6 +324,7 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
     client: PoolClient,
     sql: string,
     params?: SqlParams,
+    closeOnExit = true,
   ): AsyncGenerator<R> {
     const name = `leyyo_cursor_${String(++this._cursors)}`;
     await this._query(client, `DECLARE ${name} NO SCROLL CURSOR FOR ${sql}`, params);
@@ -290,7 +337,9 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
         }
       }
     } finally {
-      await client.query(`CLOSE ${name}`).catch(() => undefined);
+      if (closeOnExit) {
+        await client.query(`CLOSE ${name}`).catch(() => undefined);
+      }
     }
   }
 
@@ -313,7 +362,17 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
     sql: string,
     params?: SqlParams,
   ): Promise<SqlResult<R>> {
-    const native = target;
+    this._assertPositional(params);
+    const result = await (params === undefined
+      ? target.query(sql)
+      : target.query(sql, [...params]));
+    const isRead = result.command === 'SELECT';
+    return { rows: result.rows as R[], affected: isRead ? 0 : (result.rowCount ?? 0) };
+  }
+
+  private _assertPositional(
+    params: SqlParams | undefined,
+  ): asserts params is readonly unknown[] | undefined {
     if (params !== undefined && !Array.isArray(params)) {
       throw new DeveloperError(
         'leyyo.sql.postgres.named-params',
@@ -325,11 +384,6 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
         },
       );
     }
-    const result = await (params === undefined
-      ? native.query(sql)
-      : native.query(sql, [...(params as readonly unknown[])]));
-    const isRead = result.command === 'SELECT';
-    return { rows: result.rows as R[], affected: isRead ? 0 : (result.rowCount ?? 0) };
   }
 
   protected errorClassOf(e: unknown): SqlErrorClass | undefined {

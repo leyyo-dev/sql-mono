@@ -42,6 +42,38 @@ describe('SQLite', () => {
     config.$testReset();
   });
 
+  test('[sql-t363] close rejects pending SQLite acquisitions and reopen has a fresh queue', async () => {
+    const db = SqlSqlite.create().configure({ file: ':memory:', acquireTimeoutMs: 0 }).attach();
+    await db.connect();
+    const lease = await db.lease();
+    const statement = db.execute('SELECT 1').catch((e: unknown) => e);
+    const waitingLease = db.lease().catch((e: unknown) => e);
+    try {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      await db.close();
+      const { promise: deadline, resolve } = Promise.withResolvers<string>();
+      const timer = setTimeout(() => {
+        resolve('still waiting');
+      }, 100);
+      try {
+        assert.ok((await Promise.race([statement, deadline])) instanceof SqlUnavailableError);
+        assert.ok((await Promise.race([waitingLease, deadline])) instanceof SqlUnavailableError);
+        await db.connect();
+        const query = db.execute<{ value: number }>('SELECT 2 AS value');
+        assert.equal(
+          await Promise.race([query.then((result) => result.rows[0]?.value), deadline]),
+          2,
+        );
+      } finally {
+        clearTimeout(timer);
+      }
+    } finally {
+      lease.release();
+      await Promise.allSettled([statement, waitingLease]);
+      await db.close();
+    }
+  });
+
   test('[sql-t260] takes named parameters', async () => {
     const db = SqlSqlite.create('named').configure({ file: ':memory:' }).attach();
     await db.connect();

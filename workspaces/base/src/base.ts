@@ -265,6 +265,7 @@ export abstract class SqlBase<
   readonly name: string;
   /** The driver, e.g. `postgres`. */
   readonly tech: string;
+  private readonly _activeTransactions = new WeakMap<object, SqlTransaction>();
   private _native: N | undefined;
   private readonly _settings: SqlSettings<O, C>;
   private readonly _libraryGiven: unknown;
@@ -274,6 +275,7 @@ export abstract class SqlBase<
   private _ownHooks: HookSet<SqlHook> | undefined;
   private _uniques: ReadonlyMap<string, readonly string[]> | undefined;
   private _connecting: Promise<void> | undefined;
+  private _openAbort: AbortController | undefined;
 
   /**
    * Takes the driver, the name, where the settings come from and what `.native(...)` gave.
@@ -403,21 +405,29 @@ export abstract class SqlBase<
     }
     // A missing or wrong config is the config's error, never one of the database.
     const options = this._options();
-    const connecting = this._open(options);
+    const controller = new AbortController();
+    this._openAbort = controller;
+    const connecting = this._open(options, controller.signal);
     this._connecting = connecting;
     try {
       await connecting;
     } finally {
       if (this._connecting === connecting) {
         this._connecting = undefined;
+        this._openAbort = undefined;
       }
     }
   }
 
   /** Opens the client, then tells the hooks; `connect` keeps it in flight. */
-  private async _open(options: O): Promise<void> {
+  private async _open(options: O, signal: AbortSignal): Promise<void> {
     try {
-      this._native = await this.open(options);
+      const native = await this.open(options, signal);
+      if (signal.aborted) {
+        await this.shut(native);
+        signal.throwIfAborted();
+      }
+      this._native = native;
     } catch (e) {
       throw this.mapError(e, 'connect');
     }
@@ -442,6 +452,9 @@ export abstract class SqlBase<
    */
   async close(): Promise<void> {
     if (this._connecting !== undefined) {
+      if (this.canAbortOpen) {
+        this._openAbort?.abort(new SqlUnavailableError({ database: this.name, op: 'connect' }));
+      }
       // Its failure belongs to the caller of `connect`; there is nothing to close then.
       await this._connecting.catch(() => undefined);
     }
@@ -622,6 +635,31 @@ export abstract class SqlBase<
     }
   }
 
+  /**
+   * Whether `work` settled within `timeoutMs`; never rejects, so the caller reads the outcome of
+   * `work` itself. A driver bounds the cleanup of a broken-off stream with it: a peer that stops
+   * answering must not hold the reader's `return()` or the connection forever.
+   */
+  protected async settlesWithin(work: Promise<unknown>, timeoutMs: number): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => {
+        resolve(false);
+      }, timeoutMs);
+    });
+    try {
+      return await Promise.race([
+        work.then(
+          () => true,
+          () => true,
+        ),
+        late,
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async batch(
     sql: string,
     paramSets: readonly SqlParams[],
@@ -630,6 +668,16 @@ export abstract class SqlBase<
       return { affected: 0 };
     }
     return this.transaction((tx) => tx.batch(sql, paramSets));
+  }
+
+  /**
+   * Resolves a live transaction owned by this connection. Passing the connection itself uses
+   * the current async scope. A foreign, ended, or unknown transaction resolves to undefined.
+   * This lookup never starts a transaction or borrows a database connection.
+   */
+  activeTransaction(candidate: object = this): SqlTransaction | undefined {
+    const tx = candidate === this ? sqlTransactionScope.current(this.name) : candidate;
+    return tx === undefined ? undefined : this._activeTransactions.get(tx);
   }
 
   /**
@@ -741,6 +789,11 @@ export abstract class SqlBase<
         return this._batched(tx, sql, paramSets);
       },
     };
+    this._activeTransactions.set(facade, facade);
+    const end = (): void => {
+      isOpen = false;
+      this._activeTransactions.delete(facade);
+    };
     let result: T;
     try {
       // The statements of the connection made inside the work (a repository's) join it.
@@ -751,14 +804,14 @@ export abstract class SqlBase<
         () => work(facade),
       );
     } catch (e) {
-      isOpen = false;
+      end();
       // The work's error is what the caller hears, as it is: the statements of tx map their own
       // errors, and an error of the work's own code is never taken for the database's. A failed
       // rollback only ends the transaction.
       await tx.rollback().catch(() => undefined);
       throw e;
     }
-    isOpen = false;
+    end();
     try {
       await tx.commit();
     } catch (e) {
@@ -1175,7 +1228,10 @@ export abstract class SqlBase<
    * driver loads its library here (`await import(...)`, types with `import type`), so an
    * application whose connection never opens never loads it.
    */
-  protected abstract open(options: O): Promise<N>;
+  protected abstract open(options: O, signal?: AbortSignal): Promise<N>;
+
+  /** Whether close can cancel a driver-owned opening probe. */
+  protected readonly canAbortOpen: boolean = false;
   /** Closes the client of the library. */
   protected abstract shut(native: N): Promise<void>;
   /** Runs one statement. */

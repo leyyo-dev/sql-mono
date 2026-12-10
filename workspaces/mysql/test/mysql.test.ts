@@ -456,11 +456,15 @@ describe('statements past the timeout', () => {
   /** A fake mysql2 pool that gives a new connection on every acquire. */
   const fakePool = (): { pool: unknown; connections: FakeConnection[] } => {
     const connections: FakeConnection[] = [];
+    let first = true;
     const pool = {
-      query: () => Promise.resolve([[], []]),
       getConnection: () => {
         const connection = new FakeConnection();
-        connections.push(connection);
+        if (first) {
+          first = false;
+        } else {
+          connections.push(connection);
+        }
         return Promise.resolve(connection);
       },
       end: () => Promise.resolve(),

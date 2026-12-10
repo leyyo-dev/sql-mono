@@ -194,6 +194,12 @@ await db.batch('INSERT INTO tags (id, name) VALUES ($1, $2)', tags.map((t) => [t
   `requires-new` or `not-supported` inside one) would wait forever; it is a developer error
   (`leyyo.sql.sqlite.statement-in-transaction`).
 
+Adapters that must join an existing transaction can call `db.activeTransaction(tx)` to check
+whether the given transaction is still live and belongs to that connection. Pass the connection
+itself, or omit the argument, to resolve its current transaction from the async scope. A foreign
+or expired transaction, or a connection with no active scope, returns `undefined`. This lookup
+does not borrow a database connection.
+
 ### `@Transactional`
 
 A service method runs in a transaction of a connection, Spring's way; its repositories need no

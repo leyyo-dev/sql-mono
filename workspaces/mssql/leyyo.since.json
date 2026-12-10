@@ -1,0 +1,16 @@
+{
+  "leyyo.sql.mssql.SqlMssqlConfig": "2.0.0",
+  "leyyo.sql.mssql.SqlMssqlConfig.cancelTimeoutMs": "2.0.0",
+  "leyyo.sql.mssql.SqlMssqlConfig.connectTimeoutMs": "2.0.0",
+  "leyyo.sql.mssql.SqlMssqlConfig.database": "2.0.0",
+  "leyyo.sql.mssql.SqlMssqlConfig.eager": "2.0.0",
+  "leyyo.sql.mssql.SqlMssqlConfig.host": "2.0.0",
+  "leyyo.sql.mssql.SqlMssqlConfig.insecure": "2.0.0",
+  "leyyo.sql.mssql.SqlMssqlConfig.password": "2.0.0",
+  "leyyo.sql.mssql.SqlMssqlConfig.pool": "2.0.0",
+  "leyyo.sql.mssql.SqlMssqlConfig.port": "2.0.0",
+  "leyyo.sql.mssql.SqlMssqlConfig.ssl": "2.0.0",
+  "leyyo.sql.mssql.SqlMssqlConfig.statementTimeoutMs": "2.0.0",
+  "leyyo.sql.mssql.SqlMssqlConfig.streamIdleTimeoutMs": "2.0.0",
+  "leyyo.sql.mssql.SqlMssqlConfig.user": "2.0.0"
+}

@@ -116,6 +116,9 @@ and the reader's next read throws `SqlTimeoutError` (sql-t177, sql-t178). `0` tu
 off; tarn and tedious cannot wait forever, so `0` of the connect and acquire timeouts waits as long
 as a timer can (about 24 days). tedious keeps TCP keepalive on by itself.
 
+Driver close cancels active standalone streams before waiting for the pool to close. A waiting
+reader receives `SqlUnavailableError` before the server acknowledges cancellation (sql-t366).
+
 A statement past `statementTimeoutMs` is stopped on the server too, not only given up on: tedious
 cancels its request (a TDS attention), and SQL Server ends the batch and answers. The answer is
 waited for at most `cancelTimeoutMs` (5 s by default, `SQL_MSSQL_CANCEL_TIMEOUT_DEFAULT_MS`;

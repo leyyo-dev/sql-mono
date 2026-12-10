@@ -33,6 +33,7 @@ interface Database {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   kyselies.$testReset();
   sqls.$testReset();
 });
@@ -228,6 +229,70 @@ describe('SQLite', () => {
     }
   });
 
+  test('[sql-t368] destroying Kysely keeps a shared SQLite transaction isolated until rollback', async () => {
+    const database = SqlSqlite.create().configure({ file: ':memory:' }).attach();
+    await database.connect();
+    await database.execute('CREATE TABLE kysely_note (id INTEGER PRIMARY KEY, title TEXT)');
+    const item = SqlKysely.create()
+      .configure('sqlite', { file: ':memory:' })
+      .attach() as SqlKysely<Database>;
+    await new SqlKyselyHost().resolve();
+    const started = Promise.withResolvers<undefined>();
+    const gate = Promise.withResolvers<undefined>();
+    const native = item.native;
+    // The statements in the order they reach the one SQLite database.
+    const prepared: string[] = [];
+    const prepare = database.native.prepare.bind(database.native);
+    vi.spyOn(database.native, 'prepare').mockImplementation((sql: string) => {
+      prepared.push(sql.trim().toLowerCase());
+      return prepare(sql);
+    });
+    const transaction = native.transaction().execute(async (trx) => {
+      await trx.insertInto('kysely_note').values({ id: 1, title: 'tx' }).execute();
+      started.resolve(undefined);
+      await gate.promise;
+      throw new Error('roll back');
+    });
+    const rolledBack = assert.rejects(transaction, /roll back/);
+    let late: Promise<unknown> | undefined;
+    let outside: Promise<unknown> | undefined;
+    try {
+      await started.promise;
+      const acquiring = vi.spyOn(native.getExecutor(), 'provideConnection');
+      late = native
+        .insertInto('kysely_note')
+        .values({ id: 3, title: 'late' })
+        .execute()
+        .catch((e: unknown) => e);
+      // The late insert waits for the one connection, behind the transaction, before Kysely is
+      // destroyed.
+      await vi.waitFor(() => {
+        assert.equal(acquiring.mock.calls.length, 1);
+      });
+      await item.close();
+      outside = database.execute('INSERT INTO kysely_note VALUES (2, ?) ', ['outside']);
+      gate.resolve(undefined);
+      await rolledBack;
+      assert.ok((await late) instanceof SqlUnavailableError);
+      await outside;
+      // The outside write ran only after the transaction rolled back.
+      const rollback = prepared.indexOf('rollback');
+      const write = prepared.findIndex((sql) =>
+        sql.startsWith('insert into kysely_note values (2'),
+      );
+      assert.ok(rollback >= 0 && write > rollback, prepared.join(' | '));
+      const { rows } = await database.execute<{ id: number }>('SELECT id FROM kysely_note');
+      assert.deepEqual(
+        rows.map((row) => row.id),
+        [2],
+      );
+    } finally {
+      gate.resolve(undefined);
+      await Promise.allSettled([rolledBack, late, outside]);
+      await database.close();
+    }
+  });
+
   test('[sql-t143] a transaction of the driver and one of Kysely on the shared connection both commit', async () => {
     const database = SqlSqlite.create().configure({ file: ':memory:' }).attach();
     await database.connect();
@@ -414,7 +479,11 @@ describe('time limits on a MySQL pool (dsr.10.3)', () => {
     };
     const promisePool = {
       pool,
-      query: () => Promise.resolve([[], []]),
+      getConnection: () =>
+        Promise.resolve({
+          query: () => Promise.resolve([[], []]),
+          release: () => undefined,
+        }),
       end: () => Promise.resolve(),
     };
     return {
@@ -459,6 +528,40 @@ describe('time limits on a MySQL pool (dsr.10.3)', () => {
     fake.waiting[0]?.(late);
     await testTool.settle(10);
     assert.equal(late.isReleased, true);
+  });
+
+  test('[sql-t371] Kysely close rejects pending MySQL work and returns its late checkout unused', async () => {
+    const { item, fake } = await open({ pool: { acquireTimeoutMs: 0 } });
+    const pending = testTool.rejectionOf(
+      item.native.selectFrom('kysely_note').selectAll().execute(),
+    );
+    const late = new FakeConnection();
+    try {
+      await vi.waitFor(() => {
+        assert.equal(fake.waiting.length, 1);
+      });
+      await item.close();
+      let outcome: unknown;
+      void pending.then((error) => {
+        outcome = error;
+      });
+      await vi.waitFor(
+        () => {
+          assert.ok(outcome instanceof SqlUnavailableError);
+        },
+        { timeout: 500 },
+      );
+      fake.waiting.shift()?.(late);
+      await vi.waitFor(() => {
+        assert.equal(late.isReleased, true);
+      });
+      assert.deepEqual(late.timeouts, []);
+      assert.equal(item.database.isConnected, true);
+    } finally {
+      fake.waiting.shift()?.(late);
+      await pending;
+      await item.database.close();
+    }
   });
 
   test('[sql-t149] a statement gets the statement timeout; one that timed out ends its connection', async () => {

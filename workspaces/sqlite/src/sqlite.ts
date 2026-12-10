@@ -62,6 +62,12 @@ export interface SqlSqliteLease {
   readonly release: () => void;
 }
 
+interface SqliteAcquisitions {
+  tail: Promise<void>;
+  readonly cancel: Set<() => void>;
+  readonly timeoutMs: number;
+}
+
 /**
  * A SQLite database in a file or in memory, on the built-in `node:sqlite`:
  * `SqlSqlite.create('cache').configure({ file: './data/cache.db' }).attach()`; with
@@ -71,12 +77,9 @@ export interface SqlSqliteLease {
  */
 export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
   private readonly _library: DatabaseSyncOptions;
-  /** Settles when the statement, the stream or the transaction holding the connection ends. */
-  private _queue: Promise<void> = Promise.resolve();
+  private readonly _acquisitions = new WeakMap<DatabaseSync, SqliteAcquisitions>();
   /** Set in the work of a transaction while it holds the connection. */
   private readonly _transactions = new AsyncLocalStorage<{ isHeld: boolean }>();
-  /** How long a caller waits for the connection; `0` as long as it takes. */
-  private _acquireTimeoutMs: number = SQL_TIMEOUT_DEFAULTS.fileAcquireMs;
 
   /** The setup of a SQLite database. */
   static create(name?: string): SqlSqliteSetup {
@@ -102,16 +105,26 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
   }
 
   protected async open(options: SqlSqliteOptions): Promise<DatabaseSync> {
-    this._acquireTimeoutMs = options.acquireTimeoutMs ?? SQL_TIMEOUT_DEFAULTS.fileAcquireMs;
     // Loaded on the first open: an application whose connection never opens never loads it.
     const { DatabaseSync } = await import('node:sqlite');
-    return new DatabaseSync(options.file, {
+    const native = new DatabaseSync(options.file, {
       ...this._library,
       readOnly: options.isReadOnly ?? false,
     });
+    this._acquisitions.set(native, {
+      tail: Promise.resolve(),
+      cancel: new Set(),
+      timeoutMs: options.acquireTimeoutMs ?? SQL_TIMEOUT_DEFAULTS.fileAcquireMs,
+    });
+    return native;
   }
 
   protected shut(native: DatabaseSync): Promise<void> {
+    const acquisitions = this._acquisitions.get(native);
+    this._acquisitions.delete(native);
+    for (const cancel of acquisitions?.cancel ?? []) {
+      cancel();
+    }
     native.close();
     return Promise.resolve();
   }
@@ -121,7 +134,7 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
     sql: string,
     params?: SqlParams,
   ): Promise<SqlResult<R>> {
-    const release = await this._acquire();
+    const release = await this._acquire(native);
     try {
       return this._now<R>(native, sql, params);
     } finally {
@@ -136,14 +149,8 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
    * @throws {DeveloperError} `leyyo.sql.not-open` while the connection is closed.
    */
   async lease(): Promise<SqlSqliteLease> {
-    const release = await this._acquire();
-    let native: DatabaseSync;
-    try {
-      native = this.native;
-    } catch (e) {
-      release();
-      throw e;
-    }
+    const native = this.native;
+    const release = await this._acquire(native);
     let isReleased = false;
     return {
       native,
@@ -183,7 +190,7 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
     native: DatabaseSync,
     options: SqlTransactionOptions,
   ): Promise<SqlNativeTransaction> {
-    const release = await this._acquire();
+    const release = await this._acquire(native);
     const held = this._transactions.getStore();
     try {
       native.exec('BEGIN');
@@ -254,7 +261,7 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
     sql: string,
     params?: SqlParams,
   ): AsyncGenerator<R> {
-    const release = await this._acquire();
+    const release = await this._acquire(native);
     try {
       yield* this._iterate<R>(native, sql, params);
     } finally {
@@ -291,7 +298,7 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
    * @throws {DeveloperError} `leyyo.sql.sqlite.statement-in-transaction` inside the work of a
    * transaction of this connection, which would wait for itself.
    */
-  private async _acquire(): Promise<() => void> {
+  private async _acquire(native: DatabaseSync): Promise<() => void> {
     if (this._transactions.getStore()?.isHeld === true) {
       throw new DeveloperError(
         'leyyo.sql.sqlite.statement-in-transaction',
@@ -303,41 +310,45 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
         },
       );
     }
-    let release: () => void = () => undefined;
-    const next = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const previous = this._queue;
-    this._queue = previous.then(() => next);
-    const timeoutMs = this._acquireTimeoutMs;
-    if (timeoutMs <= 0) {
-      await previous;
-      return release;
+    const unavailable = (): SqlUnavailableError =>
+      new SqlUnavailableError({ database: this.name, op: 'acquire' });
+    const acquisitions = this._acquisitions.get(native);
+    if (acquisitions === undefined) {
+      throw unavailable();
     }
-    let isLate = false;
-    // Registered before the wait below, so it runs first when the turn comes.
-    void previous.then(() => {
-      if (isLate) {
-        release();
-      }
-    });
+    const { promise: next, resolve } = Promise.withResolvers<undefined>();
+    const release = (): void => {
+      resolve(undefined);
+    };
+    const previous = acquisitions.tail;
+    acquisitions.tail = previous.then(() => next);
+    const { promise: interrupted, reject } = Promise.withResolvers<never>();
+    const cancel = (): void => {
+      reject(unavailable());
+    };
+    acquisitions.cancel.add(cancel);
+    const { timeoutMs } = acquisitions;
     let timer: NodeJS.Timeout | undefined;
     try {
-      await Promise.race([
-        previous,
-        new Promise<never>((_resolve, reject) => {
-          timer = setTimeout(() => {
-            isLate = true;
-            reject(
-              new SqlTimeoutError(
-                `SQL database ${this.name} was held by another statement, transaction, stream or lease for ${String(timeoutMs)} ms`,
-                { database: this.name, op: 'acquire', acquireTimeoutMs: timeoutMs },
-              ),
-            );
-          }, timeoutMs);
-        }),
-      ]);
+      if (timeoutMs > 0) {
+        timer = setTimeout(() => {
+          reject(
+            new SqlTimeoutError(
+              `SQL database ${this.name} was held by another statement, transaction, stream or lease for ${String(timeoutMs)} ms`,
+              { database: this.name, op: 'acquire', acquireTimeoutMs: timeoutMs },
+            ),
+          );
+        }, timeoutMs);
+      }
+      await Promise.race([previous, interrupted]);
+      if (!this._acquisitions.has(native)) {
+        throw unavailable();
+      }
+    } catch (e) {
+      release();
+      throw e;
     } finally {
+      acquisitions.cancel.delete(cancel);
       clearTimeout(timer);
     }
     return release;

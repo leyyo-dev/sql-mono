@@ -3,6 +3,7 @@ import {
   SqlLayerItemBase,
   SqlLayerPool,
   SqlLayerSetup,
+  SqlUnavailableError,
   type SqlLayerGiven,
   type SqlLayerPoolLeyyo,
   type SqlResult,
@@ -22,6 +23,41 @@ export type SqlKnexNative = Omit<Knex.Config, 'connection' | 'connectionPool' | 
 
 /** What `execute` runs: a query, a raw statement or a schema change of the knex. */
 export type SqlKnexQuery = Knex.QueryBuilder | Knex.Raw | Knex.SchemaBuilder;
+
+/** External-pool operations of a Knex client. */
+interface ExternalPoolClient {
+  acquireConnection(): Promise<object>;
+  releaseConnection(connection: object): Promise<void>;
+  destroy(callback?: () => void): Promise<void>;
+}
+
+function preserveExternalPoolOnDestroy(client: ExternalPoolClient, database: string): void {
+  const acquire = client.acquireConnection.bind(client);
+  const unavailable = (): SqlUnavailableError =>
+    new SqlUnavailableError({ database, op: 'acquire' });
+  let isDestroyed = false;
+  const assertOpen = (): void => {
+    if (isDestroyed) {
+      throw unavailable();
+    }
+  };
+  // Knex's destroy drops its pool reference, which outstanding queries and transactions still
+  // need to release their connections. Keep that reference and close admission instead.
+  client.destroy = async (callback) => {
+    isDestroyed = true;
+    callback?.();
+    return Promise.resolve();
+  };
+  client.acquireConnection = async () => {
+    assertOpen();
+    const connection = await acquire();
+    if (isDestroyed) {
+      await client.releaseConnection(connection);
+      throw unavailable();
+    }
+    return connection;
+  };
+}
 
 /** The pool of the knexes, with the methods the package uses itself; not exported from the package. */
 class SqlKnexPoolImpl extends SqlLayerPool<SqlKnex> implements SqlKnexPool {
@@ -142,15 +178,30 @@ export class SqlKnex extends SqlLayerItemBase<SqlKnexTypeEntry, SqlKnexNative> {
         ? { connectionPool: (entry.poolOf?.(database) ?? database.native) as Knex.ConnectionPool }
         : {};
       const client = this.options.client ?? entry.client;
-      this._native = knex({
+      const native = knex({
         ...(entry.client === 'better-sqlite3' ? { useNullAsDefault: true } : {}),
         ...this.options,
         // On the connection's pool, with its acquire and statement limits.
         client: entry.isPooled ? boundedClientOf(client, database) : client,
         ...pool,
       });
+      if (entry.isPooled) {
+        preserveExternalPoolOnDestroy(native.client as ExternalPoolClient, database.name);
+      }
+      this._native = native;
     }
     return this._native;
+  }
+
+  /** Retires the Knex client and closes the SQL connection when this adapter owns it. */
+  override async close(): Promise<void> {
+    const native = this._native;
+    this._native = undefined;
+    try {
+      await native?.destroy();
+    } finally {
+      await super.close();
+    }
   }
 
   /**

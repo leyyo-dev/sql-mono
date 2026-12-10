@@ -131,8 +131,11 @@ work short, and `0` turns each off (sql-t251). A client opens within `connectTim
 pg's pool also ends that wait at `connectTimeoutMs`, it has one timer for both), then
 `SqlTimeoutError` (504; a busy pool never marks the connection down); a statement runs at most
 `statementTimeoutMs` (5 min, `statement_timeout`; `0` leaves the server's setting); a stream whose
-reader takes no row for `streamIdleTimeoutMs` (60 s) ends and gives its client back, and the
-reader's next read throws `SqlTimeoutError` (sql-t251, sql-t252). TCP keepalive is on (`keepAlive`), so a peer that died
+reader takes no row for `streamIdleTimeoutMs` (60 s) ends, and the reader's next read throws
+`SqlTimeoutError` (sql-t251, sql-t252). Ending a standalone stream early rolls back
+its cursor's transaction and gives the client back; a server that does not answer the ROLLBACK
+within 1 s costs the client, which is discarded with its socket (sql-t364, sql-t372).
+TCP keepalive is on (`keepAlive`), so a peer that died
 while a client was idle is found. `.native(...)` may set pg's own values; the options win.
 
 A statement past `statementTimeoutMs` is stopped by the server itself: the limit is the session's

@@ -425,6 +425,38 @@ describe('transactions, streams and batches', () => {
     testMatch.same(ran, []);
   });
 
+  test('[sql-t357] activeTransaction verifies ownership and expires when callback work ends', async () => {
+    const main = FakeDatabase.create().configure(FILE).attach();
+    const other = FakeDatabase.create('other').configure(FILE).attach();
+    await Promise.all([main.connect(), other.connect()]);
+    assert.equal(main.activeTransaction(main), undefined);
+    const kept = await main.transaction(async (tx) => {
+      assert.equal(main.activeTransaction(tx), tx);
+      assert.equal(main.activeTransaction(main), tx);
+      assert.equal(main.activeTransaction({ execute: () => tx.execute('SELECT 1') }), undefined);
+      assert.equal(other.activeTransaction(tx), undefined);
+      await other.transaction((foreign) => {
+        assert.equal(main.activeTransaction(foreign), undefined);
+        assert.equal(main.activeTransaction(), tx);
+        assert.equal(other.activeTransaction(other), foreign);
+        return Promise.resolve();
+      });
+      return tx;
+    });
+    assert.equal(main.activeTransaction(kept), undefined);
+    assert.equal(main.activeTransaction(), undefined);
+    let expired: object | undefined;
+    await assert.rejects(
+      main.transaction((tx) => {
+        expired = tx;
+        return Promise.reject(new TypeError('rollback'));
+      }),
+      TypeError,
+    );
+    assert.ok(expired);
+    assert.equal(main.activeTransaction(expired), undefined);
+  });
+
   test('[sql-t355] a throw of afterCommit work is logged and stops neither the commit nor the rest', async () => {
     const db = FakeDatabase.create().configure(FILE).attach();
     await db.connect();

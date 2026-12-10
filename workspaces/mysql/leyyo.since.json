@@ -1,0 +1,16 @@
+{
+  "leyyo.sql.mysql.SqlMysqlConfig": "2.0.0",
+  "leyyo.sql.mysql.SqlMysqlConfig.connectTimeoutMs": "2.0.0",
+  "leyyo.sql.mysql.SqlMysqlConfig.database": "2.0.0",
+  "leyyo.sql.mysql.SqlMysqlConfig.eager": "2.0.0",
+  "leyyo.sql.mysql.SqlMysqlConfig.host": "2.0.0",
+  "leyyo.sql.mysql.SqlMysqlConfig.insecure": "2.0.0",
+  "leyyo.sql.mysql.SqlMysqlConfig.killTimeoutMs": "2.0.0",
+  "leyyo.sql.mysql.SqlMysqlConfig.password": "2.0.0",
+  "leyyo.sql.mysql.SqlMysqlConfig.pool": "2.0.0",
+  "leyyo.sql.mysql.SqlMysqlConfig.port": "2.0.0",
+  "leyyo.sql.mysql.SqlMysqlConfig.ssl": "2.0.0",
+  "leyyo.sql.mysql.SqlMysqlConfig.statementTimeoutMs": "2.0.0",
+  "leyyo.sql.mysql.SqlMysqlConfig.streamIdleTimeoutMs": "2.0.0",
+  "leyyo.sql.mysql.SqlMysqlConfig.user": "2.0.0"
+}

@@ -187,6 +187,7 @@ sqlKnexTypes.register('test-missing', {
 const FILE: SqlFileOptions = { file: ':memory:' };
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await new SqlKnexHost().close();
   await Promise.allSettled(sqls.list().map((d) => d.close()));
   sqls.$testReset();
@@ -616,10 +617,85 @@ describe('await on SQLite', () => {
     }
   });
 
+  test.each(['native', 'adapter'] as const)(
+    '[sql-t369] %s Knex shutdown rejects a queued SQLite write and leaves the shared queue usable',
+    async (kind) => {
+      const database = SqlSqlite.create().configure(FILE).attach();
+      await database.connect();
+      await database.execute('CREATE TABLE close_test (id INTEGER PRIMARY KEY)');
+      const kx = SqlKnex.create().configure('sqlite', FILE).attach();
+      await new SqlKnexHost().resolve();
+      const native = kx.native;
+      const lease = await database.lease();
+      const leasing = vi.spyOn(SqlSqlite.prototype, 'lease');
+      const queued = native.raw('INSERT INTO close_test VALUES (1)').then(
+        () => 'written',
+        (error: unknown) => error,
+      );
+      try {
+        // The write waits in the connection's queue, behind the lease, before knex is destroyed.
+        await vi.waitFor(() => {
+          assert.equal(leasing.mock.calls.length, 1);
+        });
+        if (kind === 'native') {
+          await native.destroy();
+        } else {
+          await kx.close();
+        }
+        lease.release();
+        assert.ok((await queued) instanceof SqlUnavailableError);
+        await database.execute('INSERT INTO close_test VALUES (2)');
+        const { rows } = await database.execute<{ id: number }>('SELECT id FROM close_test');
+        assert.deepEqual(
+          rows.map((row) => row.id),
+          [2],
+        );
+      } finally {
+        lease.release();
+        await queued;
+        await database.close();
+      }
+    },
+  );
+
   test('[sql-t345] applications take knex from the package: it is the library itself', async () => {
     const { knex } = await import('@leyyo/sql-knex');
     const library = await import('knex');
     assert.equal(knex, library.default);
+  });
+
+  test('[sql-t370] Knex close lets an active transaction roll back and return its lease', async () => {
+    const options = { ...FILE, acquireTimeoutMs: 200 };
+    const database = SqlSqlite.create().configure(options).attach();
+    await database.connect();
+    await database.execute('CREATE TABLE close_test (id INTEGER PRIMARY KEY)');
+    const kx = SqlKnex.create().configure('sqlite', options).attach();
+    await new SqlKnexHost().resolve();
+    const started = Promise.withResolvers<undefined>();
+    const gate = Promise.withResolvers<undefined>();
+    const transaction = kx.native.transaction(async (trx) => {
+      await trx('close_test').insert({ id: 1 });
+      started.resolve(undefined);
+      await gate.promise;
+      throw new Error('roll back');
+    });
+    const rolledBack = assert.rejects(transaction, /roll back/);
+    try {
+      await started.promise;
+      await kx.close();
+      gate.resolve(undefined);
+      await rolledBack;
+      await database.execute('INSERT INTO close_test VALUES (2)');
+      const { rows } = await database.execute<{ id: number }>('SELECT id FROM close_test');
+      assert.deepEqual(
+        rows.map((row) => row.id),
+        [2],
+      );
+    } finally {
+      gate.resolve(undefined);
+      await Promise.allSettled([rolledBack]);
+      await database.close();
+    }
   });
 
   test('[sql-t126] inserts give the row id, updates the changes; dates and booleans are numbers', async () => {

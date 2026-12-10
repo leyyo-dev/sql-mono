@@ -1,6 +1,7 @@
 import { promisify } from 'node:util';
 import {
   SqlLayerTypeRegistry,
+  SqlUnavailableError,
   type SqlBase,
   type SqlLayerDriver,
   type SqlLayerTypeEntry,
@@ -158,15 +159,34 @@ function keptMysqlPool(database: SqlBase): MysqlPool {
   // One wrapper per connection of the pool, so Kysely keeps its own per connection.
   const wrapped = new WeakMap<MysqlPoolConnection, SqlKyselyMysqlConnection>();
   const getConnection = promisify(pool.getConnection.bind(pool));
+  const pending = new Set<() => void>();
+  let isEnded = false;
   return {
     getConnection: (callback) => {
+      const fail = (error: unknown): void => {
+        // Kysely reads only the error then.
+        callback(error, undefined as unknown as MysqlPoolConnection);
+      };
+      const cancel = (): void => {
+        pending.delete(cancel);
+        fail(new SqlUnavailableError({ database: database.name, op: 'acquire' }));
+      };
+      if (isEnded) {
+        cancel();
+        return;
+      }
+      pending.add(cancel);
       const acquiring = getConnection();
-      limits
+      void limits
         .acquire(acquiring, (connection) => {
           connection.release();
         })
         .then(
           (connection) => {
+            if (!pending.delete(cancel)) {
+              connection.release();
+              return;
+            }
             let bounded = wrapped.get(connection);
             if (bounded === undefined) {
               bounded = new SqlKyselyMysqlConnection(
@@ -179,12 +199,17 @@ function keptMysqlPool(database: SqlBase): MysqlPool {
             callback(undefined, bounded);
           },
           (e: unknown) => {
-            // Kysely reads only the error then.
-            callback(e, undefined as unknown as MysqlPoolConnection);
+            if (pending.delete(cancel)) {
+              fail(e);
+            }
           },
         );
     },
     end: (callback) => {
+      isEnded = true;
+      for (const cancel of pending) {
+        cancel();
+      }
       callback(undefined);
     },
   };

@@ -20,7 +20,7 @@ import {
   type SqlTransactionOptions,
 } from '@leyyo/sql';
 import type mssqlLibrary from 'mssql';
-import type { config as MssqlConfig, ConnectionPool, Request } from 'mssql';
+import type { config as MssqlConfig, Connection, ConnectionPool, Request } from 'mssql';
 import {
   SQL_MSSQL_CANCEL_TIMEOUT_DEFAULT_MS,
   SqlMssqlConfig,
@@ -140,6 +140,7 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
   private readonly _library: Partial<MssqlConfig>;
   private _cancelTimeoutMs: number = SQL_MSSQL_CANCEL_TIMEOUT_DEFAULT_MS;
   private _libraryLoad: Promise<MssqlLibrary> | undefined;
+  private readonly _streamShutdown = new WeakMap<ConnectionPool, Set<() => void>>();
 
   /** The setup of an MSSQL database. */
   static create(name?: string): SqlMssqlSetup {
@@ -172,27 +173,73 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
     return values;
   }
 
-  protected async open(options: SqlMssqlOptions): Promise<ConnectionPool> {
+  protected override readonly canAbortOpen = true;
+
+  protected async open(options: SqlMssqlOptions, signal?: AbortSignal): Promise<ConnectionPool> {
+    signal?.throwIfAborted();
     const given = this._configOf(options);
     this._cancelTimeoutMs = given.options?.cancelTimeout ?? SQL_MSSQL_CANCEL_TIMEOUT_DEFAULT_MS;
     // Loaded on the first open: an application whose connection never opens never loads mssql.
     const mssql = await this._loaded();
-    const pool = new mssql.ConnectionPool(given);
+    signal?.throwIfAborted();
+    const pending = new Set<Connection>();
+    let isOpening = true;
+    const abort = (): void => {
+      for (const connection of pending) {
+        try {
+          connection.close();
+        } catch (e) {
+          log.warn('An opening MSSQL connection could not be canceled', e, { database: this.name });
+        }
+      }
+      pending.clear();
+    };
+    const pool = new mssql.ConnectionPool({
+      ...given,
+      beforeConnect: (connection) => {
+        if (isOpening) {
+          pending.add(connection);
+          connection.once('end', () => {
+            pending.delete(connection);
+          });
+          if (signal?.aborted) {
+            abort();
+          }
+        }
+        given.beforeConnect?.(connection);
+      },
+    });
     // A connection of the pool that breaks emits on the pool; without a listener the process
     // would exit.
     pool.on('error', (e: unknown) => {
       log.warn('An MSSQL connection failed', this.mapError(e, 'idle'));
     });
+    signal?.addEventListener('abort', abort, { once: true });
     try {
       await pool.connect();
+      signal?.throwIfAborted();
     } catch (e) {
+      abort();
       await pool.close().catch(() => undefined);
+      if (signal?.aborted) {
+        throw new SqlUnavailableError({ database: this.name, op: 'connect' });
+      }
       throw e;
+    } finally {
+      isOpening = false;
+      pending.clear();
+      signal?.removeEventListener('abort', abort);
     }
+    this._streamShutdown.set(pool, new Set());
     return pool;
   }
 
   protected async shut(native: ConnectionPool): Promise<void> {
+    const streams = this._streamShutdown.get(native);
+    this._streamShutdown.delete(native);
+    for (const stop of streams ?? []) {
+      stop();
+    }
     await native.close();
   }
 
@@ -323,9 +370,16 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
     sql: string,
     params?: SqlParams,
   ): AsyncGenerator<R> {
+    const unavailable = (): SqlUnavailableError =>
+      new SqlUnavailableError({ database: this.name, op: 'stream' });
+    const streams = this._streamShutdown.get(native);
+    if (streams === undefined) {
+      throw unavailable();
+    }
     const request = native.request();
     request.stream = true;
     const rows: R[] = [];
+    let isCanceled = false;
     // Written by the events of the request, read by the loop.
     const state: { failure?: unknown; isDone: boolean; wake: (() => void) | undefined } = {
       isDone: false,
@@ -335,7 +389,24 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
       state.wake?.();
       state.wake = undefined;
     };
+    const cancel = (): void => {
+      if (state.isDone || isCanceled) {
+        return;
+      }
+      isCanceled = true;
+      rows.length = 0;
+      state.failure ??= unavailable();
+      signal();
+      try {
+        request.cancel();
+      } catch (e) {
+        log.warn('An MSSQL stream request could not be canceled', e, { database: this.name });
+      }
+    };
     request.on('row', (row: R) => {
+      if (isCanceled) {
+        return;
+      }
       rows.push(row);
       if (rows.length >= STREAM_BUFFER) {
         request.pause();
@@ -350,10 +421,15 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
       state.isDone = true;
       signal();
     });
-    void this._query(request, sql, params).catch((e: unknown) => {
-      state.failure ??= e;
-      signal();
-    });
+    streams.add(cancel);
+    void this._query(request, sql, params)
+      .catch((e: unknown) => {
+        state.failure ??= e;
+        signal();
+      })
+      .finally(() => {
+        streams.delete(cancel);
+      });
     try {
       for (;;) {
         const row = rows.shift();
@@ -375,9 +451,8 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
         });
       }
     } finally {
-      if (!state.isDone) {
-        request.cancel();
-      }
+      streams.delete(cancel);
+      cancel();
     }
   }
 

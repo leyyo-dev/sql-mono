@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import { SqlUnavailableError } from '@leyyo/sql';
 import type { SqlSqlite } from '@leyyo/sql-sqlite';
 import {
   SqliteAdapter,
@@ -60,6 +61,7 @@ export class SqliteLeaseDialect implements Dialect {
 class SqliteLeaseDriver extends SqliteDriver {
   private readonly _database: SqlSqlite;
   private readonly _releases = new Map<DatabaseConnection, () => void>();
+  private _isDestroyed = false;
 
   constructor(database: SqlSqlite) {
     // The database of Kysely's own driver is never opened: `init` and `destroy` are replaced.
@@ -72,7 +74,12 @@ class SqliteLeaseDriver extends SqliteDriver {
   }
 
   override async acquireConnection(): Promise<DatabaseConnection> {
+    this._assertAvailable();
     const lease = await this._database.lease();
+    if (this._isDestroyed) {
+      lease.release();
+      this._assertAvailable();
+    }
     const connection = new SqliteLeaseConnection(lease.native);
     this._releases.set(connection, lease.release);
     return connection;
@@ -89,13 +96,16 @@ class SqliteLeaseDriver extends SqliteDriver {
     return Promise.resolve();
   }
 
-  /** The connection stays its owner's; a lease still held is given back. */
+  /** Existing leases stay exclusive until their statement, stream or transaction ends. */
   override destroy(): Promise<void> {
-    for (const release of this._releases.values()) {
-      release();
-    }
-    this._releases.clear();
+    this._isDestroyed = true;
     return Promise.resolve();
+  }
+
+  private _assertAvailable(): void {
+    if (this._isDestroyed) {
+      throw new SqlUnavailableError({ database: this._database.name, op: 'acquire' });
+    }
   }
 }
 

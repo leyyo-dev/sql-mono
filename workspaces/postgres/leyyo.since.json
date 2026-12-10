@@ -1,0 +1,19 @@
+{
+  "leyyo.sql.postgres.SqlPostgresConfig": "2.0.0",
+  "leyyo.sql.postgres.SqlPostgresConfig.connectTimeoutMs": "2.0.0",
+  "leyyo.sql.postgres.SqlPostgresConfig.database": "2.0.0",
+  "leyyo.sql.postgres.SqlPostgresConfig.database#PGDATABASE": "2.0.0",
+  "leyyo.sql.postgres.SqlPostgresConfig.eager": "2.0.0",
+  "leyyo.sql.postgres.SqlPostgresConfig.host": "2.0.0",
+  "leyyo.sql.postgres.SqlPostgresConfig.host#PGHOST": "2.0.0",
+  "leyyo.sql.postgres.SqlPostgresConfig.insecure": "2.0.0",
+  "leyyo.sql.postgres.SqlPostgresConfig.password": "2.0.0",
+  "leyyo.sql.postgres.SqlPostgresConfig.pool": "2.0.0",
+  "leyyo.sql.postgres.SqlPostgresConfig.port": "2.0.0",
+  "leyyo.sql.postgres.SqlPostgresConfig.port#PGPORT": "2.0.0",
+  "leyyo.sql.postgres.SqlPostgresConfig.ssl": "2.0.0",
+  "leyyo.sql.postgres.SqlPostgresConfig.statementTimeoutMs": "2.0.0",
+  "leyyo.sql.postgres.SqlPostgresConfig.streamIdleTimeoutMs": "2.0.0",
+  "leyyo.sql.postgres.SqlPostgresConfig.user": "2.0.0",
+  "leyyo.sql.postgres.SqlPostgresConfig.user#PGUSER": "2.0.0"
+}

@@ -1,3 +1,4 @@
+import { finished } from 'node:stream/promises';
 import { DeveloperError, logger, transportPolicy, type TransportTls } from '@leyyo/core';
 import {
   SqlAuthenticationError,
@@ -24,6 +25,13 @@ import { SqlOracleConfig, type SqlOracleOptions } from './config/oracle.config.t
 import { type Oracledb, oracleLibrary } from './oracle-library.ts';
 
 const log = logger.named('leyyo.sql.SqlOracle');
+
+/**
+ * How long a broken-off stream waits for its result set to close before it drops the connection.
+ * A healthy server answers in milliseconds; a peer silent this long has stalled, and a fresh
+ * connection is cheaper than holding the reader's `return()` and the checkout.
+ */
+const STREAM_END_MS = 1_000;
 
 /** The isolation levels as Oracle runs them: the next stronger one it has. */
 const ISOLATION: Readonly<Record<SqlIsolation, string>> = {
@@ -272,8 +280,59 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
     return values;
   }
 
+  protected override readonly canAbortOpen = true;
+
   /** @throws {DeveloperError} `leyyo.sql.oracle.missing-connect`. */
-  protected async open(options: SqlOracleOptions): Promise<Pool> {
+  protected async open(options: SqlOracleOptions, signal?: AbortSignal): Promise<Pool> {
+    if (signal === undefined) {
+      return this._openPool(options);
+    }
+    signal.throwIfAborted();
+    const canceled = Promise.withResolvers<never>();
+    // Resolved by `_openPool` once the candidate pool is closed, or when none will exist.
+    const released = Promise.withResolvers<undefined>();
+    const opening = this._openPool(options, signal, released);
+    void opening.then(
+      () => undefined,
+      () => {
+        released.resolve(undefined);
+      },
+    );
+    const onAbort = (): void => {
+      void this._afterAbort(options, released.promise).then(() => {
+        canceled.reject(new SqlUnavailableError({ database: this.name, op: 'connect' }));
+      });
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      return await Promise.race([opening, canceled.promise]);
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+
+  /**
+   * Waits after an aborted open until the pool being created is closed, so `close()` leaves none
+   * behind; at most `connectTimeoutMs` (`SQL_TIMEOUT_DEFAULTS.connectMs` when it is unset or `0`):
+   * creating the pool or its first connection takes no longer than that. A pool that is still not
+   * closed then is logged, never waited for forever.
+   */
+  private async _afterAbort(options: SqlOracleOptions, released: Promise<unknown>): Promise<void> {
+    const given = options.connectTimeoutMs ?? 0;
+    const timeoutMs = given > 0 ? given : SQL_TIMEOUT_DEFAULTS.connectMs;
+    if (!(await this.settlesWithin(released, timeoutMs))) {
+      log.warn('The Oracle pool being opened did not close in time; it closes when it settles', {
+        database: this.name,
+        timeoutMs,
+      });
+    }
+  }
+
+  private async _openPool(
+    options: SqlOracleOptions,
+    signal?: AbortSignal,
+    released?: PromiseWithResolvers<undefined>,
+  ): Promise<Pool> {
     // 5 min by default, a ceiling; `0` turns it off.
     const timeoutMs = options.statementTimeoutMs ?? SQL_TIMEOUT_DEFAULTS.statementMs;
     this._timeoutMs = timeoutMs > 0 ? timeoutMs : undefined;
@@ -287,13 +346,38 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
     } else {
       instantClient.load(oracledb, { ...this._library.client, libDir: options.libDir }, this.name);
     }
+    signal?.throwIfAborted();
     const pool = await oracledb.createPool(attributes);
+    let closingPool: Promise<void> | undefined;
+    const close = (): Promise<void> => {
+      closingPool ??= pool
+        .close(0)
+        .catch((e: unknown) => {
+          log.warn('An opening Oracle pool could not be closed', e, { database: this.name });
+        })
+        .finally(() => {
+          released?.resolve(undefined);
+        });
+      return closingPool;
+    };
+    const onAbort = (): void => {
+      void close();
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
     try {
+      signal?.throwIfAborted();
       const connection = await pool.getConnection();
+      if (signal?.aborted) {
+        await connection.close({ drop: true }).catch(() => undefined);
+        signal.throwIfAborted();
+      }
       await connection.close();
+      signal?.throwIfAborted();
     } catch (e) {
-      await pool.close(0).catch(() => undefined);
+      await close();
       throw e;
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
     }
     return pool;
   }
@@ -361,7 +445,8 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
     }
     return {
       run: (sql, params) => this._statement(connection, sql, params, false),
-      stream: (sql, params) => this._rows(connection, sql, params),
+      // A stalled close inside a transaction is left to its commit or rollback (`callTimeout`).
+      stream: (sql, params) => this._rows(connection, sql, params, { isStalled: false }),
       batch: async (sql, paramSets) =>
         (
           await connection.executeMany(sql, paramSets as BindParameters[], {
@@ -396,14 +481,30 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
   ): AsyncGenerator<R> {
     const connection = await this._connectionOf(native);
     let isRead = false;
+    let hasFailed = false;
+    // Written by `_rows` when the result set did not close in time.
+    const cleanup = { isStalled: false };
     try {
-      yield* this._rows<R>(connection, sql, params);
+      yield* this._rows<R>(connection, sql, params, cleanup);
       isRead = true;
+    } catch (e) {
+      hasFailed = true;
+      throw e;
     } finally {
-      if (isRead) {
+      if (cleanup.isStalled) {
+        // The session holds a call the server does not answer: drop it, without waiting longer.
+        const dropping = connection.close({ drop: true }).catch((e: unknown) => {
+          log.warn('A stalled Oracle stream connection could not be dropped', e, {
+            database: this.name,
+          });
+        });
+        await this.settlesWithin(dropping, STREAM_END_MS);
+      } else if (isRead) {
         await connection.close();
+      } else if (hasFailed) {
+        // A failed cursor may leave the session unusable. Preserve the stream's error.
+        await connection.close({ drop: true }).catch(() => undefined);
       } else {
-        // Failed or broken off: the stream's error, if any, is what the reader hears.
         await connection.close().catch(() => undefined);
       }
     }
@@ -416,18 +517,38 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
   private async *_rows<R>(
     connection: Connection,
     sql: string,
-    params?: SqlParams,
+    params: SqlParams | undefined,
+    cleanup: { isStalled: boolean },
   ): AsyncGenerator<R> {
     const oracledb = await oracleLibrary.load();
     const stream = connection.queryStream<R>(sql, this._binds(oracledb, params), {
       outFormat: oracledb.OUT_FORMAT_OBJECT,
     });
+    let hasFailed = false;
     try {
-      for await (const row of stream) {
+      for await (const row of stream.iterator({ destroyOnReturn: false })) {
         yield row as R;
       }
+    } catch (e) {
+      hasFailed = true;
+      throw e;
     } finally {
+      const closed = finished(stream, { cleanup: true });
       stream.destroy();
+      // A server that never answers the close of the result set must not hold `return()`.
+      if (!(await this.settlesWithin(closed, STREAM_END_MS))) {
+        cleanup.isStalled = true;
+      } else {
+        await closed.catch((e: unknown) => {
+          // A deliberate early destroy closes the cursor without a readable 'end' event.
+          if (
+            !hasFailed &&
+            (stream.errored !== null || this.fieldOf(e, 'code') !== 'ERR_STREAM_PREMATURE_CLOSE')
+          ) {
+            throw e;
+          }
+        });
+      }
     }
   }
 

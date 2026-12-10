@@ -165,7 +165,10 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
     return values;
   }
 
-  protected async open(options: SqlMysqlOptions): Promise<Pool> {
+  protected override readonly canAbortOpen = true;
+
+  protected async open(options: SqlMysqlOptions, signal?: AbortSignal): Promise<Pool> {
+    signal?.throwIfAborted();
     // 5 min by default, a ceiling; `0` turns it off.
     const timeoutMs = this.statementTimeoutOf(options);
     this._timeoutMs = timeoutMs > 0 ? timeoutMs : undefined;
@@ -174,12 +177,42 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
     this._config = this._configOf(options);
     // Loaded on the first open: an application whose connection never opens never loads mysql2.
     const { default: mysql } = await import('mysql2/promise');
+    signal?.throwIfAborted();
     const pool = mysql.createPool(this._config);
+    let candidate: PoolConnection | undefined;
+    const canceled = Promise.withResolvers<never>();
+    const discard = (): void => {
+      const connection = candidate;
+      candidate = undefined;
+      if (connection !== undefined) {
+        this._discard(connection);
+      }
+    };
+    const onAbort = (): void => {
+      canceled.reject(new SqlUnavailableError({ database: this.name, op: 'connect' }));
+      discard();
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
     try {
-      await pool.query('SELECT 1');
+      // A late checkout observes the signal before issuing SELECT and cleans itself up.
+      const probe = (async () => {
+        candidate = await pool.getConnection();
+        signal?.throwIfAborted();
+        await candidate.query('SELECT 1');
+        signal?.throwIfAborted();
+        candidate.release();
+        candidate = undefined;
+      })().catch((e: unknown) => {
+        discard();
+        throw e;
+      });
+      await Promise.race([probe, canceled.promise]);
+      signal?.throwIfAborted();
     } catch (e) {
       await pool.end().catch(() => undefined);
       throw e;
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
     }
     return pool;
   }
@@ -242,7 +275,7 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
           : `START TRANSACTION ${options.isReadOnly ? 'READ ONLY' : 'READ WRITE'}`,
       );
     } catch (e) {
-      connection.destroy();
+      this._discard(connection);
       throw e;
     }
     // Set when a statement timed out: `_query` ended the connection, so the server rolls the
@@ -273,7 +306,7 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
           connection.release();
         } catch (e) {
           // A connection whose rollback failed is not given to another caller.
-          connection.destroy();
+          this._discard(connection);
           throw e;
         }
       },
@@ -318,9 +351,17 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
       if (isRead) {
         connection.release();
       } else {
-        connection.destroy();
+        this._discard(connection);
       }
     }
+  }
+
+  private _discard(connection: Connection): void {
+    // Let mysql2 detach the checkout and enter its closing state before destroying the socket.
+    // Its destroy() alone ends only the write side of the transport.
+    const transport = connection as unknown as { connection?: { stream?: { destroy(): void } } };
+    connection.destroy();
+    transport.connection?.stream?.destroy();
   }
 
   /**
@@ -348,7 +389,7 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
     } catch (e) {
       if (this._isTimedOut(e)) {
         const threadId = native.threadId;
-        native.destroy();
+        this._discard(native);
         void this.killQuery(threadId);
       }
       throw e;
@@ -397,7 +438,9 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
         });
       }
     } finally {
-      connection?.destroy();
+      if (connection !== undefined) {
+        this._discard(connection);
+      }
     }
   }
 

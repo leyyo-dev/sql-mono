@@ -22,7 +22,8 @@ const log = logger.named('leyyo.sql.SqlHost');
  * Puts the SQL connections into the lifecycle: an eager connection opens at bootstrap, any other
  * on its first statement; all close at shutdown. Every connection gets a non-critical health
  * check, `sql-<name>`, through `healthChecks` of `@leyyo/core`; it runs once the application plugs
- * a health package into the core, and is `UP` (idle) until the connection opens. Joins the
+ * a health package into the core; it opens an idle required connection, and is `UP` (idle) for an
+ * optional one until its first statement. Joins the
  * application when the package is imported; never call it yourself.
  */
 @Injectable()

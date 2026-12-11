@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.42 (2026-12-11)
+
+sql: README and SqlHost say the health check opens an idle required connection
+
 ## 2.0.41 (2026-12-11)
 
 sql: postgres listen, abort of a shared first open passed to the drivers

@@ -971,7 +971,7 @@ export abstract class SqlBase<
     if (isStatement) {
       connection?.assertUp();
       // A connection left for its first use opens here; concurrent first statements share one
-      // open. The ping of the health check never opens it (an idle connection is not checked).
+      // open. The ping of the health check opens only a required one (`@leyyo/core`).
       await this._openOnUse(connection);
     }
     try {

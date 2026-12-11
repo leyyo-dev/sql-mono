@@ -300,8 +300,11 @@ that inject it (`@InjectSql`).
 ## Health and metrics
 
 `SqlHost` registers a non-critical health check per connection, `sql-<name>` (`ping`), in
-`healthChecks` of `@leyyo/core`; a connection that has not opened yet is `UP` (idle) without a ping,
-which never opens it (sql-t304), and `sqlMetrics` measures the statements through `metricFactory` of
+`healthChecks` of `@leyyo/core`; a connection that has not opened yet is opened by the check when it is
+required (`@leyyo/core` opens an idle required connection for its check, so readiness tells a
+database that is down from the first probe: `DEGRADED`, or `DOWN` with
+`INFRA_CRITICAL_REQUIRED=true`), and is `UP` (idle) without a ping when it is optional (sql-t304),
+and `sqlMetrics` measures the statements through `metricFactory` of
 `@leyyo/core`, creating its metrics at their first use:
 
 | Metric                       | Labels                 |

@@ -57,6 +57,8 @@ export class SqlHost {
       name: database.name,
       open: (signal?: AbortSignal) => database.connect(signal),
       probe: () => connections.probe(database),
+      // Another driver over this pool (a search engine, a vector store) may open it by itself.
+      isOpen: () => database.isConnected,
       unavailable: () => new SqlUnavailableError({ database: database.name, op: 'down' }),
       direction: database.direction,
       isEager: database.$leyyo.isEager(),

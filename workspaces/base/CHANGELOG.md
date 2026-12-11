@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.43 (2026-12-11)
+
+a connection another driver opened counts as opened: isOpen in the connection spec (common-1503)
+
 ## 2.0.42 (2026-12-11)
 
 sql: README and SqlHost say the health check opens an idle required connection

@@ -65,7 +65,7 @@ describe('health checks', () => {
   });
 
   test('[sql-t85] a required connection that cannot open stops the start', async () => {
-    config.load({ sources: [testTool.source()] });
+    config.load({ sources: [testTool.source({ CONNECTIONS_START_TRIES: 1 })] });
     const main = FakeDatabase.create('main').configure(EAGER).attach();
     main.failOpen = fakeLibraryError('unavailable', 'refused');
     await assert.rejects(new SqlHost().connect(), SqlUnavailableError);

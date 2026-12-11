@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.40 (2026-12-11)
+
+test: one start try where a failing start is expected; core 2.0.183
+
 ## 2.0.39 (2026-12-10)
 
 SQL: cancel opening probes and stalled streams on shutdown; end an early stream with a bounded ROLLBACK

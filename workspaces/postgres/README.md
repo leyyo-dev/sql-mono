@@ -146,6 +146,20 @@ while the statement still runs. A cursor's `FETCH` of a stream has the same limi
 
 <!-- lists:start -->
 
+## Notifications
+
+`listen(channel, onMessage, { onLost? })` holds one client of the pool (it counts against
+`max`) and calls `onMessage(payload)` for every `NOTIFY` on the channel; it returns
+`{ channel, stop() }`. A channel that is not a plain identifier is
+`leyyo.sql.postgres.invalid-channel`. A broken client calls `onLost` once and is dropped: the
+driver does not reconnect, the caller listens again. `stop()` runs `UNLISTEN` (at most 1 s) and
+gives the client back; closing the database stops every listener first.
+
+```ts
+const listener = await db.listen('leyyo_outbox', (payload) => wake(payload));
+await listener.stop();
+```
+
 ## Environment variables
 
 | Key                                    | Type                 | Default    | Secret | Aliases      |

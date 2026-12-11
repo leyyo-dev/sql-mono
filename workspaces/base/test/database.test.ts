@@ -688,4 +688,20 @@ describe('connect in flight', () => {
     assert.equal(db.clients[0]?.isClosed, true);
     assert.equal(db.isConnected, false);
   });
+
+  test('[sql-t383] the signal of connect aborts the open: a client that opens anyway is closed, and the next connect opens anew', async () => {
+    const { db, release } = gated();
+    const controller = new AbortController();
+    const connecting = db.connect(controller.signal);
+    const reason = new Error('open timed out');
+    controller.abort(reason);
+    release();
+    await assert.rejects(connecting);
+    assert.equal(db.clients.length, 1);
+    assert.equal(db.clients[0]?.isClosed, true);
+    assert.equal(db.isConnected, false);
+    await db.connect();
+    assert.equal(db.clients.length, 2);
+    assert.equal(db.isConnected, true);
+  });
 });

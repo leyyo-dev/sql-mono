@@ -105,8 +105,8 @@ PROCEDURE | FUNCTION | PACKAGE | TRIGGER | TYPE`) ends at a line of `/`. MySQL's
   each on its own, since DDL in a transaction is not atomic there. Spanner ends an idle transaction
   after 10 seconds and runs schema changes outside transactions, so it holds the lock of
   `@leyyo/lock` instead (`migrateLock` of `@leyyo/migrate`, the lock `migrate:spanner/<name>` in the
-  lock store the application attaches: `locks.use(recordsLockStore({ store: 'main' }))` of
-  `@leyyo/lock-records`, or `cacheLockStore` of `@leyyo/lock-cache` on Redis; 2026-12-02, a lease
+  lock store the application attaches: `LockRecords.create().configure({ store: 'main' }).attach()` of
+  `@leyyo/lock-records`, or `LockCache` of `@leyyo/lock-cache` on Redis; 2026-12-02, a lease
   row in `leyyo_migrations_lease` before). A run on Spanner without a lock store stops with a
   developer error that names what to attach, and a pod whose lock was lost runs no further step.
   The other databases keep their own lock and need no lock store. Its history

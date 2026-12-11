@@ -50,7 +50,8 @@ describe('connections opened on their first use', () => {
   test('[sql-t304] a connection that is not eager stays closed at start, healthy, and opens on its first statement, once for concurrent ones', async () => {
     const infra = testTool.infra();
     config.load({ sources: [testTool.source()] });
-    const main = FakeDatabase.create('main').configure(FILE).attach();
+    // Optional: the health check opens an idle required connection (common-1756), not this one.
+    const main = FakeDatabase.create('main').configure(FILE).optional().attach();
     const host = new SqlHost();
     await host.connect();
     try {

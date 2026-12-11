@@ -1,4 +1,4 @@
-import { DeveloperError, logger, transportPolicy, type TransportTls } from '@leyyo/core';
+import { BaseError, DeveloperError, logger, transportPolicy, type TransportTls } from '@leyyo/core';
 import {
   SqlAuthenticationError,
   SqlBase,
@@ -21,7 +21,7 @@ import {
   type SqlSettings,
   type SqlTransactionOptions,
 } from '@leyyo/sql';
-import type { Pool, PoolClient, PoolConfig } from 'pg';
+import type { Notification, Pool, PoolClient, PoolConfig } from 'pg';
 import { SqlPostgresConfig, type SqlPostgresOptions } from './config/postgres.config.ts';
 
 const log = logger.named('leyyo.sql.SqlPostgres');
@@ -80,6 +80,31 @@ const CONNECTION_MESSAGES = [
 
 const SQLSTATE = /^[0-9A-Z]{5}$/;
 
+/** A channel of `LISTEN`: a plain lowercase identifier, written into the statement as it is. */
+const CHANNEL = /^[a-z_][a-z0-9_]{0,62}$/;
+
+/** A `LISTEN` of `SqlPostgres.listen`: the client it holds until `stop`. */
+export interface SqlPostgresListener {
+  /** The channel it listens to. */
+  readonly channel: string;
+  /**
+   * Ends the `LISTEN` and gives its client back to the pool (one that does not answer
+   * `UNLISTEN` within a second is discarded). Calling it again, or after the client was lost,
+   * does nothing.
+   */
+  stop(): Promise<void>;
+}
+
+/** The callbacks of `SqlPostgres.listen` besides the message. */
+export interface SqlPostgresListenOptions {
+  /**
+   * Told once when the client of the listener breaks (the server went away, the session was
+   * ended): the listener is over then, its client discarded, and a new `listen` is needed. Never
+   * told after `stop`, nor when the connection closes.
+   */
+  readonly onLost?: (error: BaseError) => void;
+}
+
 /** The rows a stream fetches at a time. */
 const CURSOR_ROWS = 500;
 
@@ -99,6 +124,8 @@ const STREAM_END_MS = 1_000;
 export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
   private _cursors = 0;
   private readonly _library: PoolConfig;
+  /** The stops of the listeners that hold a client, ended before the pool (`shut`). */
+  private readonly _listeners = new Set<() => Promise<void>>();
   private _acquireTimeoutMs: number = SQL_TIMEOUT_DEFAULTS.acquireMs;
 
   /** The setup of a PostgreSQL database. */
@@ -185,7 +212,125 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
   }
 
   protected async shut(native: Pool): Promise<void> {
+    // A listener holds a client, and pg's pool ends only when every client came back.
+    await Promise.all([...this._listeners].map((stop) => stop()));
     await native.end();
+  }
+
+  /**
+   * Listens to the notifications of `channel` (`NOTIFY channel, 'payload'`, `pg_notify`) on a
+   * client of the pool held for it alone, until `stop`: each one's payload goes to `onMessage`. A
+   * notification sent in a transaction comes at its commit, never for a rollback. The client
+   * counts against `pool.max` while it listens; the connection's close stops the listeners first.
+   * A client that breaks is not opened again here: `onLost` says so, and the caller listens anew.
+   * @param channel A lowercase identifier (`[a-z_][a-z0-9_]*`, at most 63 characters).
+   * @throws {DeveloperError} `leyyo.sql.postgres.invalid-channel` for another channel;
+   * {SqlUnavailableError}, {SqlTimeoutError} and the other error classes of the connection when
+   * no client could be taken or the `LISTEN` failed.
+   */
+  async listen(
+    channel: string,
+    onMessage: (payload: string) => void,
+    options: SqlPostgresListenOptions = {},
+  ): Promise<SqlPostgresListener> {
+    if (!CHANNEL.test(channel)) {
+      throw new DeveloperError(
+        'leyyo.sql.postgres.invalid-channel',
+        `The channel ${channel} is not a plain lowercase identifier`,
+        {
+          database: this.name,
+          channel,
+          hint: 'LISTEN takes an identifier, not a parameter, so the channel goes into the statement as it is: lowercase letters, digits and _ (at most 63).',
+          fix: "Name a plain channel: db.listen('orders_changed', (payload) => ...).",
+        },
+      );
+    }
+    await this.connect();
+    let client: PoolClient;
+    try {
+      client = await this._clientOf(this.native);
+    } catch (e) {
+      throw this.mapError(e, 'listen');
+    }
+    let isOver = false;
+    const onNotification = (message: Notification): void => {
+      if (isOver || message.channel !== channel) {
+        return;
+      }
+      try {
+        onMessage(message.payload ?? '');
+      } catch (e) {
+        log.warn('A PostgreSQL notification handler failed', BaseError.cast(e), {
+          database: this.name,
+          channel,
+        });
+      }
+    };
+    const detach = (): void => {
+      client.off('notification', onNotification);
+      client.off('error', onLost);
+      client.off('end', onEnd);
+      this._listeners.delete(stop);
+    };
+    const lose = (e: unknown): void => {
+      if (isOver) {
+        return;
+      }
+      isOver = true;
+      detach();
+      client.release(true);
+      try {
+        options.onLost?.(this.mapError(e, 'listen'));
+      } catch (failure) {
+        log.warn(
+          'A PostgreSQL listener could not report its lost client',
+          BaseError.cast(failure),
+          {
+            database: this.name,
+            channel,
+          },
+        );
+      }
+    };
+    const onLost = (e: Error): void => {
+      lose(e);
+    };
+    const onEnd = (): void => {
+      lose(new SqlUnavailableError({ database: this.name, op: 'listen' }));
+    };
+    const stop = async (): Promise<void> => {
+      if (isOver) {
+        return;
+      }
+      isOver = true;
+      detach();
+      let failure: Error | boolean | undefined;
+      const unlisten = client.query(`UNLISTEN ${channel}`).then(
+        () => undefined,
+        (e: unknown) => {
+          failure = e instanceof Error ? e : true;
+        },
+      );
+      if (await this.settlesWithin(unlisten, STREAM_END_MS)) {
+        client.release(failure);
+        return;
+      }
+      client.release(true);
+      client.connection.stream.destroy();
+    };
+    client.on('notification', onNotification);
+    client.on('error', onLost);
+    client.on('end', onEnd);
+    this._listeners.add(stop);
+    try {
+      await client.query(`LISTEN ${channel}`);
+    } catch (e) {
+      isOver = true;
+      detach();
+      client.release(e instanceof Error ? e : true);
+      throw this.mapError(e, 'listen');
+    }
+    return { channel, stop };
   }
 
   /** One statement on a client of the pool, taken within the acquire timeout. */

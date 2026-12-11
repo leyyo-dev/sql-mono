@@ -54,7 +54,7 @@ export class SqlHost {
     return {
       area: 'sql',
       name: database.name,
-      open: () => database.connect(),
+      open: (signal?: AbortSignal) => database.connect(signal),
       probe: () => connections.probe(database),
       unavailable: () => new SqlUnavailableError({ database: database.name, op: 'down' }),
       direction: database.direction,

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.41 (2026-12-11)
+
+sql: postgres listen, abort of a shared first open passed to the drivers
+
 ## 2.0.40 (2026-12-11)
 
 test: one start try where a failing start is expected; core 2.0.183

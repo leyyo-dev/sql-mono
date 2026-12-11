@@ -395,19 +395,24 @@ export abstract class SqlBase<
    * {DeveloperError} `leyyo.core.config.wrong-config` when the reference names another section,
    * {SqlUnavailableError} and the other error classes, mapped from the library's error. A second
    * call while one is in flight waits for that one, so only one client is ever opened.
+   * @param signal aborts the open (the deadline of a shared first open, `CONNECTIONS_OPEN_TIMEOUT_MS`
+   * of `@leyyo/core`): the driver gets it, and a client that opens anyway is closed.
    */
-  async connect(): Promise<void> {
+  async connect(signal?: AbortSignal): Promise<void> {
     if (this._native !== undefined) {
       return;
     }
     if (this._connecting !== undefined) {
       return this._connecting;
     }
+    signal?.throwIfAborted();
     // A missing or wrong config is the config's error, never one of the database.
     const options = this._options();
     const controller = new AbortController();
     this._openAbort = controller;
-    const connecting = this._open(options, controller.signal);
+    const opening =
+      signal === undefined ? controller.signal : AbortSignal.any([signal, controller.signal]);
+    const connecting = this._open(options, opening);
     this._connecting = connecting;
     try {
       await connecting;

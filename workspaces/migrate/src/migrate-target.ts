@@ -296,7 +296,7 @@ export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
   /**
    * Spanner: the lock of `@leyyo/lock` (`migrateLock`, in the lock store the application
    * attaches) in place of the database's own; the steps run on the connection, each on its own.
-   * @throws {DeveloperError} when the application attached no lock store (`locks.use(...)`).
+   * @throws {DeveloperError} when the application attached no lock store (`LockRecords`, `LockCache` or `locks.attach`).
    */
   private async _lockedByLockStore<T>(
     work: (session: MigrateSession<SqlBase>) => Promise<T>,

@@ -5,4 +5,9 @@ export {
   SqlPostgresConfig,
   type SqlPostgresOptions,
 } from './config/postgres.config.ts';
-export { SqlPostgres, SqlPostgresSetup } from './postgres.ts';
+export {
+  SqlPostgres,
+  SqlPostgresSetup,
+  type SqlPostgresListener,
+  type SqlPostgresListenOptions,
+} from './postgres.ts';

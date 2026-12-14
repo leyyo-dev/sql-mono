@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/sql-testing",
-  "version": "2.0.4",
+  "version": "2.0.5",
   "description": "The shared tests of the sql packages of the Leyyo platform, on Vitest (sqlSuite): a dev dependency of their tests, never of production code",
   "keywords": [
     "leyyo",
     "sql",
     "testing",
     "stable",
+    "node-only",
     "typescript",
     "x-be-component",
     "x-mr-child"
@@ -33,7 +34,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=24"

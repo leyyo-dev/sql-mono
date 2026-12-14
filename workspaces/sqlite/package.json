@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/sql-sqlite",
-  "version": "2.0.27",
+  "version": "2.0.28",
   "description": "The SQLite driver of the Leyyo SQL base, on the built-in node:sqlite",
   "keywords": [
     "leyyo",
@@ -8,6 +8,7 @@
     "database",
     "sqlite",
     "experimental",
+    "node-only",
     "typescript",
     "x-be-component",
     "x-mr-child"

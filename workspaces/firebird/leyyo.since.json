@@ -1,0 +1,19 @@
+{
+  "leyyo.sql.firebird.SqlFirebirdConfig": "2.0.0",
+  "leyyo.sql.firebird.SqlFirebirdConfig.connectTimeoutMs": "2.0.0",
+  "leyyo.sql.firebird.SqlFirebirdConfig.database": "2.0.0",
+  "leyyo.sql.firebird.SqlFirebirdConfig.database#FIREBIRD_DATABASE": "2.0.0",
+  "leyyo.sql.firebird.SqlFirebirdConfig.eager": "2.0.0",
+  "leyyo.sql.firebird.SqlFirebirdConfig.host": "2.0.0",
+  "leyyo.sql.firebird.SqlFirebirdConfig.host#FIREBIRD_HOST": "2.0.0",
+  "leyyo.sql.firebird.SqlFirebirdConfig.insecure": "2.0.0",
+  "leyyo.sql.firebird.SqlFirebirdConfig.password": "2.0.0",
+  "leyyo.sql.firebird.SqlFirebirdConfig.pool": "2.0.0",
+  "leyyo.sql.firebird.SqlFirebirdConfig.port": "2.0.0",
+  "leyyo.sql.firebird.SqlFirebirdConfig.port#FIREBIRD_PORT": "2.0.0",
+  "leyyo.sql.firebird.SqlFirebirdConfig.ssl": "2.0.0",
+  "leyyo.sql.firebird.SqlFirebirdConfig.statementTimeoutMs": "2.0.0",
+  "leyyo.sql.firebird.SqlFirebirdConfig.streamIdleTimeoutMs": "2.0.0",
+  "leyyo.sql.firebird.SqlFirebirdConfig.user": "2.0.0",
+  "leyyo.sql.firebird.SqlFirebirdConfig.user#ISC_USER": "2.0.0"
+}

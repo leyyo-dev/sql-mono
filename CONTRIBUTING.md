@@ -17,7 +17,8 @@ The developer tools (version, commit, publish, banner) come from the global leyy
 - The library of a driver is installed by that driver only. A driver loads it with
   `await import(...)` when the connection opens (types with `import type`), so importing the
   driver loads no library, and re-exports it from its `/sdk` entry only (`pg` from
-  `@leyyo/sql-postgres/sdk`, `mysql` from `@leyyo/sql-mysql/sdk`, `mssql`, `oracledb`), never
+  `@leyyo/sql-postgres/sdk`, `mysql` from `@leyyo/sql-mysql/sdk`, `mssql`, `oracledb`,
+  `firebird` of node-firebird), never
   from its main entry. SQLite uses the built-in `node:sqlite`, loaded the same way.
 - `@leyyo/sql-knex` installs and re-exports `knex`; it never depends on a driver, which the
   application chooses. Its tests use the drivers as dev dependencies.
@@ -91,14 +92,14 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - Every driver runs the shared suite of `@leyyo/sql-testing` (`sqlSuite`). SQLite runs it always,
   in memory; the server drivers run it through their own config when its host is set and are
   skipped otherwise: `SQL_POSTGRES_HOST` (or `PGHOST`), `SQL_MYSQL_HOST`, `SQL_MSSQL_HOST`,
-  `SQL_ORACLE_HOST` (or `SQL_ORACLE_CONNECT_STRING`), with the other `SQL_{DRIVER}_*` keys of the
+  `SQL_ORACLE_HOST` (or `SQL_ORACLE_CONNECT_STRING`), `SQL_FIREBIRD_HOST`, with the other `SQL_{DRIVER}_*` keys of the
   driver's README. Oracle runs in thin mode, or in thick mode when `SQL_ORACLE_LIB_DIR` names the
   folder of Instant Client. The live knex tests read the same keys, through the drivers'
   configs.
 - A local run, on the containers of the leyyo catalog (`test-containers/README.md` of
   leyyo/docker-compose), whose Env blocks give the variables: `ly-postgres`, `ly-mysql`, `ly-mssql`
-  (SQL Server 2025, amd64; heavy, start it alone and stop it after its tests) and `ly-oracle`
-  (heavy too). Start one with
+  (SQL Server 2025, amd64; heavy, start it alone and stop it after its tests) `ly-oracle`
+  (heavy too) and `ly-firebird` (Firebird 5). Start one with
   `docker compose -f ~/projects/leyyo/docker-compose/test-containers/compose.yaml --profile postgres up -d`.
   `ly-mssql` answers with a self-signed certificate: the knex MSSQL tests need
   `SQL_MSSQL_SSL=false` (tedious refuses the certificate otherwise).

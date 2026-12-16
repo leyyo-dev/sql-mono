@@ -58,6 +58,7 @@ follow the leyyo `dsr` rule (decision 7).
 | `workspaces/mysql`    | `@leyyo/sql-mysql`    | `x-be-component` | `mysql2`                                |
 | `workspaces/mssql`    | `@leyyo/sql-mssql`    | `x-be-component` | `mssql` (tedious)                       |
 | `workspaces/oracle`   | `@leyyo/sql-oracle`   | `x-be-component` | `oracledb` (thin, or thick on request)  |
+| `workspaces/firebird` | `@leyyo/sql-firebird` | `x-be-component` | `node-firebird` (pure JavaScript)       |
 | `workspaces/knex`     | `@leyyo/sql-knex`     | `x-be-component` | `knex` (section 12)                     |
 | `workspaces/kysely`   | `@leyyo/sql-kysely`   | `x-be-component` | `kysely`                                |
 
@@ -290,7 +291,7 @@ Each driver has a mapper from its library's errors to these classes; the origina
   `.attach()`, a config section at its load (`validate`), both with `leyyo.sql.invalid-options`.
 - The socket codes that mean "the server cannot be reached" come from `networkErrors.codes` of
   `@leyyo/core` (2.0.3), the one table of leyyo (`SqlBase.isNetworkCode`).
-- The mappers know the codes of PostgreSQL, MySQL, MSSQL and Oracle.
+- The mappers know the codes of PostgreSQL, MySQL, MSSQL, Oracle and Firebird.
 - A busy server is never `SqlUnavailableError` (2026-11-15, dsr.10.1): PostgreSQL's class `53` and
   MySQL's `1040`, `1203` and `1226` are `SqlQuotaError`; MySQL's `1317` (a statement interrupted
   with `KILL QUERY`) is `SqlTimeoutError`.
@@ -299,6 +300,14 @@ Each driver has a mapper from its library's errors to these classes; the origina
   `DPI-1080` to `NJS-500`, `DPI-1010` to `NJS-003`), so only the `NJS` codes are mapped: `NJS-123`
   and `NJS-040` are `SqlTimeoutError`; `NJS-003`, `NJS-500`, `NJS-501`, `NJS-503`, `NJS-510`,
   `NJS-511`, `NJS-521` and `NJS-530` are `SqlUnavailableError`.
+- Firebird is mapped by its `gdscode` (2026-12-16): the first status code of node-firebird's error,
+  with its `gdsparams`. A taken key (`335544665`, `335544349`) names the constraint and the table
+  in its params and the columns in its message (`Problematic key value is ("NAME" = ...)`), so
+  `tableOf` and `fieldsOf` read them; a statement cancelled by its timeout (`335544794`) and the
+  queue timeout of node-firebird's pool are `SqlTimeoutError`.
+- Firebird has no TLS (2026-12-16): its wire encryption is not authenticated, so the transport
+  check counts a required one as `unverified` and an enabled one as `opportunistic`; a server off
+  loopback needs `insecure` with a reason, or a trusted host.
 
 ## 9. Tests
 
@@ -306,14 +315,16 @@ Each driver has a mapper from its library's errors to these classes; the origina
   dependency next to Vitest): setup checks, the pool,
   `execute`, the error classes.
 - SQLite runs it always (in memory). The others run it through their own config when its host is
-  set (`SQL_POSTGRES_HOST`, `SQL_MYSQL_HOST`, `SQL_MSSQL_HOST`, `SQL_ORACLE_HOST`) and are skipped
-  otherwise.
+  set (`SQL_POSTGRES_HOST`, `SQL_MYSQL_HOST`, `SQL_MSSQL_HOST`, `SQL_ORACLE_HOST`,
+  `SQL_FIREBIRD_HOST`) and are skipped otherwise.
 
 ## 10. Phases
 
 1. `@leyyo/sql`, `@leyyo/sql-postgres` and `@leyyo/sql-sqlite` together, so the base class is
    shaped by two databases that differ (a pooled server and an in-process file, `prv.4.1`).
 2. `@leyyo/sql-mysql`, `@leyyo/sql-mssql`, `@leyyo/sql-oracle` and `@leyyo/sql-knex` (2026-11-07).
+3. `@leyyo/sql-firebird` on node-firebird (2026-12-16): pure JavaScript, nothing to install, as
+   oracledb's thin mode; `node-firebird-driver-native` needs fbclient on every machine.
 
 ## 11. Decisions
 

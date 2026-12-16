@@ -1,6 +1,7 @@
 # Workspaces
 
 - @leyyo/sql-oracle
+- @leyyo/sql-firebird
 - @leyyo/sql-mysql
 - @leyyo/sql-mssql
 - @leyyo/sql-postgres

@@ -39,6 +39,7 @@ workspace versions on its own.
 | mysql     | `workspaces/mysql`    | `@leyyo/sql-mysql`    | the MySQL driver, on mysql2                                        |
 | mssql     | `workspaces/mssql`    | `@leyyo/sql-mssql`    | the SQL Server driver, on mssql                                    |
 | oracle    | `workspaces/oracle`   | `@leyyo/sql-oracle`   | the Oracle driver, on oracledb                                     |
+| firebird  | `workspaces/firebird` | `@leyyo/sql-firebird` | the Firebird driver, on node-firebird                              |
 | knex      | `workspaces/knex`     | `@leyyo/sql-knex`     | knex on a connection of any driver                                 |
 | kysely    | `workspaces/kysely`   | `@leyyo/sql-kysely`   | Kysely on a connection of PostgreSQL, MySQL or SQLite              |
 | migrate   | `workspaces/migrate`  | `@leyyo/sql-migrate`  | versioned migrations and seeds of the connections                  |

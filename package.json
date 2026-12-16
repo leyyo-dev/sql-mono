@@ -29,6 +29,7 @@
     "workspaces/mysql",
     "workspaces/mssql",
     "workspaces/oracle",
+    "workspaces/firebird",
     "workspaces/knex",
     "workspaces/kysely",
     "workspaces/migrate"

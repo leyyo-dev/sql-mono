@@ -65,6 +65,13 @@ export interface SqlResult<R = Record<string, unknown>> {
   readonly rows: R[];
   /** The rows inserted, updated or deleted; `0` for a select. */
   readonly affected: number;
+  /**
+   * The id the database made for the inserted row, where the driver tells it without a
+   * `RETURNING`: MySQL's `insertId` (an `AUTO_INCREMENT` column) and SQLite's `lastInsertRowid`.
+   * PostgreSQL, SQL Server and SQLite give the id as a row instead (`RETURNING`,
+   * `OUTPUT INSERTED`); missing elsewhere and for a statement that inserted nothing.
+   */
+  readonly insertId?: number | bigint | string;
 }
 
 /** What runs statements: a connection, or a transaction of one. */

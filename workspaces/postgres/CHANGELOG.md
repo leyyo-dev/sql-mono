@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.35 (2026-12-16)
+
+insertId of MySQL and SQLite (sql-9); a pg connection string that sets TLS is refused (sql-336, sql-353); design section 1 up to date (sql-6)
+
 ## 2.0.34 (2026-12-16)
 
 Errors about a connection carry connection, driver and op (dsr.10.4); isAmbiguous on mapped errors; Oracle keeps a done statement when its close fails (sql-5)

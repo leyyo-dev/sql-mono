@@ -24,6 +24,17 @@ import {
 import type { Notification, Pool, PoolClient, PoolConfig } from 'pg';
 import { SqlPostgresConfig, type SqlPostgresOptions } from './config/postgres.config.ts';
 
+/** The parameters of a pg connection string that set TLS, read by pg over the `ssl` option. */
+const STRING_TLS_KEYS: readonly string[] = [
+  'sslmode',
+  'ssl',
+  'sslcert',
+  'sslkey',
+  'sslrootcert',
+  'sslpassword',
+  'uselibpqcompat',
+];
+
 const log = logger.named('leyyo.sql.SqlPostgres');
 
 /**
@@ -152,7 +163,8 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
 
   /**
    * The options of the config, checked by the transport policy when they are read (at start).
-   * @throws {DeveloperError} `leyyo.core.transport.refused`, `leyyo.core.transport.no-reason`.
+   * @throws {DeveloperError} `leyyo.core.transport.refused`, `leyyo.core.transport.no-reason`,
+   * `leyyo.sql.postgres.connection-string-tls`.
    */
   protected override toOptions(values: SqlPostgresOptions): SqlPostgresOptions {
     this._checkTransport(values);
@@ -573,6 +585,7 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
    * @throws {DeveloperError} `leyyo.core.transport.refused`, `leyyo.core.transport.no-reason`.
    */
   private _checkTransport(sql: SqlPostgresOptions): void {
+    this._refuseStringTls();
     const { ssl } = this._sslOf(sql);
     const tls: TransportTls =
       ssl === undefined || ssl === false
@@ -594,6 +607,35 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
       setting:
         'SQL_POSTGRES_SSL, the ssl of .native(...) (a private CA: ssl: { ca }), or SQL_POSTGRES_INSECURE_REASON',
     });
+  }
+
+  /**
+   * Refuses a `connectionString` of `.native(...)` that sets TLS itself: pg's parse of the string
+   * wins over `ssl` (`sslmode=disable` turns TLS off, `no-verify` takes any certificate), so the
+   * transport policy would judge a connection pg does not make.
+   * @throws {DeveloperError} `leyyo.sql.postgres.connection-string-tls`.
+   */
+  private _refuseStringTls(): void {
+    const value = this._library.connectionString;
+    if (value === undefined || value === '' || value.startsWith('/')) {
+      return;
+    }
+    const url = this._urlOf(value) ?? this._urlOf(value.replace('@/', '@___DUMMY___/'));
+    const keys = [...(url?.searchParams.keys() ?? [])].filter((k) => STRING_TLS_KEYS.includes(k));
+    if (keys.length === 0) {
+      return;
+    }
+    throw new DeveloperError(
+      'leyyo.sql.postgres.connection-string-tls',
+      `The connectionString of .native(...) of the SQL connection "${this.name}" sets TLS itself`,
+      {
+        connection: this.name,
+        driver: this.tech,
+        keys,
+        hint: "pg reads the string's TLS parameters over the ssl option, so the transport policy would report TLS that pg does not use (or miss TLS it does).",
+        fix: 'Leave sslmode, ssl, sslcert, sslkey and sslrootcert out of the string and give TLS through ssl: SQL_POSTGRES_SSL, or ssl: { ca, cert, key } of .native(...).',
+      },
+    );
   }
 
   /**

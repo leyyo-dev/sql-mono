@@ -101,10 +101,10 @@ server's certificate verified, in every environment, through the transport polic
   the options', as pg connects there: the `host` and `port` query parameters win over the URL's, a
   string that starts with `/` or `socket:` is a socket folder (loopback), and a URL without a host
   (`postgres://app@/app`) is refused with `leyyo.core.transport.invalid` (sql-t335).
-- The ssl settings of a connection string (`sslmode`, `ssl=0`, `sslcert`, ...) are not read into
-  the report; pg lets them win over the `ssl` option, so the report may show TLS that pg does not
-  use. Give TLS through `ssl` and `.native({ ssl })`, not through a connection string (a known gap,
-  in the to-do list).
+- A connection string that sets TLS itself (`sslmode`, `ssl`, `sslcert`, `sslkey`,
+  `sslrootcert`, `sslpassword`, `uselibpqcompat`) is refused with
+  `leyyo.sql.postgres.connection-string-tls`: pg lets them win over the `ssl` option, so the report
+  would judge TLS that pg does not use. Give TLS through `ssl` and `.native({ ssl })` (sql-t390).
 
 pg's own variables are aliases of the keys (`SQL_POSTGRES_HOST` wins); the password has none,
 since secrets never move through aliases (sql-t350). A connection named `reports` reads
@@ -190,9 +190,10 @@ The package defines no error classes.
 
 The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
 
-| Code                              | Message                                                          |
-| --------------------------------- | ---------------------------------------------------------------- |
-| `leyyo.sql.postgres.named-params` | PostgreSQL takes positional parameters ($1, $2, ...) as an array |
+| Code                                       | Message                                                                    |
+| ------------------------------------------ | -------------------------------------------------------------------------- |
+| `leyyo.sql.postgres.named-params`          | PostgreSQL takes positional parameters ($1, $2, ...) as an array           |
+| `leyyo.sql.postgres.connection-string-tls` | The connectionString of .native(...) of the SQL connection sets TLS itself |
 
 ## Literals
 

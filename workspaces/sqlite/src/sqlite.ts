@@ -22,6 +22,9 @@ import {
 } from '@leyyo/sql';
 import { SqlSqliteConfig, type SqlSqliteOptions } from './config/sqlite.config.ts';
 
+/** A statement that inserts: `INSERT` or `REPLACE`, after comments and white space. */
+const INSERT_STATEMENT = /^(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)*(?:insert|replace)\b/i;
+
 const log = logger.named('leyyo.sql.SqlSqlite');
 
 /**
@@ -370,8 +373,15 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
       const rows = named === undefined ? statement.all(...positional) : statement.all(named);
       return { rows: rows as R[], affected: 0 };
     }
-    const { changes } = named === undefined ? statement.run(...positional) : statement.run(named);
-    return { rows: [], affected: Number(changes) };
+    const { changes, lastInsertRowid } =
+      named === undefined ? statement.run(...positional) : statement.run(named);
+    // The connection keeps its last rowid across statements: only an insert that wrote tells it.
+    const isInsert = changes > 0 && INSERT_STATEMENT.test(sql);
+    return {
+      rows: [],
+      affected: Number(changes),
+      ...(isInsert ? { insertId: lastInsertRowid } : {}),
+    };
   }
 
   protected errorClassOf(e: unknown): SqlErrorClass | undefined {

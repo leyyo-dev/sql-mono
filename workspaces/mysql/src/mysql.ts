@@ -401,7 +401,12 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
     if (Array.isArray(result)) {
       return { rows: result as R[], affected: 0 };
     }
-    return { rows: [], affected: result.affectedRows };
+    // 0 when the table has no AUTO_INCREMENT column or nothing was inserted.
+    return {
+      rows: [],
+      affected: result.affectedRows,
+      ...(result.insertId > 0 ? { insertId: result.insertId } : {}),
+    };
   }
 
   /**

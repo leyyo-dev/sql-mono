@@ -154,4 +154,27 @@ describe('transport policy (common-1660)', () => {
     );
     assert.equal(transportPolicy.exceptions().length, 1);
   });
+
+  test('[sql-t390] a connectionString of .native(...) that sets TLS itself is refused; one without is taken', () => {
+    load('production');
+    for (const connectionString of [
+      'postgres://app@db.internal/app?sslmode=disable',
+      'postgres://app@db.internal/app?sslmode=no-verify',
+      'postgres://app@db.internal/app?ssl=0',
+      'postgres://app@/app?host=db.internal&sslrootcert=/etc/ca.pem',
+    ]) {
+      assert.equal(
+        testTool.codeOf(() =>
+          SqlPostgres.create().configure(OFF).native({ connectionString }).attach(),
+        ),
+        'leyyo.sql.postgres.connection-string-tls',
+        connectionString,
+      );
+      sqls.$testReset();
+    }
+    SqlPostgres.create()
+      .configure(OFF)
+      .native({ connectionString: 'postgres://app@db.internal/app?application_name=orders' })
+      .attach();
+  });
 });

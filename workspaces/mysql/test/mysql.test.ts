@@ -69,6 +69,22 @@ describe.skipIf(!isSet)('MySQL server', () => {
       fields: 'declared',
     },
   });
+
+  test('[sql-t389] an insert tells the AUTO_INCREMENT id it made; an update does not', async () => {
+    const db = SqlMysql.create('mysql-ids').configure(config.get(SqlMysqlConfig)).attach();
+    await db.connect();
+    const table = `ids_${String(process.pid)}_${String(Date.now())}`;
+    try {
+      await db.execute(`CREATE TABLE ${table} (id INT AUTO_INCREMENT PRIMARY KEY, name TEXT)`);
+      const first = await db.execute(`INSERT INTO ${table} (name) VALUES (?)`, ['a']);
+      assert.equal(first.insertId, 1);
+      const updated = await db.execute(`UPDATE ${table} SET name = 'b' WHERE id = 1`);
+      assert.equal('insertId' in updated, false);
+    } finally {
+      await db.execute(`DROP TABLE IF EXISTS ${table}`);
+      await db.close();
+    }
+  });
 });
 
 describe('error mapping', () => {

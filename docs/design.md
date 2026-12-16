@@ -16,15 +16,17 @@ the application through DI. It is a thin layer, not a data access library:
 
 Out of scope, for good or for now:
 
-- **Environment variables.** The application reads its config and passes the values; no package
-  reads `process.env`.
+- **`process.env`.** No package reads it: a driver's settings come from `.configure(...)`, given
+  as options or as the token of its config class (`SQL_{DRIVER}_*`, read through the config of
+  `@leyyo/core`).
 - **ORMs and repositories.** Not here. Knex is offered as a package on top of a connection
   (section 12), never inside a driver; migrations and seeds likewise (`@leyyo/sql-migrate`,
   section 13).
 
 Out of the first scope and built since (see the README of `@leyyo/sql`): transactions
-(`transaction`, the work of a connection inside it), `stream` and `batch`, the metrics of the
-statements and the health check `sql-<name>` of every connection.
+(`transaction` with an isolation level, read-only and retries after a deadlock; the work of a
+connection inside it; `@Transactional`), `stream` and `batch`, `ping`, the metrics of the
+statements (`sqlMetrics`) and the health check `sql-<name>` of every connection.
 
 Only relational databases. Key-value and document stores (DynamoDB, ...) are in
 leyyo/document-mono, wide-column stores (Cassandra, Bigtable, HBase) in leyyo/widecolumn-mono.

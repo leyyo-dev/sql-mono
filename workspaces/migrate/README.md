@@ -165,7 +165,8 @@ other ids on every database a seed runs on, so a seed never writes them and neve
 
 - A seed in code may take the id the database made for the next row: as a row of the statement
   where the database gives one (`RETURNING id` on PostgreSQL and SQLite 3.35+, `OUTPUT INSERTED.id`
-  on SQL Server), else by reading the row back by its natural key (MySQL, Oracle):
+  on SQL Server), as `insertId` of the result on MySQL (`AUTO_INCREMENT`; SQLite has it too),
+  else by reading the row back by its natural key (Oracle, and a MySQL upsert that changed a row):
 
   ```ts
   seeds.define({

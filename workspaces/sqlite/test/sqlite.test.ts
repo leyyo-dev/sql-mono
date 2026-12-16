@@ -82,6 +82,21 @@ describe('SQLite', () => {
     await db.close();
   });
 
+  test('[sql-t388] an insert tells the rowid it made; an update and an insert of nothing do not', async () => {
+    const db = SqlSqlite.create('ids').configure({ file: ':memory:' }).attach();
+    await db.connect();
+    await db.execute('CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)');
+    const first = await db.execute("/* seed */ INSERT INTO items (name) VALUES ('a')");
+    assert.equal(first.insertId, 1);
+    const second = await db.execute('insert into items (name) values (?)', ['b']);
+    assert.equal(second.insertId, 2);
+    const updated = await db.execute("UPDATE items SET name = 'c' WHERE id = 1");
+    assert.equal('insertId' in updated, false);
+    const none = await db.execute('INSERT INTO items (name) SELECT name FROM items WHERE id = 9');
+    assert.equal('insertId' in none, false);
+    await db.close();
+  });
+
   test('[sql-t261] RAISE in a trigger is SqlRaisedError with its message', async () => {
     const db = SqlSqlite.create('raised').configure({ file: ':memory:' }).attach();
     await db.connect();

@@ -42,6 +42,11 @@ export interface SqlSuiteDialect {
    */
   readonly fields?: 'reported' | 'declared';
   /**
+   * Whether the error of a taken unique value names its table; `true` by default. CockroachDB names
+   * only the constraint, so its table stays unknown.
+   */
+  readonly namesTable?: boolean;
+  /**
    * Whether the database has savepoints (`savepoint`, `@Transactional({ propagation: 'nested' })`);
    * `true` by default. Without them the driver refuses a savepoint
    * (`leyyo.sql.unsupported-transaction`).
@@ -130,7 +135,7 @@ export function sqlSuite(_file: number, target: SqlSuiteTarget): void {
         );
       const error = await taken(db);
       assert.ok(error instanceof SqlDuplicateError);
-      assert.equal(error.table?.toLowerCase(), table);
+      assert.equal(error.table?.toLowerCase(), dialect.namesTable === false ? undefined : table);
       testMatch.same(error.fields, dialect.fields === 'reported' ? ['name'] : []);
       assert.ok(!JSON.stringify(error.params).includes('taken'));
       const constraint = error.params['constraint'];

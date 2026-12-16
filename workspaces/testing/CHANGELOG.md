@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.8 (2026-12-16)
+
+Suite: namesTable for databases whose duplicate error names no table (newsql-106)
+
 ## 2.0.7 (2026-12-16)
 
 Savepoints: db.savepoint(work) and @Transactional({ propagation: 'nested' }) (sql-11)

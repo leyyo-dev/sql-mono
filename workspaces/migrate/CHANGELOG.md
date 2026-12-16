@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.23 (2026-12-16)
+
+Migrate: Firebird, its lock a history row never committed (sql-387)
+
 ## 2.0.22 (2026-12-16)
 
 insertId of MySQL and SQLite (sql-9); a pg connection string that sets TLS is refused (sql-336, sql-353); design section 1 up to date (sql-6)

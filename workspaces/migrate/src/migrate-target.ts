@@ -180,6 +180,23 @@ const DIALECTS: Readonly<Record<string, SqlMigrateDialect>> = {
     isHistoryLocked: true,
     insert: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES (:1, :2, :3, :4, :5, :6)`,
   },
+  firebird: {
+    // DDL takes effect only when its transaction commits, so the steps run beside the lock.
+    isTransactional: false,
+    history: `CREATE TABLE ${TABLE} (kind varchar(16) NOT NULL, version bigint NOT NULL, name varchar(255) NOT NULL, checksum char(64), applied_at timestamp NOT NULL, duration_ms integer NOT NULL, CONSTRAINT pk_${TABLE} PRIMARY KEY (kind, version))`,
+    // Firebird 5 has no IF NOT EXISTS; unquoted names are stored in capitals, padded with blanks.
+    historyCount: `SELECT COUNT(*) AS n FROM RDB$RELATIONS WHERE TRIM(RDB$RELATION_NAME) = UPPER('${TABLE}')`,
+    // Firebird has no advisory lock, no LOCK TABLE, and node-firebird cannot reserve a table
+    // when the transaction starts. The lock is a row of the history that is never committed: its
+    // key waits for the transaction that holds it (WAIT mode), the unlock deletes it before the
+    // commit, and a broken connection rolls it back. The other connections read committed rows
+    // only, so the steps never see it.
+    lock: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES ('lock', 0, 'lock', NULL, CURRENT_TIMESTAMP, 0)`,
+    unlock: `DELETE FROM ${TABLE} WHERE kind = 'lock' AND version = 0`,
+    isLockFirst: false,
+    isHistoryLocked: false,
+    insert: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)`,
+  },
 };
 
 /** A transaction held open by code outside it, until `end`. */
@@ -271,7 +288,7 @@ export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
   }
 
   /**
-   * MySQL, Oracle: DDL commits on its own, so a transaction on one connection only holds the lock
+   * MySQL, Oracle, Firebird: DDL commits on its own, so a transaction on one connection only holds the lock
    * while the steps run on the others of the pool, each committed as it ends.
    */
   private async _lockedBeside<T>(

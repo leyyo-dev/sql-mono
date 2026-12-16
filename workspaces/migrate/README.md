@@ -42,8 +42,8 @@ Stability: stable — follows semantic versioning from 1.0.
 
 Versioned schema changes (migrations) and starting data (seeds) of the SQL connections of
 `@leyyo/sql`, in Flyway's model: forward only, each step once, recorded in a history table on its
-connection. It works on every attached connection of `postgres`, `mysql`, `mssql`, `oracle` and
-`sqlite`, and of the NewSQL drivers of leyyo/newsql-mono, which join the same pool:
+connection. It works on every attached connection of `postgres`, `mysql`, `mssql`, `oracle`,
+`firebird` and `sqlite`, and of the NewSQL drivers of leyyo/newsql-mono, which join the same pool:
 `cockroachdb`, `yugabytedb`, `tidb` and `spanner`; it never depends on a driver (sql-t348). It is the SQL area of `@leyyo/migrate` (leyyo/migrate-mono),
 the engine every data source area shares (its order, history, checksums, selection, tasks and
 `leyyo.migrate.*` errors); this package gives the SQL files, the history table, the locks and the
@@ -83,21 +83,25 @@ migrations.define({
   runs; a step in the history that no longer exists is a warning. Fix a mistake with a new step.
 - **Transactions.** On PostgreSQL, SQL Server and SQLite every step runs in a transaction (a
   savepoint of the run's transaction), so a failing step leaves neither its DDL nor its history
-  row; the steps before it stay applied. MySQL, Oracle and the NewSQL databases commit DDL on their own (or run
+  row; the steps before it stay applied. MySQL, Oracle, Firebird and the NewSQL databases commit DDL on their own (Firebird's takes
+  effect only at commit) (or run
   it outside transactions): a failing step
   there may leave part of its statements applied (not recorded), so keep one DDL statement per
   step.
 - **Statements.** A SQL file may hold several statements, split at the `;` that ends each, outside
   quotes, comments, PostgreSQL's dollar quotes and `BEGIN ... END` / `CASE ... END` blocks. A line
   of `GO` ends a batch on SQL Server; on Oracle a PL/SQL unit (`DECLARE`, `BEGIN`, `CREATE
-PROCEDURE | FUNCTION | PACKAGE | TRIGGER | TYPE`) ends at a line of `/`. MySQL's `DELIMITER` is
+PROCEDURE | FUNCTION | PACKAGE | TRIGGER | TYPE`) ends at a line of `/`; on Firebird a PSQL module (`EXECUTE BLOCK`, `CREATE PROCEDURE`,
+  `TRIGGER`, ...) keeps the `;` of its declarations and body, and isql's `SET TERM` is read. MySQL's `DELIMITER` is
   not read; a step the splitter cannot cut is written in code, one `execute` per statement.
 - **One pod.** The whole run of a connection holds its database's lock, so of several pods that
   start together one applies the steps and the others wait, then find them applied: PostgreSQL
   `pg_advisory_xact_lock`, SQL Server `sp_getapplock`, MySQL `GET_LOCK` (per database), Oracle
-  `LOCK TABLE leyyo_migrations IN EXCLUSIVE MODE`, SQLite the file's write lock. A pod waits at
-  most the connection's statement timeout (5 min by default). MySQL and Oracle hold the lock on
-  one connection of the pool while the steps run on the others, so their pool needs at least two
+  `LOCK TABLE leyyo_migrations IN EXCLUSIVE MODE`, Firebird (which has neither) a `lock` row of
+  the history that is inserted and deleted again without ever being committed, so another pod's
+  insert of it waits, SQLite the file's write lock. A pod waits at
+  most the connection's statement timeout (5 min by default). MySQL, Oracle and Firebird hold the lock
+  on one connection of the pool while the steps run on the others, so their pool needs at least two
   connections; on Oracle the history rows are committed when the run ends.
 - **NewSQL.** CockroachDB takes `pg_advisory_xact_lock` keyed by `fnv64a` of the database and the
   table (it has no `hashtext()`, and its advisory locks are of the cluster), YugabyteDB

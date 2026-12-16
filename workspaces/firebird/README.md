@@ -124,6 +124,17 @@ Firebird has no TLS. Its wire encryption (`WireCrypt`, ChaCha or Arc4) is keyed 
   `TRANSPORT_TRUSTED_HOSTS`. The reason is required in `staging` and `production`; every exception
   is warned about once and listed in the health output (`transport-exceptions`, sql-t401). Keep
   `ssl` on with the exception: the encryption still hides the traffic from a passive reader.
+- The login is SRP only (`Srp512`, `Srp384`, `Srp256`, `Srp`; sql-t409). node-firebird would
+  also take `Legacy_Auth`, which sends the DES hash of the password before the encryption starts,
+  so anything that answers in the server's place could ask for it and crack it. An account that
+  still has only a legacy password needs `authPlugins` of `.native(...)` naming `Legacy_Auth`; move
+  it to SRP instead.
+- The cipher is the strongest both sides know: ChaCha64, then ChaCha, then Arc4 (node-firebird's
+  order; Firebird 4 and later offer ChaCha). `wireCryptPlugin` of `.native(...)` narrows it.
+- SRP keys the encryption with the password, so a reader without it sees nothing; but node-firebird
+  does not check the server's proof, and a host that only pretends to be the server receives the
+  client's proof and can guess the password offline. A strong password matters here, as it does
+  not with TLS.
 
 ## Timeouts and errors
 

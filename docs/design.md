@@ -307,7 +307,11 @@ Each driver has a mapper from its library's errors to these classes; the origina
   queue timeout of node-firebird's pool are `SqlTimeoutError`.
 - Firebird has no TLS (2026-12-16): its wire encryption is not authenticated, so the transport
   check counts a required one as `unverified` and an enabled one as `opportunistic`; a server off
-  loopback needs `insecure` with a reason, or a trusted host.
+  loopback needs `insecure` with a reason, or a trusted host. The login is SRP only unless
+  `authPlugins` of `.native(...)` says otherwise: node-firebird's `Legacy_Auth` sends the DES hash
+  of the password before any encryption, to whoever answers. node-firebird does not check the
+  server's SRP proof, so a host posing as the server can guess the password offline from the
+  client's proof; that is why the wire encryption is not counted as `verified`.
 
 ## 9. Tests
 

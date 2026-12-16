@@ -134,4 +134,21 @@ describe('transport policy (common-1660)', () => {
     });
     testMatch.like(third, { wireCrypt: 0 });
   });
+
+  test('[sql-t409] the login is SRP only, never Legacy_Auth, unless authPlugins of .native(...) says otherwise', async () => {
+    load('test');
+    const spy = spyPool();
+    const strict = SqlFirebird.create('strict')
+      .configure({ ...OFF, host: '127.0.0.1' })
+      .attach();
+    await assert.rejects(strict.connect());
+    const legacy = SqlFirebird.create('legacy')
+      .configure({ ...OFF, host: '127.0.0.1' })
+      .native({ authPlugins: ['Srp256', 'Legacy_Auth'] })
+      .attach();
+    await assert.rejects(legacy.connect());
+    const [first, second] = spy.options();
+    assert.deepEqual(first?.authPlugins, ['Srp512', 'Srp384', 'Srp256', 'Srp']);
+    assert.deepEqual(second?.authPlugins, ['Srp256', 'Legacy_Auth']);
+  });
 });

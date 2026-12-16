@@ -44,6 +44,13 @@ const DEFAULT_PORT = 3050;
 /** The connections of the pool when the options give no `pool.max`, as pg's. */
 const DEFAULT_POOL_MAX = 10;
 
+/**
+ * The login plugins a connection accepts unless `authPlugins` of `.native(...)` says otherwise:
+ * SRP only. node-firebird also accepts `Legacy_Auth`, which sends the DES hash of the password
+ * before any encryption, so a server that only pretends to be the database could ask for it.
+ */
+const SRP_AUTH_PLUGINS = ['Srp512', 'Srp384', 'Srp256', 'Srp'];
+
 /** The `wireCrypt` values of node-firebird (`WIRE_CRYPT_DISABLE`, `_ENABLE`, `_REQUIRED`). */
 const WIRE_CRYPT = { disabled: 0, enabled: 1, required: 2 } as const;
 
@@ -661,7 +668,8 @@ export class SqlFirebird extends SqlBase<ConnectionPool, SqlFirebirdOptions> {
    * opens within 10 s, a caller waits at most 10 s for a free one (`queueTimeoutMillis`,
    * `SQL_TIMEOUT_DEFAULTS.acquireMs`; node-firebird waits forever by default), the database's text
    * is UTF-8, and the column names of a row stay as Firebird gives them (upper case unless
-   * quoted). The host, port, database, user and password are always given, so node-firebird never
+   * quoted), and the login is SRP only (`SRP_AUTH_PLUGINS`). The host, port, database, user and
+   * password are always given, so node-firebird never
    * falls back to `FIREBIRD_HOST`, `ISC_USER` and the like of the process.
    */
   private _poolOptionsOf(sql: SqlFirebirdOptions): Options {
@@ -697,6 +705,7 @@ export class SqlFirebird extends SqlBase<ConnectionPool, SqlFirebirdOptions> {
       connectTimeout: connectMs,
       queueTimeoutMillis: acquireMs,
       wireCrypt: this._wireCryptOf(sql),
+      authPlugins: SRP_AUTH_PLUGINS,
       encoding: 'UTF8',
       lowercase_keys: false,
     };

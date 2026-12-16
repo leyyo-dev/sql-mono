@@ -273,6 +273,7 @@ export abstract class SqlBase<
   /** The driver, e.g. `postgres`. */
   readonly tech: string;
   private readonly _activeTransactions = new WeakMap<object, SqlTransaction>();
+  private _savepoints = 0;
   private _native: N | undefined;
   private readonly _settings: SqlSettings<O, C>;
   private readonly _libraryGiven: unknown;
@@ -728,6 +729,117 @@ export abstract class SqlBase<
       isRetryable: (e) => e instanceof SqlDeadlockError,
       signal: options.signal,
     });
+  }
+
+  /**
+   * Runs `work` after a savepoint of the open transaction of this connection (Spring's `nested`):
+   * its statements (every `execute`, `stream` and `batch` of this connection made while it runs)
+   * stay in that transaction; when `work` throws, only they are undone (a rollback to the
+   * savepoint) and the error goes on as it is, so the caller may catch it and commit the rest.
+   * Work registered with `afterCommit` inside runs after the outer commit, and never when the
+   * savepoint was rolled back. Savepoints of one transaction run one after another: two at once
+   * on its one connection would undo each other's statements.
+   * @throws {DeveloperError} `leyyo.sql.savepoint-outside` without an open transaction of this
+   * connection, `leyyo.sql.unsupported-transaction` where the database has no savepoints.
+   * @throws {SqlDatabaseError} and the other error classes when the savepoint cannot be set,
+   * released or rolled back to (the work's changes are then not known to be undone).
+   */
+  async savepoint<T>(work: (tx: SqlTransaction) => Promise<T>): Promise<T> {
+    const outer = sqlTransactionScope.current(this.name);
+    if (outer === undefined) {
+      throw new DeveloperError(
+        'leyyo.sql.savepoint-outside',
+        `A savepoint of the SQL connection "${this.name}" needs its open transaction`,
+        {
+          connection: this.name,
+          driver: this.tech,
+          hint: 'A savepoint marks a point inside a running transaction; without one there is nothing to roll back to.',
+          fix: "Call savepoint(...) inside transaction(...) or a method with @Transactional, or use @Transactional({ propagation: 'nested' }), which opens a transaction when none is open.",
+        },
+      );
+    }
+    this._savepoints += 1;
+    const statements = this.savepointSql(`leyyo_sp_${String(this._savepoints)}`);
+    await outer.execute(statements.save);
+    let isOpen = true;
+    const committed: (() => void)[] = [];
+    const assertOpen = (): void => {
+      if (!isOpen) {
+        throw new DeveloperError(
+          'leyyo.sql.transaction-ended',
+          `A statement of the SQL connection "${this.name}" came after its savepoint ended`,
+          {
+            connection: this.name,
+            driver: this.tech,
+            hint: 'The work of a savepoint ended; a statement it started later runs outside it.',
+            fix: 'Await every statement of the work before it returns.',
+          },
+        );
+      }
+    };
+    const facade: SqlTransaction = {
+      execute: <R>(sql: string, params?: SqlParams): Promise<SqlResult<R>> => {
+        assertOpen();
+        return outer.execute<R>(sql, params);
+      },
+      stream: <R>(sql: string, params?: SqlParams): AsyncIterable<R> => {
+        assertOpen();
+        return outer.stream<R>(sql, params);
+      },
+      batch: (sql, paramSets) => {
+        assertOpen();
+        return outer.batch(sql, paramSets);
+      },
+      afterCommit: (later) => {
+        assertOpen();
+        committed.push(later);
+      },
+    };
+    this._activeTransactions.set(facade, facade);
+    const end = (): void => {
+      isOpen = false;
+      this._activeTransactions.delete(facade);
+    };
+    let result: T;
+    try {
+      result = await sqlTransactionScope.run(
+        this.name,
+        facade,
+        () => isOpen,
+        () => work(facade),
+      );
+    } catch (e) {
+      end();
+      // A rollback to the savepoint that fails leaves the work's statements in the transaction:
+      // that error is thrown, so the caller never commits them believing they were undone.
+      await outer.execute(statements.rollback);
+      throw e;
+    }
+    end();
+    if (statements.release !== undefined) {
+      await outer.execute(statements.release);
+    }
+    for (const later of committed) {
+      outer.afterCommit(later);
+    }
+    return result;
+  }
+
+  /**
+   * The statements of a savepoint named `name`: set, release (none where the database releases
+   * them only with the transaction) and roll back to. The SQL standard's by default; a driver of
+   * another dialect overrides it, one without savepoints throws `unsupported(...)` there.
+   */
+  protected savepointSql(name: string): {
+    readonly save: string;
+    readonly release?: string;
+    readonly rollback: string;
+  } {
+    return {
+      save: `SAVEPOINT ${name}`,
+      release: `RELEASE SAVEPOINT ${name}`,
+      rollback: `ROLLBACK TO SAVEPOINT ${name}`,
+    };
   }
 
   /**

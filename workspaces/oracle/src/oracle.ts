@@ -623,6 +623,15 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
     ) as BindParameters;
   }
 
+  /** Oracle's savepoints have no release; they end with the transaction. */
+  protected override savepointSql(name: string): {
+    readonly save: string;
+    readonly release?: string;
+    readonly rollback: string;
+  } {
+    return { save: `SAVEPOINT ${name}`, rollback: `ROLLBACK TO SAVEPOINT ${name}` };
+  }
+
   protected errorClassOf(e: unknown): SqlErrorClass | undefined {
     const num = this._numOf(e);
     if (num !== undefined && num >= USER_NUMS.first && num <= USER_NUMS.last) {

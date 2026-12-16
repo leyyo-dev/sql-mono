@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { testMatch } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { ConflictError, DeveloperError, UnprocessableContentError } from '@leyyo/core';
 import {
   SqlDuplicateError,
@@ -41,6 +41,12 @@ export interface SqlSuiteDialect {
    * fields is skipped.
    */
   readonly fields?: 'reported' | 'declared';
+  /**
+   * Whether the database has savepoints (`savepoint`, `@Transactional({ propagation: 'nested' })`);
+   * `true` by default. Without them the driver refuses a savepoint
+   * (`leyyo.sql.unsupported-transaction`).
+   */
+  readonly hasSavepoints?: boolean;
 }
 
 /** What the suite runs on. */
@@ -212,6 +218,39 @@ export function sqlSuite(_file: number, target: SqlSuiteTarget): void {
         .catch((e: unknown) => e);
       assert.ok(failure instanceof SqlDuplicateError);
       assert.ok(!(await ids()).includes(12));
+    });
+
+    test(`[sql-t392] a savepoint that throws undoes only its own statements; the transaction goes on`, async () => {
+      if (dialect.hasSavepoints === false) {
+        const refused = await testTool.rejectionOf(
+          db.transaction(() => db.savepoint(() => Promise.resolve())),
+        );
+        testMatch.like(refused, { code: 'leyyo.sql.unsupported-transaction' });
+        return;
+      }
+      const later: string[] = [];
+      await db.transaction(async (tx) => {
+        await tx.execute(dialect.insert(table), dialect.params(60, 'sixty'));
+        const failure = await db
+          .savepoint(async (inner) => {
+            inner.afterCommit(() => later.push('undone'));
+            await inner.execute(dialect.insert(table), dialect.params(61, 'sixty-one'));
+            // a taken key: PostgreSQL aborts the transaction until the rollback to the savepoint
+            await inner.execute(dialect.insert(table), dialect.params(60, 'sixty again'));
+          })
+          .catch((e: unknown) => e);
+        assert.ok(failure instanceof SqlDuplicateError);
+        await db.savepoint(async (inner) => {
+          inner.afterCommit(() => later.push('kept'));
+          await inner.execute(dialect.insert(table), dialect.params(62, 'sixty-two'));
+        });
+      });
+      const found = await ids();
+      assert.ok(found.includes(60) && found.includes(62) && !found.includes(61), String(found));
+      testMatch.same(later, ['kept']);
+      testMatch.like(await testTool.rejectionOf(db.savepoint(() => Promise.resolve())), {
+        code: 'leyyo.sql.savepoint-outside',
+      });
     });
 
     test(`[sql-t36] a batch inserts every set, or none when one fails`, async () => {

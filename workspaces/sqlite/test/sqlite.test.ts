@@ -191,6 +191,37 @@ describe('SQLite', () => {
     await db.close();
   });
 
+  test('[sql-t391] @Transactional nested runs after a savepoint inside a transaction, and opens one outside', async () => {
+    const db = SqlSqlite.create().configure({ file: ':memory:' }).attach();
+    await db.connect();
+    await db.execute('CREATE TABLE t (id INTEGER PRIMARY KEY)');
+    class Orders {
+      @Transactional({ propagation: 'nested' })
+      async line(id: number, shouldFail: boolean): Promise<void> {
+        await db.execute('INSERT INTO t (id) VALUES (?)', [id]);
+        if (shouldFail) {
+          throw new SqlRaisedError('stop');
+        }
+      }
+
+      @Transactional()
+      async place(): Promise<void> {
+        await db.execute('INSERT INTO t (id) VALUES (1)');
+        await this.line(2, true).catch(() => undefined);
+        await this.line(3, false);
+      }
+    }
+    await new Orders().place();
+    await new Orders().line(4, false);
+    await assert.rejects(new Orders().line(5, true), SqlRaisedError);
+    const rows = await db.execute<{ id: number }>('SELECT id FROM t ORDER BY id');
+    testMatch.same(
+      rows.rows.map((r) => r.id),
+      [1, 3, 4],
+    );
+    await db.close();
+  });
+
   test('[sql-t266] a busy or locked database is a timeout of the statement, not a lost connection', () => {
     const db = SqlSqlite.create('busy').configure({ file: ':memory:' }).attach();
     const sqliteError = (errcode: number): Error =>

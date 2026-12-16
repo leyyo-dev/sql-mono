@@ -23,6 +23,7 @@
   "leyyo.sql.SqlPoolConfig.min": "2.0.0",
   "leyyo.sql.SqlPropagation": "2.0.0",
   "leyyo.sql.SqlPropagation#mandatory": "2.0.0",
+  "leyyo.sql.SqlPropagation#nested": "2.0.0",
   "leyyo.sql.SqlPropagation#never": "2.0.0",
   "leyyo.sql.SqlPropagation#not-supported": "2.0.0",
   "leyyo.sql.SqlPropagation#required": "2.0.0",

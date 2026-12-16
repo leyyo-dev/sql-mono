@@ -222,8 +222,16 @@ class TransferService {
   `required` (the default) joins it or opens one; `requires-new` opens its own while the caller's
   waits; `supports` joins it or runs without one; `mandatory` needs one
   (`leyyo.sql.transaction-required`); `never` refuses one (`leyyo.sql.transaction-refused`);
-  `not-supported` runs outside it. `requires-new` and `not-supported` take a second connection of
-  the pool: with one connection (a pool of 1, SQLite) they wait for the caller's transaction.
+  `not-supported` runs outside it; `nested` runs after a savepoint of it, so a throw undoes only
+  its own statements and the caller may catch it and commit the rest, or opens one when none is
+  open. `requires-new` and `not-supported` take a second connection of the pool: with one
+  connection (a pool of 1, SQLite) they wait for the caller's transaction.
+- `db.savepoint(work)` is the same in code: inside an open transaction of the connection, `work`
+  runs after a savepoint (`SAVEPOINT`; `SAVE TRANSACTION` on SQL Server), rolled back to when it
+  throws, released when it ends (Oracle and SQL Server release savepoints only with the
+  transaction); its `afterCommit` work runs after the outer commit, never after a rollback to it.
+  Without an open transaction it is `leyyo.sql.savepoint-outside`. Savepoints of one transaction
+  run one after another; two at once on its one connection would undo each other's statements.
 - Only for methods that return a promise (`leyyo.sql.transactional-not-async`). A virtual layer
   (`@leyyo/sql-knex`, `@leyyo/sql-kysely`) runs its own statements on the native client and does
   not join it.
@@ -478,30 +486,31 @@ Every mapped error carries `connection` (the connection's name), `driver` (`post
 
 The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
 
-| Code                                | Message                                                            |
-| ----------------------------------- | ------------------------------------------------------------------ |
-| `leyyo.core.setup.attached`         | This SQL setup is already attached; create a new one               |
-| `leyyo.sql.duplicate-name`          | A SQL connection of this name is already attached                  |
-| `leyyo.sql.eager-request`           | The connection opens a client per request and cannot open at start |
-| `leyyo.sql.invalid-name`            | A SQL connection name is kebab-case                                |
-| `leyyo.sql.missing-options`         | A SQL setup needs .configure(...) before .attach()                 |
-| `leyyo.sql.not-found`               | No SQL connection of this name                                     |
-| `leyyo.sql.not-open`                | The native client exists once the connection is open               |
-| `leyyo.core.setup.repeated-option`  | .configure() can be called once on a SQL setup                     |
-| `leyyo.sql.transaction-ended`       | A statement ran after the transaction ended                        |
-| `leyyo.sql.transaction-refused`     | A method of propagation never ran inside a transaction             |
-| `leyyo.sql.transaction-required`    | A method of propagation mandatory ran without a transaction        |
-| `leyyo.sql.transactional-not-async` | @Transactional is on a method that returns no promise              |
-| `leyyo.sql.unsupported-scope`       | The driver does not run with this connection scope                 |
-| `leyyo.sql.unsupported-transaction` | The database has no such transaction option                        |
-| `leyyo.sql.wrong-class`             | The SQL connection of this name is of another class                |
+| Code                                | Message                                                                 |
+| ----------------------------------- | ----------------------------------------------------------------------- |
+| `leyyo.core.setup.attached`         | This SQL setup is already attached; create a new one                    |
+| `leyyo.sql.duplicate-name`          | A SQL connection of this name is already attached                       |
+| `leyyo.sql.eager-request`           | The connection opens a client per request and cannot open at start      |
+| `leyyo.sql.invalid-name`            | A SQL connection name is kebab-case                                     |
+| `leyyo.sql.missing-options`         | A SQL setup needs .configure(...) before .attach()                      |
+| `leyyo.sql.not-found`               | No SQL connection of this name                                          |
+| `leyyo.sql.not-open`                | The native client exists once the connection is open                    |
+| `leyyo.core.setup.repeated-option`  | .configure() can be called once on a SQL setup                          |
+| `leyyo.sql.savepoint-outside`       | A savepoint was asked for without an open transaction of the connection |
+| `leyyo.sql.transaction-ended`       | A statement ran after the transaction ended                             |
+| `leyyo.sql.transaction-refused`     | A method of propagation never ran inside a transaction                  |
+| `leyyo.sql.transaction-required`    | A method of propagation mandatory ran without a transaction             |
+| `leyyo.sql.transactional-not-async` | @Transactional is on a method that returns no promise                   |
+| `leyyo.sql.unsupported-scope`       | The driver does not run with this connection scope                      |
+| `leyyo.sql.unsupported-transaction` | The database has no such transaction option                             |
+| `leyyo.sql.wrong-class`             | The SQL connection of this name is of another class                     |
 
 ## Literals
 
-| Literal              | Values                                                                        |
-| -------------------- | ----------------------------------------------------------------------------- |
-| `SqlConnectionScope` | `process`, `request`                                                          |
-| `SqlIsolation`       | `read-uncommitted`, `read-committed`, `repeatable-read`, `serializable`       |
-| `SqlPropagation`     | `required`, `requires-new`, `supports`, `mandatory`, `never`, `not-supported` |
+| Literal              | Values                                                                                  |
+| -------------------- | --------------------------------------------------------------------------------------- |
+| `SqlConnectionScope` | `process`, `request`                                                                    |
+| `SqlIsolation`       | `read-uncommitted`, `read-committed`, `repeatable-read`, `serializable`                 |
+| `SqlPropagation`     | `required`, `requires-new`, `supports`, `mandatory`, `never`, `not-supported`, `nested` |
 
 <!-- lists:end -->

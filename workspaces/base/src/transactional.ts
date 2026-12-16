@@ -41,6 +41,8 @@ const transactionalDef = defineMethodInterceptor<TransactionalOptions | undefine
         return sqlTransactionScope.without(database, () => db.transaction(run, options));
       case 'supports':
         return run();
+      case 'nested':
+        return isOpen ? db.savepoint(run) : db.transaction(run, options);
       case 'not-supported':
         return sqlTransactionScope.without(database, run);
       case 'mandatory':
@@ -51,7 +53,8 @@ const transactionalDef = defineMethodInterceptor<TransactionalOptions | undefine
             `${where} needs an open transaction of ${database}`,
             {
               target: where,
-              database,
+              connection: database,
+              driver: db.tech,
               hint: "@Transactional({ propagation: 'mandatory' }) joins the caller’s transaction and opens none.",
               fix: `Call ${where} from a method with @Transactional, or give it propagation 'required'.`,
             },
@@ -63,7 +66,8 @@ const transactionalDef = defineMethodInterceptor<TransactionalOptions | undefine
             `${where} runs without a transaction of ${database}, and one is open`,
             {
               target: where,
-              database,
+              connection: database,
+              driver: db.tech,
               hint: "@Transactional({ propagation: 'never' }) refuses to run inside a transaction.",
               fix: `Call ${where} outside the transaction, or give it propagation 'not-supported'.`,
             },
@@ -84,7 +88,7 @@ const transactionalDef = defineMethodInterceptor<TransactionalOptions | undefine
  * @Transactional({ isolation: 'serializable' }) async transfer(from: string, to: string) { ... }
  * ```
  * @throws {DeveloperError} `leyyo.sql.transactional-not-async`, `leyyo.sql.transaction-required`,
- * `leyyo.sql.transaction-refused`, and those of `sqls.get`.
+ * `leyyo.sql.transaction-refused`, and those of `sqls.get` and `savepoint`.
  */
 export const Transactional = transactionalDef.factory((options?: TransactionalOptions) =>
   transactionalDef.decorate(options),

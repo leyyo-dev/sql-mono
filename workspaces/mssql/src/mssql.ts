@@ -494,6 +494,15 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
     };
   }
 
+  /** SQL Server's savepoints: `SAVE TRANSACTION`, rolled back by name, released with the transaction. */
+  protected override savepointSql(name: string): {
+    readonly save: string;
+    readonly release?: string;
+    readonly rollback: string;
+  } {
+    return { save: `SAVE TRANSACTION ${name}`, rollback: `ROLLBACK TRANSACTION ${name}` };
+  }
+
   protected errorClassOf(e: unknown): SqlErrorClass | undefined {
     const num = this.fieldOf(e, 'number');
     if (typeof num === 'number') {

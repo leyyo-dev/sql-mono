@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.34 (2026-12-17)
+
+Oracle: insertId from the one out bind of RETURNING ... INTO (sql-9)
+
 ## 2.0.33 (2026-12-16)
 
 Savepoints: db.savepoint(work) and @Transactional({ propagation: 'nested' }) (sql-11)

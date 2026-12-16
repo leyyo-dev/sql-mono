@@ -599,7 +599,29 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
     if (result.rows !== undefined) {
       return { rows: result.rows, affected: 0 };
     }
-    return { rows: [], affected: result.rowsAffected ?? 0 };
+    const insertId = this._insertIdOf(result.outBinds);
+    return {
+      rows: [],
+      affected: result.rowsAffected ?? 0,
+      ...(insertId === undefined ? {} : { insertId }),
+    };
+  }
+
+  /**
+   * The id of `INSERT ... RETURNING id INTO :id`: the one out bind of the statement (oracledb gives
+   * a DML's returned values as an array per bind), when it holds one number or string. Several out
+   * binds, several rows or another value give none.
+   */
+  private _insertIdOf(outBinds: unknown): number | string | undefined {
+    if (typeof outBinds !== 'object' || outBinds === null) {
+      return undefined;
+    }
+    const values = Object.values(outBinds);
+    if (values.length !== 1 || !Array.isArray(values[0]) || values[0].length !== 1) {
+      return undefined;
+    }
+    const [id] = values[0] as unknown[];
+    return typeof id === 'number' || typeof id === 'string' ? id : undefined;
   }
 
   /**

@@ -25,6 +25,7 @@ import {
 } from '@leyyo/sql';
 import { sqlSuite } from '@leyyo/sql-testing';
 import { SqlOracle, SqlOracleConfig, type SqlOracleOptions } from '@leyyo/sql-oracle';
+import { oracledb } from '@leyyo/sql-oracle/sdk';
 
 // Runs against a real server when SQL_ORACLE_HOST or SQL_ORACLE_CONNECT_STRING is set, with the
 // other SQL_ORACLE_* keys of its config: in thin mode, or in thick mode when SQL_ORACLE_LIB_DIR
@@ -63,6 +64,50 @@ describe.skipIf(!isSet)('Oracle server', () => {
       // Oracle 23ai names the columns (ly-oracle); an older one names only the constraint.
       fields: 'reported',
     },
+  });
+});
+
+describe.skipIf(!isSet)('Oracle ids', () => {
+  test('[sql-t410] an insert with RETURNING ... INTO tells the id of its one out bind; an update without one does not', async () => {
+    // The keys as the process got them: another load of the config would miss the password.
+    const database = SqlOracle.create('ids')
+      .configure({
+        ...(SERVER['connectString'] === undefined
+          ? {
+              host: SERVER['host'] ?? 'localhost',
+              ...(SERVER['port'] === undefined ? {} : { port: Number(SERVER['port']) }),
+              database: SERVER['database'] ?? '',
+            }
+          : { connectString: SERVER['connectString'] }),
+        user: SERVER['user'] ?? '',
+        password: SERVER['password'],
+      })
+      .attach();
+    await database.connect();
+    const table = `ids_${String(process.pid)}`;
+    try {
+      await database.execute(
+        `CREATE TABLE ${table} (id NUMBER GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name VARCHAR2(10))`,
+      );
+      const out = { dir: oracledb.BIND_OUT, type: oracledb.NUMBER };
+      const first = await database.execute(
+        `INSERT INTO ${table} (name) VALUES (:name) RETURNING id INTO :id`,
+        { name: 'a', id: out },
+      );
+      assert.equal(first.insertId, 1);
+      assert.equal(first.affected, 1);
+      const second = await database.execute(
+        `INSERT INTO ${table} (name) VALUES (:1) RETURNING id INTO :2`,
+        ['b', out],
+      );
+      assert.equal(second.insertId, 2);
+      const updated = await database.execute(`UPDATE ${table} SET name = 'c' WHERE id = 1`);
+      assert.equal('insertId' in updated, false);
+    } finally {
+      await database.execute(`DROP TABLE ${table} PURGE`).catch(() => undefined);
+      await database.close();
+      sqls.$testReset();
+    }
   });
 });
 

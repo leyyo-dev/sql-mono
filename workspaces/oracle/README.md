@@ -108,6 +108,17 @@ was set.
   rows as objects with the column names as Oracle returns them (upper case unless quoted).
   Transactions go through `native` (oracledb's `Pool`), and `main.mapError(e)` turns its errors
   into the error classes of `@leyyo/sql`; `RAISE_APPLICATION_ERROR` keeps its own message.
+- **Ids.** `insertId` of the result is the one out bind of `INSERT ... RETURNING id INTO :id`
+  (sql-t410), with the bind given as oracledb's own (`import { oracledb } from
+'@leyyo/sql-oracle/sdk'`):
+  ```ts
+  const out = { dir: oracledb.BIND_OUT, type: oracledb.NUMBER };
+  const { insertId } = await main.execute(
+    'INSERT INTO users (name) VALUES (:name) RETURNING id INTO :id',
+    { name: 'Ada', id: out },
+  );
+  ```
+  Several out binds, several rows or a statement without one give no `insertId`.
 - **Long texts.** A string param longer than 32767 bytes (the largest `VARCHAR2` bind) is bound as
   a `CLOB` (sql-t324): oracledb would bind it as a `LONG`, which only a `LONG` column takes
   (ORA-01461), so a JSON document or a text over 32 KiB could not be written (found by the record

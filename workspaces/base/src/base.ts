@@ -66,10 +66,11 @@ export interface SqlResult<R = Record<string, unknown>> {
   /** The rows inserted, updated or deleted; `0` for a select. */
   readonly affected: number;
   /**
-   * The id the database made for the inserted row, where the driver tells it without a
-   * `RETURNING`: MySQL's `insertId` (an `AUTO_INCREMENT` column) and SQLite's `lastInsertRowid`.
-   * PostgreSQL, SQL Server and SQLite give the id as a row instead (`RETURNING`,
-   * `OUTPUT INSERTED`); missing elsewhere and for a statement that inserted nothing.
+   * The id the database made for the inserted row, where the driver tells it: MySQL's `insertId`
+   * (an `AUTO_INCREMENT` column), SQLite's `lastInsertRowid`, and on Oracle the one out bind of
+   * `INSERT ... RETURNING id INTO :id`. PostgreSQL, SQL Server and SQLite give the id as a row
+   * instead (`RETURNING`, `OUTPUT INSERTED`); missing elsewhere and for a statement that inserted
+   * nothing.
    */
   readonly insertId?: number | bigint | string;
 }

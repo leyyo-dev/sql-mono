@@ -403,6 +403,40 @@ describe('error mapping', () => {
     );
     testMatch.same(closes, ['close', 'close']);
   });
+
+  test('[sql-t385] a statement, a commit and a rollback that succeeded stay done when their connection cannot be given back', async () => {
+    const db = SqlOracle.create().configure(SQL).attach();
+    const calls: string[] = [];
+    const connection = {
+      execute: () => {
+        calls.push('execute');
+        return Promise.resolve({ rows: [], rowsAffected: 1 });
+      },
+      commit: () => {
+        calls.push('commit');
+        return Promise.resolve();
+      },
+      rollback: () => {
+        calls.push('rollback');
+        return Promise.resolve();
+      },
+      close: () => {
+        calls.push('close');
+        return Promise.reject(
+          Object.assign(new Error('NJS-003: invalid connection'), { code: 'NJS-003' }),
+        );
+      },
+    };
+    const pool = { getConnection: () => Promise.resolve(connection) };
+    const internals = db as unknown as {
+      run(native: unknown, sql: string): Promise<{ affected?: number }>;
+      begin(native: unknown, options: object): Promise<SqlNativeTransaction>;
+    };
+    await internals.run.call(db, pool, 'UPDATE t SET a = 1');
+    await (await internals.begin.call(db, pool, {})).commit();
+    await (await internals.begin.call(db, pool, {})).rollback();
+    testMatch.same(calls, ['execute', 'close', 'commit', 'close', 'rollback', 'close']);
+  });
 });
 
 describe('timeouts', () => {

@@ -189,7 +189,10 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
         try {
           connection.close();
         } catch (e) {
-          log.warn('An opening MSSQL connection could not be canceled', e, { database: this.name });
+          log.warn('An opening MSSQL connection could not be canceled', e, {
+            connection: this.name,
+            driver: this.tech,
+          });
         }
       }
       pending.clear();
@@ -222,7 +225,7 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
       abort();
       await pool.close().catch(() => undefined);
       if (signal?.aborted) {
-        throw new SqlUnavailableError({ database: this.name, op: 'connect' });
+        throw new SqlUnavailableError({ connection: this.name, driver: this.tech, op: 'connect' });
       }
       throw e;
     } finally {
@@ -371,7 +374,7 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
     params?: SqlParams,
   ): AsyncGenerator<R> {
     const unavailable = (): SqlUnavailableError =>
-      new SqlUnavailableError({ database: this.name, op: 'stream' });
+      new SqlUnavailableError({ connection: this.name, driver: this.tech, op: 'stream' });
     const streams = this._streamShutdown.get(native);
     if (streams === undefined) {
       throw unavailable();
@@ -400,7 +403,10 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
       try {
         request.cancel();
       } catch (e) {
-        log.warn('An MSSQL stream request could not be canceled', e, { database: this.name });
+        log.warn('An MSSQL stream request could not be canceled', e, {
+          connection: this.name,
+          driver: this.tech,
+        });
       }
     };
     request.on('row', (row: R) => {
@@ -583,7 +589,8 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
     ];
     if (overridden.length > 0) {
       log.warn('Options of .native(...) are overridden by the options', {
-        database: this.name,
+        connection: this.name,
+        driver: this.tech,
         options: overridden,
       });
     }

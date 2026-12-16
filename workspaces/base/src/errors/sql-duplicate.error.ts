@@ -9,7 +9,7 @@ import { FQN } from '../namespace.ts';
  * of the field (`{ field: 'email' }`), which a front end shows under that field.
  */
 @ErrorDef(FQN, {
-  message: 'SQL database {{database}} rejected the statement: the key is taken ({{op}})',
+  message: 'SQL database {{connection}} rejected the statement: the key is taken ({{op}})',
 })
 export class SqlDuplicateError extends ConflictError {
   /** The table of the key, when the database tells it. */

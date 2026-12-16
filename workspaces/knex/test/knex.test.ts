@@ -306,7 +306,7 @@ describe('setup and the pool', () => {
     const one = SqlKnex.create('one').configure('sqlite', FILE).attach();
     const two = SqlKnex.create('two').configure('sqlite', FILE).attach();
     await new SqlKnexHost().resolve();
-    const broken = new SqlRaisedError({ database: 'knex-one', op: 'close' });
+    const broken = new SqlRaisedError({ connection: 'knex-one', op: 'close' });
     vi.spyOn(one, 'close').mockRejectedValue(broken);
     const warn = vi.fn();
     vi.spyOn(Logger.prototype as unknown as Record<'warn', unknown>, 'warn', 'get').mockReturnValue(

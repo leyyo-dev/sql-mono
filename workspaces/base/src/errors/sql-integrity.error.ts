@@ -6,6 +6,6 @@ import { FQN } from '../namespace.ts';
  * The `constraint` param names it when the library tells it.
  */
 @ErrorDef(FQN, {
-  message: 'SQL database {{database}} rejected the statement: a constraint failed ({{op}})',
+  message: 'SQL database {{connection}} rejected the statement: a constraint failed ({{op}})',
 })
 export class SqlIntegrityError extends UnprocessableContentError {}

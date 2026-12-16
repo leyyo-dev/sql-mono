@@ -202,7 +202,7 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
       discard();
       await pool.end().catch(() => undefined);
       if (signal?.aborted) {
-        throw new SqlUnavailableError({ database: this.name, op: 'connect' });
+        throw new SqlUnavailableError({ connection: this.name, driver: this.tech, op: 'connect' });
       }
       throw e;
     } finally {
@@ -238,7 +238,8 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
         'leyyo.sql.postgres.invalid-channel',
         `The channel ${channel} is not a plain lowercase identifier`,
         {
-          database: this.name,
+          connection: this.name,
+          driver: this.tech,
           channel,
           hint: 'LISTEN takes an identifier, not a parameter, so the channel goes into the statement as it is: lowercase letters, digits and _ (at most 63).',
           fix: "Name a plain channel: db.listen('orders_changed', (payload) => ...).",
@@ -261,7 +262,8 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
         onMessage(message.payload ?? '');
       } catch (e) {
         log.warn('A PostgreSQL notification handler failed', BaseError.cast(e), {
-          database: this.name,
+          connection: this.name,
+          driver: this.tech,
           channel,
         });
       }
@@ -286,7 +288,8 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
           'A PostgreSQL listener could not report its lost client',
           BaseError.cast(failure),
           {
-            database: this.name,
+            connection: this.name,
+            driver: this.tech,
             channel,
           },
         );
@@ -296,7 +299,7 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
       lose(e);
     };
     const onEnd = (): void => {
-      lose(new SqlUnavailableError({ database: this.name, op: 'listen' }));
+      lose(new SqlUnavailableError({ connection: this.name, driver: this.tech, op: 'listen' }));
     };
     const stop = async (): Promise<void> => {
       if (isOver) {
@@ -458,7 +461,7 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
    * failed and the work went on): nothing was written.
    */
   private _rolledBack(): SqlDatabaseError {
-    return new SqlDatabaseError({ database: this.name, op: 'commit' });
+    return new SqlDatabaseError({ connection: this.name, driver: this.tech, op: 'commit' });
   }
 
   /**
@@ -523,7 +526,8 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
         'leyyo.sql.postgres.named-params',
         'PostgreSQL takes positional parameters ($1, $2, ...) as an array',
         {
-          database: this.name,
+          connection: this.name,
+          driver: this.tech,
           hint: 'node-postgres binds only positional parameters ($1, $2, ...), given as an array in their order.',
           fix: "Write $1, $2, ... in the statement and pass an array: db.execute('SELECT * FROM users WHERE id = $1 AND status = $2', [id, status]).",
         },
@@ -707,7 +711,8 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
     );
     if (overridden.length > 0) {
       log.warn('Options of .native(...) are overridden by the options', {
-        database: this.name,
+        connection: this.name,
+        driver: this.tech,
         options: overridden,
       });
     }

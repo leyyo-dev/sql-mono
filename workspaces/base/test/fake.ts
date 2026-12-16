@@ -176,6 +176,11 @@ export class FakeDatabase extends SqlBase<FakeClient, SqlFileOptions> {
     });
   }
 
+  /** A fake error with the message `ambiguous` may have been done anyway. */
+  protected override isAmbiguous(e: unknown): boolean {
+    return isFakeLibraryError(e) && e.message === 'ambiguous';
+  }
+
   protected errorClassOf(e: unknown): SqlErrorClass | undefined {
     if (!isFakeLibraryError(e)) {
       return undefined;

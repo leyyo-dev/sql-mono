@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.28 (2026-12-16)
+
+Errors about a connection carry connection, driver and op (dsr.10.4); isAmbiguous on mapped errors; Oracle keeps a done statement when its close fails (sql-5)
+
 ## 2.0.27 (2026-12-16)
 
 Closing a Kysely instance on PostgreSQL rejects the checkouts still waiting and gives a late client back unused (sql-t390)

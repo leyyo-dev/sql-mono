@@ -1,14 +1,14 @@
 {
   "leyyo.sql.error": {
-    "SqlUnavailableError": "SQL database {{database}} is unavailable ({{op}})",
-    "SqlAuthenticationError": "SQL database {{database}} refused the credentials or a right ({{op}})",
-    "SqlTimeoutError": "SQL database {{database}} did not finish the statement in time ({{op}})",
-    "SqlDuplicateError": "SQL database {{database}} rejected the statement: the key is taken ({{op}})",
-    "SqlIntegrityError": "SQL database {{database}} rejected the statement: a constraint failed ({{op}})",
-    "SqlDeadlockError": "SQL database {{database}} stopped the statement for a deadlock ({{op}})",
-    "SqlRaisedError": "SQL database {{database}} raised an error ({{op}})",
-    "SqlQueryError": "SQL database {{database}} could not run the statement ({{op}})",
-    "SqlDatabaseError": "SQL database {{database}} failed ({{op}})"
+    "SqlUnavailableError": "SQL database {{connection}} is unavailable ({{op}})",
+    "SqlAuthenticationError": "SQL database {{connection}} refused the credentials or a right ({{op}})",
+    "SqlTimeoutError": "SQL database {{connection}} did not finish the statement in time ({{op}})",
+    "SqlDuplicateError": "SQL database {{connection}} rejected the statement: the key is taken ({{op}})",
+    "SqlIntegrityError": "SQL database {{connection}} rejected the statement: a constraint failed ({{op}})",
+    "SqlDeadlockError": "SQL database {{connection}} stopped the statement for a deadlock ({{op}})",
+    "SqlRaisedError": "SQL database {{connection}} raised an error ({{op}})",
+    "SqlQueryError": "SQL database {{connection}} could not run the statement ({{op}})",
+    "SqlDatabaseError": "SQL database {{connection}} failed ({{op}})"
   },
   "leyyo.sql.SqlConnectionScope": {
     "process": "One client for the process",

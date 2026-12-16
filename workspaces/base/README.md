@@ -457,18 +457,22 @@ driver's config (`SQL_{DRIVER}_EAGER`) and over `.configure(...)`.
 
 The error classes the package defines.
 
-| Error                    | Extends                     | Message                                                                        |
-| ------------------------ | --------------------------- | ------------------------------------------------------------------------------ |
-| `SqlAuthenticationError` | `BaseError`                 | SQL database {{database}} refused the credentials or a right ({{op}})          |
-| `SqlDatabaseError`       | `BaseError`                 | SQL database {{database}} failed ({{op}})                                      |
-| `SqlDeadlockError`       | `ConflictError`             | SQL database {{database}} stopped the statement for a deadlock ({{op}})        |
-| `SqlDuplicateError`      | `ConflictError`             | SQL database {{database}} rejected the statement: the key is taken ({{op}})    |
-| `SqlIntegrityError`      | `UnprocessableContentError` | SQL database {{database}} rejected the statement: a constraint failed ({{op}}) |
-| `SqlQueryError`          | `BaseError`                 | SQL database {{database}} could not run the statement ({{op}})                 |
-| `SqlQuotaError`          | `TooManyRequestsError`      | SQL database {{database}} refused the statement: a limit was reached ({{op}})  |
-| `SqlRaisedError`         | `BaseError`                 | SQL database {{database}} raised an error ({{op}})                             |
-| `SqlTimeoutError`        | `GatewayTimeoutError`       | SQL database {{database}} did not finish the statement in time ({{op}})        |
-| `SqlUnavailableError`    | `ServiceUnavailableError`   | SQL database {{database}} is unavailable ({{op}})                              |
+| Error                    | Extends                     | Message                                                                          |
+| ------------------------ | --------------------------- | -------------------------------------------------------------------------------- |
+| `SqlAuthenticationError` | `BaseError`                 | SQL database {{connection}} refused the credentials or a right ({{op}})          |
+| `SqlDatabaseError`       | `BaseError`                 | SQL database {{connection}} failed ({{op}})                                      |
+| `SqlDeadlockError`       | `ConflictError`             | SQL database {{connection}} stopped the statement for a deadlock ({{op}})        |
+| `SqlDuplicateError`      | `ConflictError`             | SQL database {{connection}} rejected the statement: the key is taken ({{op}})    |
+| `SqlIntegrityError`      | `UnprocessableContentError` | SQL database {{connection}} rejected the statement: a constraint failed ({{op}}) |
+| `SqlQueryError`          | `BaseError`                 | SQL database {{connection}} could not run the statement ({{op}})                 |
+| `SqlQuotaError`          | `TooManyRequestsError`      | SQL database {{connection}} refused the statement: a limit was reached ({{op}})  |
+| `SqlRaisedError`         | `BaseError`                 | SQL database {{connection}} raised an error ({{op}})                             |
+| `SqlTimeoutError`        | `GatewayTimeoutError`       | SQL database {{connection}} did not finish the statement in time ({{op}})        |
+| `SqlUnavailableError`    | `ServiceUnavailableError`   | SQL database {{connection}} is unavailable ({{op}})                              |
+
+Every mapped error carries `connection` (the connection's name), `driver` (`postgres`, `mysql`,
+...) and `op` in its params; `isAmbiguous: true` when the statement may have been done anyway
+(the connection broke while it ran, CockroachDB's `40003`), so a retry may write twice.
 
 ## Developer error codes
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.34 (2026-12-16)
+
+Errors about a connection carry connection, driver and op (dsr.10.4); isAmbiguous on mapped errors; Oracle keeps a done statement when its close fails (sql-5)
+
 ## 2.0.33 (2026-12-11)
 
 sql: postgres listen, abort of a shared first open passed to the drivers

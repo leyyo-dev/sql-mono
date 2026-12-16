@@ -160,7 +160,7 @@ describe('closing', () => {
         lines
           .filter((l) => l.message.startsWith('A SQL connection did not close in time'))
           .map((l) => l.fields),
-        [{ database: 'stuck', timeoutMs: 50 }],
+        [{ connection: 'stuck', driver: 'fake', timeoutMs: 50 }],
       );
     } finally {
       logger.$testReset();
@@ -182,7 +182,7 @@ describe('closing', () => {
       await host.close();
       const failed = lines.filter((l) => l.message === 'A SQL connection failed to close');
       assert.equal(failed.length, 1);
-      testMatch.like(failed[0]?.fields, { database: 'failing' });
+      testMatch.like(failed[0]?.fields, { connection: 'failing', driver: 'fake' });
     } finally {
       logger.$testReset();
     }
@@ -204,7 +204,7 @@ describe('closing', () => {
         lines
           .filter((l) => l.message.startsWith('A SQL connection did not close in time'))
           .map((l) => l.fields),
-        [{ database: 'stuck', timeoutMs: 50 }],
+        [{ connection: 'stuck', driver: 'fake', timeoutMs: 50 }],
       );
     } finally {
       logger.$testReset();

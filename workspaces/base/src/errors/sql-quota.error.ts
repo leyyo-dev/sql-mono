@@ -7,6 +7,6 @@ import { FQN } from '../namespace.ts';
  * help (429); the server is busy, not down, so the connection stays up.
  */
 @ErrorDef(FQN, {
-  message: 'SQL database {{database}} refused the statement: a limit was reached ({{op}})',
+  message: 'SQL database {{connection}} refused the statement: a limit was reached ({{op}})',
 })
 export class SqlQuotaError extends TooManyRequestsError {}

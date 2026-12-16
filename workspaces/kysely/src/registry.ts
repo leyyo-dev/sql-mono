@@ -67,7 +67,7 @@ function keptPostgresPool(database: SqlBase): PostgresPool {
   const pending = new Set<(error: unknown) => void>();
   let isEnded = false;
   const unavailable = (): SqlUnavailableError =>
-    new SqlUnavailableError({ database: database.name, op: 'acquire' });
+    new SqlUnavailableError({ connection: database.name, driver: database.tech, op: 'acquire' });
   return {
     connect: () => {
       if (isEnded) {
@@ -208,7 +208,13 @@ function keptMysqlPool(database: SqlBase): MysqlPool {
       };
       const cancel = (): void => {
         pending.delete(cancel);
-        fail(new SqlUnavailableError({ database: database.name, op: 'acquire' }));
+        fail(
+          new SqlUnavailableError({
+            connection: database.name,
+            driver: database.tech,
+            op: 'acquire',
+          }),
+        );
       };
       if (isEnded) {
         cancel();

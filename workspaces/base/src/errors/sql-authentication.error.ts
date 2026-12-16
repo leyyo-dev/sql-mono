@@ -6,6 +6,6 @@ import { FQN } from '../namespace.ts';
  * of the setup (500), not of the connection, so it never marks the connection down.
  */
 @ErrorDef(FQN, {
-  message: 'SQL database {{database}} refused the credentials or a right ({{op}})',
+  message: 'SQL database {{connection}} refused the credentials or a right ({{op}})',
 })
 export class SqlAuthenticationError extends BaseError {}

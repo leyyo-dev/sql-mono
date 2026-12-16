@@ -347,7 +347,8 @@ export abstract class SqlBase<
         'leyyo.sql.not-open',
         'The native client exists once the connection is open',
         {
-          database: this.name,
+          connection: this.name,
+          driver: this.tech,
           hint: 'The connection opens at bootstrap when it is eager (eager: true, SQL_<DRIVER>_EAGER, SQL_EAGER), else on its first statement, and closes at shutdown; before and after, there is no native client.',
           fix: `Read native after a statement of the connection, await sqls.get(${this.constructor.name}, '${this.name}').connect() before it, or open it at start with .configure({ eager: true }) (SQL_EAGER=true).\nIn a script without the lifecycle, call await connection.connect() first.`,
         },
@@ -458,7 +459,9 @@ export abstract class SqlBase<
   async close(): Promise<void> {
     if (this._connecting !== undefined) {
       if (this.canAbortOpen) {
-        this._openAbort?.abort(new SqlUnavailableError({ database: this.name, op: 'connect' }));
+        this._openAbort?.abort(
+          new SqlUnavailableError({ connection: this.name, driver: this.tech, op: 'connect' }),
+        );
       }
       // Its failure belongs to the caller of `connect`; there is nothing to close then.
       await this._connecting.catch(() => undefined);
@@ -514,7 +517,7 @@ export abstract class SqlBase<
     await this._openOnUse(connection);
     const native = this._native;
     if (native === undefined) {
-      throw new SqlUnavailableError({ database: this.name, op: 'stream' });
+      throw new SqlUnavailableError({ connection: this.name, driver: this.tech, op: 'stream' });
     }
     const idleMs = this.streamIdleTimeoutOf(this._options());
     yield* this._mapped(
@@ -587,7 +590,7 @@ export abstract class SqlBase<
           await ended;
           throw new SqlTimeoutError(
             `The reader of a stream of SQL database ${this.name} took no row for ${String(idleMs)} ms; the stream ended and gave its connection back`,
-            { database: this.name, op: 'stream', streamIdleTimeoutMs: idleMs },
+            { connection: this.name, driver: this.tech, op: 'stream', streamIdleTimeoutMs: idleMs },
           );
         }
       }
@@ -625,7 +628,12 @@ export abstract class SqlBase<
         reject(
           new SqlTimeoutError(
             `SQL database ${this.name} had no free connection for ${String(timeoutMs)} ms`,
-            { database: this.name, op: 'acquire', acquireTimeoutMs: timeoutMs },
+            {
+              connection: this.name,
+              driver: this.tech,
+              op: 'acquire',
+              acquireTimeoutMs: timeoutMs,
+            },
           ),
         );
       }, timeoutMs);
@@ -733,7 +741,11 @@ export abstract class SqlBase<
     await this._openOnUse(connection);
     const native = this._native;
     if (native === undefined) {
-      throw new SqlUnavailableError({ database: this.name, op: 'transaction' });
+      throw new SqlUnavailableError({
+        connection: this.name,
+        driver: this.tech,
+        op: 'transaction',
+      });
     }
     if (this.begin === undefined) {
       throw this.unsupported(
@@ -754,7 +766,8 @@ export abstract class SqlBase<
           'leyyo.sql.transaction-ended',
           `A statement ran after the transaction of ${this.name} ended`,
           {
-            database: this.name,
+            connection: this.name,
+            driver: this.tech,
             hint: 'A transaction ends when its work ends: it is committed or rolled back then, and runs nothing more.',
             fix: 'Await every tx.execute (and read every tx.stream) inside the work of transaction(...), and never keep tx for later.',
           },
@@ -828,7 +841,8 @@ export abstract class SqlBase<
         work();
       } catch (e) {
         log.warn('work after the commit of a transaction failed', BaseError.cast(e), {
-          database: this.name,
+          connection: this.name,
+          driver: this.tech,
         });
       }
     }
@@ -977,7 +991,7 @@ export abstract class SqlBase<
     try {
       const native = this._native;
       if (native === undefined) {
-        throw new SqlUnavailableError({ database: this.name, op: 'execute' });
+        throw new SqlUnavailableError({ connection: this.name, driver: this.tech, op: 'execute' });
       }
       const result = await this.run<R>(native, sql, params);
       connection?.report();
@@ -1000,10 +1014,12 @@ export abstract class SqlBase<
     const cls = this.errorClassOf(e) ?? SqlDatabaseError;
     const constraint = this.constraintOf(e);
     const params = {
-      database: this.name,
+      connection: this.name,
+      driver: this.tech,
       op,
       ...(constraint === undefined ? {} : { constraint }),
       ...(cls === SqlDuplicateError ? this._duplicateOf(e, constraint) : {}),
+      ...(this.isAmbiguous(e) ? { isAmbiguous: true } : {}),
     };
     const raised = cls === SqlRaisedError ? this.raisedMessageOf(e) : undefined;
     if (raised !== undefined && raised !== '') {
@@ -1011,6 +1027,20 @@ export abstract class SqlBase<
     }
     return cls.from(e, params);
   }
+
+  /**
+   * Whether an error of the library leaves it unknown if the statement was done: the connection
+   * broke while it ran, so a commit may have happened anyway. The mapped error then carries
+   * `isAmbiguous: true`, and a caller that retries it may write twice. By default an error whose
+   * `code` is one of `ambiguousCodes`; a driver whose database tells it otherwise overrides this.
+   */
+  protected isAmbiguous(e: unknown): boolean {
+    const code = this.fieldOf(e, 'code');
+    return typeof code === 'string' && this.ambiguousCodes.has(code);
+  }
+
+  /** The error codes of the database that leave a statement's result unknown; none by default. */
+  protected readonly ambiguousCodes: ReadonlySet<string> = new Set();
 
   /**
    * Whether an error of the library is a failed constraint: it maps to `SqlDuplicateError` or
@@ -1178,8 +1208,8 @@ export abstract class SqlBase<
       'leyyo.sql.unsupported-scope',
       `${driver} (${this.name}) does not run with the connection scope ${scope}`,
       {
-        database: this.name,
-        driver,
+        connection: this.name,
+        driver: this.tech,
         scope,
         scopes: [...this.connectionScopes],
         hint: 'A client per request is for runtimes that forbid reusing a socket across requests (Cloudflare Workers); the pooled drivers of Node.js open one client for the process.',
@@ -1219,8 +1249,8 @@ export abstract class SqlBase<
       'leyyo.sql.eager-request',
       `${driver} (${this.name}) opens a client per request and cannot open at start (${given})`,
       {
-        database: this.name,
-        driver,
+        connection: this.name,
+        driver: this.tech,
         given,
         hint: 'With connectionScope request the client opens for each request and closes after it; at start there is no request, so the connection cannot be eager.',
         fix: `Leave eager out of the options of the "${this.name}" connection (or set it false) and unset SQL_EAGER and SQL_<DRIVER>_EAGER, or use connectionScope process.`,
@@ -1278,8 +1308,8 @@ export abstract class SqlBase<
       'leyyo.sql.unsupported-transaction',
       `${this.tech} (${this.name}) has no ${what}`,
       {
-        database: this.name,
-        tech: this.tech,
+        connection: this.name,
+        driver: this.tech,
         hint: 'A transaction option the database has not would be ignored, so the transaction would not be what the code asks for.',
         fix: `Change the call so ${this.tech} can run it as asked: ${advice}`,
       },

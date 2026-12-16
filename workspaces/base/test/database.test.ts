@@ -158,7 +158,7 @@ describe('host', () => {
     db.failOpen = fakeLibraryError('other', 'refused');
     const error = await testTool.rejectionOf(new SqlHost().connect());
     assert.ok(error instanceof SqlDatabaseError);
-    testMatch.like(error.params, { database: 'broken', op: 'connect' });
+    testMatch.like(error.params, { connection: 'broken', driver: 'fake', op: 'connect' });
   });
 
   test('[sql-t52] a connection that fails to close is logged; the others still close', async () => {
@@ -166,7 +166,7 @@ describe('host', () => {
     const two = FakeDatabase.create('two').configure(FILE).attach();
     const host = new SqlHost();
     await host.connect();
-    const broken = new SqlDatabaseError({ database: 'one', op: 'close' });
+    const broken = new SqlDatabaseError({ connection: 'one', driver: 'fake', op: 'close' });
     vi.spyOn(one, 'close').mockRejectedValue(broken);
     const warn = vi.fn();
     vi.spyOn(Logger.prototype as unknown as Record<'warn', unknown>, 'warn', 'get').mockReturnValue(
@@ -185,7 +185,8 @@ describe('host', () => {
           'A SQL connection failed to close',
           broken,
           {
-            database: 'one',
+            connection: 'one',
+            driver: 'fake',
           },
         ],
       ]),
@@ -220,11 +221,21 @@ describe('execute and errors', () => {
     const error = await testTool.rejectionOf(db.execute('INSERT'));
     assert.ok(error instanceof SqlDuplicateError);
     testMatch.like(error.params, {
-      database: 'main',
+      connection: 'main',
+      driver: 'fake',
       op: 'execute',
       constraint: 'uq_name',
     });
     assert.ok(error.$causes.includes(original));
+  });
+
+  test('[sql-t386] an error the driver calls ambiguous carries isAmbiguous; the others do not', () => {
+    const db = FakeDatabase.create().configure(FILE).attach();
+    const ambiguous = db.mapError(fakeLibraryError('unavailable', 'ambiguous'), 'commit');
+    assert.ok(ambiguous instanceof SqlUnavailableError);
+    testMatch.like(ambiguous.params, { connection: 'main', op: 'commit', isAmbiguous: true });
+    const plain = db.mapError(fakeLibraryError('unavailable', 'refused'), 'connect');
+    assert.equal('isAmbiguous' in plain.params, false);
   });
 
   test('[sql-t56] a raised error keeps the message of the database', () => {
@@ -238,7 +249,7 @@ describe('execute and errors', () => {
   test('[sql-t57] an unknown error is SqlDatabaseError; an error of the platform stays', () => {
     const db = FakeDatabase.create().configure(FILE).attach();
     assert.ok(db.mapError(fakeLibraryError('other')) instanceof SqlDatabaseError);
-    const own = new SqlUnavailableError({ database: 'x', op: 'y' });
+    const own = new SqlUnavailableError({ connection: 'x', op: 'y' });
     assert.equal(db.mapError(own), own);
   });
 
@@ -518,8 +529,8 @@ describe('transactions, streams and batches', () => {
       testMatch.same(delays, [50, 100, 200, 400, 800, 1000, 1000]);
       const isRetryable = options.isRetryable;
       assert.ok(isRetryable !== undefined);
-      assert.equal(isRetryable(new SqlDeadlockError({ database: 'x', op: 'y' })), true);
-      assert.equal(isRetryable(new SqlDuplicateError({ database: 'x', op: 'y' })), false);
+      assert.equal(isRetryable(new SqlDeadlockError({ connection: 'x', op: 'y' })), true);
+      assert.equal(isRetryable(new SqlDuplicateError({ connection: 'x', op: 'y' })), false);
     } finally {
       run.mockRestore();
     }

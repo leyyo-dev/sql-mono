@@ -59,7 +59,8 @@ export class SqlHost {
       probe: () => connections.probe(database),
       // Another driver over this pool (a search engine, a vector store) may open it by itself.
       isOpen: () => database.isConnected,
-      unavailable: () => new SqlUnavailableError({ database: database.name, op: 'down' }),
+      unavailable: () =>
+        new SqlUnavailableError({ connection: database.name, driver: database.tech, op: 'down' }),
       direction: database.direction,
       isEager: database.$leyyo.isEager(),
     };
@@ -87,7 +88,10 @@ export class SqlHost {
     const results = await Promise.allSettled(list.map((d) => this._closeWithin(d, timeoutMs)));
     results.forEach((r, index) => {
       if (r.status === 'rejected') {
-        log.warn('A SQL connection failed to close', r.reason, { database: list[index]?.name });
+        log.warn('A SQL connection failed to close', r.reason, {
+          connection: list[index]?.name,
+          driver: list[index]?.tech,
+        });
       }
     });
   }
@@ -102,7 +106,7 @@ export class SqlHost {
       await closing;
       return;
     }
-    const fields = { database: database.name };
+    const fields = { connection: database.name, driver: database.tech };
     // Written by the timer.
     const wait = { isLate: false };
     let timer: NodeJS.Timeout | undefined;

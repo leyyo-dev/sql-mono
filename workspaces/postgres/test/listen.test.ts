@@ -133,7 +133,7 @@ describe.skipIf(!isSet)('listen on a PostgreSQL server', () => {
     await assert.rejects(
       db.transaction(async (tx) => {
         await tx.execute("SELECT pg_notify('leyyo_listen_test', 'rolled-back')");
-        throw new SqlUnavailableError({ database: 'test', op: 'test' });
+        throw new SqlUnavailableError({ connection: 'test', op: 'test' });
       }),
     );
     await db.transaction(async (tx) => {

@@ -31,10 +31,14 @@ interface ExternalPoolClient {
   destroy(callback?: () => void): Promise<void>;
 }
 
-function preserveExternalPoolOnDestroy(client: ExternalPoolClient, database: string): void {
+function preserveExternalPoolOnDestroy(
+  client: ExternalPoolClient,
+  connection: string,
+  driver: string,
+): void {
   const acquire = client.acquireConnection.bind(client);
   const unavailable = (): SqlUnavailableError =>
-    new SqlUnavailableError({ database, op: 'acquire' });
+    new SqlUnavailableError({ connection, driver, op: 'acquire' });
   let isDestroyed = false;
   const assertOpen = (): void => {
     if (isDestroyed) {
@@ -186,7 +190,11 @@ export class SqlKnex extends SqlLayerItemBase<SqlKnexTypeEntry, SqlKnexNative> {
         ...pool,
       });
       if (entry.isPooled) {
-        preserveExternalPoolOnDestroy(native.client as ExternalPoolClient, database.name);
+        preserveExternalPoolOnDestroy(
+          native.client as ExternalPoolClient,
+          database.name,
+          database.tech,
+        );
       }
       this._native = native;
     }

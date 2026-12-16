@@ -608,7 +608,7 @@ describe('statements past the timeout', () => {
       [
         'A timed-out statement could not be stopped on the server',
         refused,
-        { database: 'mysql-stuck', threadId: testMatch.anyOf(Number) },
+        { connection: 'mysql-stuck', driver: 'mysql', threadId: testMatch.anyOf(Number) },
       ],
     ]);
     assert.equal(killers[0]?.isDestroyed, true);

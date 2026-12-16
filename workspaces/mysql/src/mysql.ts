@@ -189,7 +189,9 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
       }
     };
     const onAbort = (): void => {
-      canceled.reject(new SqlUnavailableError({ database: this.name, op: 'connect' }));
+      canceled.reject(
+        new SqlUnavailableError({ connection: this.name, driver: this.tech, op: 'connect' }),
+      );
       discard();
     };
     signal?.addEventListener('abort', onAbort, { once: true });
@@ -333,7 +335,9 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
       const rows = core.query({ sql }, params as unknown[] | undefined).stream();
       if (this._timeoutMs !== undefined) {
         timer = setTimeout(() => {
-          rows.destroy(new SqlTimeoutError({ database: this.name, op: 'stream' }));
+          rows.destroy(
+            new SqlTimeoutError({ connection: this.name, driver: this.tech, op: 'stream' }),
+          );
           // The connection ends in `finally`; the statement would keep running on the server.
           void this.killQuery(connection.threadId);
         }, this._timeoutMs);
@@ -433,7 +437,8 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
     } catch (e) {
       if (this.fieldOf(e, 'errno') !== NO_SUCH_THREAD) {
         log.warn('A timed-out statement could not be stopped on the server', e, {
-          database: this.name,
+          connection: this.name,
+          driver: this.tech,
           threadId,
         });
       }
@@ -507,7 +512,8 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
     const overridden = Object.keys(leyyo).filter((k) => own[k as keyof PoolOptions] !== undefined);
     if (overridden.length > 0) {
       log.warn('Options of .native(...) are overridden by the options', {
-        database: this.name,
+        connection: this.name,
+        driver: this.tech,
         options: overridden,
       });
     }

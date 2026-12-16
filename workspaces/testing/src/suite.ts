@@ -154,7 +154,7 @@ export function sqlSuite(_file: number, target: SqlSuiteTarget): void {
         (e: unknown) => e,
       );
       assert.ok(error instanceof SqlQueryError);
-      testMatch.like(error.params, { database: db.name, op: 'execute' });
+      testMatch.like(error.params, { connection: db.name, driver: db.tech, op: 'execute' });
     });
 
     test(`[sql-t31] a NULL into a NOT NULL column is SqlIntegrityError (422), not a duplicate`, async () => {

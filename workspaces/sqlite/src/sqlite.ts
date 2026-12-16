@@ -99,7 +99,8 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
     this._library = library ?? {};
     if (this._library.readOnly !== undefined) {
       log.warn('readOnly of .native(...) is overridden by isReadOnly', {
-        database: this.name,
+        connection: this.name,
+        driver: this.tech,
       });
     }
   }
@@ -304,14 +305,15 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
         'leyyo.sql.sqlite.statement-in-transaction',
         `A statement of ${this.name} ran on the connection inside its own transaction`,
         {
-          database: this.name,
+          connection: this.name,
+          driver: this.tech,
           hint: 'A SQLite transaction holds the connection until its work ends; a statement that leaves it inside the work (requires-new, not-supported) would wait for it forever.',
           fix: 'Let the statement join the transaction (propagation required or supports), or run it after the transaction ended.',
         },
       );
     }
     const unavailable = (): SqlUnavailableError =>
-      new SqlUnavailableError({ database: this.name, op: 'acquire' });
+      new SqlUnavailableError({ connection: this.name, driver: this.tech, op: 'acquire' });
     const acquisitions = this._acquisitions.get(native);
     if (acquisitions === undefined) {
       throw unavailable();
@@ -335,7 +337,12 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
           reject(
             new SqlTimeoutError(
               `SQL database ${this.name} was held by another statement, transaction, stream or lease for ${String(timeoutMs)} ms`,
-              { database: this.name, op: 'acquire', acquireTimeoutMs: timeoutMs },
+              {
+                connection: this.name,
+                driver: this.tech,
+                op: 'acquire',
+                acquireTimeoutMs: timeoutMs,
+              },
             ),
           );
         }, timeoutMs);

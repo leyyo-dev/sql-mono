@@ -351,7 +351,7 @@ export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
   private async _lock(executor: SqlExecutor): Promise<void> {
     const answer = await executor.execute(this._dialect.lock);
     if (this._dialect.isLocked !== undefined && !this._dialect.isLocked(answer.rows[0])) {
-      throw new SqlTimeoutError({ database: this.name, op: 'migrate-lock' });
+      throw new SqlTimeoutError({ connection: this.name, driver: this.tech, op: 'migrate-lock' });
     }
   }
 

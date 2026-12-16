@@ -245,8 +245,11 @@ Each driver has a mapper from its library's errors to these classes; the origina
 | `SqlQueryError`          | `BaseError`                 | the statement is wrong: syntax, unknown table or column, wrong types                                                                                                                                                  |
 | `SqlDatabaseError`       | `BaseError`                 | any other failure of the database or its library                                                                                                                                                                      |
 
-- Params: `database` (the connection name), `op` (`execute`, `connect`, `close` or what the caller
-  gives `mapError`), and for constraints `constraint` when the library tells it. Never the SQL
+- Params (dsr.10.4): `connection` (the connection name), `driver` (the driver's technology:
+  `postgres`, `mysql`, ...), `op` (`execute`, `connect`, `close` or what the caller
+  gives `mapError`), for constraints `constraint` when the library tells it, and
+  `isAmbiguous: true` when the statement may have been done anyway (`isAmbiguous(e)` of a driver:
+  the connection broke while it ran), so a caller that retries knows it may write twice. Never the SQL
   parameters' values.
 - Mistakes in the setup (a missing option, a name used twice, `native` before the open) are
   `DeveloperError`s with `leyyo.sql.*` keys, not these classes.

@@ -165,7 +165,7 @@ describe('SQLite', () => {
     const two = SqlKysely.create('two').configure('sqlite', { file: ':memory:' }).attach();
     const host = new SqlKyselyHost();
     await host.resolve();
-    const broken = new SqlRaisedError({ database: 'kysely-one', op: 'close' });
+    const broken = new SqlRaisedError({ connection: 'kysely-one', op: 'close' });
     vi.spyOn(one, 'close').mockRejectedValue(broken);
     const warn = vi.fn();
     vi.spyOn(Logger.prototype as unknown as Record<'warn', unknown>, 'warn', 'get').mockReturnValue(

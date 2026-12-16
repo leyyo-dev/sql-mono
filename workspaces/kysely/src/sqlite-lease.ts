@@ -104,7 +104,11 @@ class SqliteLeaseDriver extends SqliteDriver {
 
   private _assertAvailable(): void {
     if (this._isDestroyed) {
-      throw new SqlUnavailableError({ database: this._database.name, op: 'acquire' });
+      throw new SqlUnavailableError({
+        connection: this._database.name,
+        driver: this._database.tech,
+        op: 'acquire',
+      });
     }
   }
 }

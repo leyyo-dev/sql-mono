@@ -300,7 +300,9 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
     );
     const onAbort = (): void => {
       void this._afterAbort(options, released.promise).then(() => {
-        canceled.reject(new SqlUnavailableError({ database: this.name, op: 'connect' }));
+        canceled.reject(
+          new SqlUnavailableError({ connection: this.name, driver: this.tech, op: 'connect' }),
+        );
       });
     };
     signal.addEventListener('abort', onAbort, { once: true });
@@ -322,7 +324,8 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
     const timeoutMs = given > 0 ? given : SQL_TIMEOUT_DEFAULTS.connectMs;
     if (!(await this.settlesWithin(released, timeoutMs))) {
       log.warn('The Oracle pool being opened did not close in time; it closes when it settles', {
-        database: this.name,
+        connection: this.name,
+        driver: this.tech,
         timeoutMs,
       });
     }
@@ -353,7 +356,10 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
       closingPool ??= pool
         .close(0)
         .catch((e: unknown) => {
-          log.warn('An opening Oracle pool could not be closed', e, { database: this.name });
+          log.warn('An opening Oracle pool could not be closed', e, {
+            connection: this.name,
+            driver: this.tech,
+          });
         })
         .finally(() => {
           released?.resolve(undefined);
@@ -412,8 +418,24 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
       await connection.close().catch(() => undefined);
       throw e;
     }
-    await connection.close();
+    await this._release(connection, 'run');
     return result;
+  }
+
+  /**
+   * Gives a connection back after its work succeeded. The work stays done: a failed close is
+   * logged, never reported as a failed statement or commit.
+   */
+  private async _release(connection: Connection, op: string): Promise<void> {
+    try {
+      await connection.close();
+    } catch (e) {
+      log.warn('An Oracle connection could not be given back', e, {
+        connection: this.name,
+        driver: this.tech,
+        op,
+      });
+    }
   }
 
   /**
@@ -455,7 +477,7 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
         ).rowsAffected ?? 0,
       commit: async () => {
         await connection.commit();
-        await connection.close();
+        await this._release(connection, 'commit');
       },
       rollback: async () => {
         try {
@@ -465,7 +487,7 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
           await connection.close({ drop: true }).catch(() => undefined);
           throw e;
         }
-        await connection.close();
+        await this._release(connection, 'rollback');
       },
     };
   }
@@ -495,7 +517,8 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
         // The session holds a call the server does not answer: drop it, without waiting longer.
         const dropping = connection.close({ drop: true }).catch((e: unknown) => {
           log.warn('A stalled Oracle stream connection could not be dropped', e, {
-            database: this.name,
+            connection: this.name,
+            driver: this.tech,
           });
         });
         await this.settlesWithin(dropping, STREAM_END_MS);
@@ -692,7 +715,8 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
     );
     if (overridden.length > 0) {
       log.warn('Options of .native(...) are overridden by the options', {
-        database: this.name,
+        connection: this.name,
+        driver: this.tech,
         options: overridden,
       });
     }
@@ -709,7 +733,8 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
         'leyyo.sql.oracle.missing-connect',
         'An Oracle connection needs host and database, or connectString',
         {
-          database: this.name,
+          connection: this.name,
+          driver: this.tech,
           hint: 'oracledb needs a connect string; it is built from host and database (the service), unless connectString is given.',
           fix: 'Set SQL_ORACLE_HOST and SQL_ORACLE_DATABASE (SQL_ORACLE_{NAME}_HOST, _DATABASE for a named connection), or .configure({ host, database, user, ... }).\nFor a TNS alias or a full descriptor set connectString (SQL_ORACLE_CONNECT_STRING) instead.',
         },

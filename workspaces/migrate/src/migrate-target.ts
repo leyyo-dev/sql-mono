@@ -1,5 +1,6 @@
 import { DeveloperError } from '@leyyo/core';
 import {
+  SqlDeadlockError,
   SqlTimeoutError,
   type SqlBase,
   type SqlExecutor,
@@ -15,6 +16,7 @@ import {
   type MigrateStep,
   type MigrateTarget,
 } from '@leyyo/migrate';
+import { retryTool } from '@leyyo/util-retry';
 
 /** The history table on every connection. */
 const TABLE = 'leyyo_migrations';
@@ -61,6 +63,8 @@ interface SqlMigrateDialect {
   readonly isLockStore?: boolean;
 }
 
+/** The tries again of the history's create after it conflicted with a schema change at the same time. */
+const CREATE_RETRIES = 4;
 const COLUMNS = 'kind, version, name, checksum, applied_at, duration_ms';
 const SAVEPOINT = {
   save: 'SAVEPOINT leyyo_step',
@@ -351,17 +355,25 @@ export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
     }
     const exists = async (): Promise<boolean> =>
       Number(lowered((await this._db.execute(historyCount)).rows[0] ?? {})['n']) > 0;
-    if (await exists()) {
-      return;
-    }
-    try {
-      await this._db.execute(history);
-    } catch (e) {
-      // Another process created it between the count and the create.
-      if (!(await exists())) {
-        throw e;
-      }
-    }
+    // Firebird answers a schema change made at the same time by another transaction (the other
+    // run's create, not committed yet, or other DDL) with an update conflict instead of waiting:
+    // the create is tried again after a short wait.
+    await retryTool.run(
+      async () => {
+        if (await exists()) {
+          return;
+        }
+        try {
+          await this._db.execute(history);
+        } catch (e) {
+          // Another process created it between the count and the create.
+          if (!(await exists())) {
+            throw e;
+          }
+        }
+      },
+      { times: CREATE_RETRIES, isRetryable: (e) => e instanceof SqlDeadlockError },
+    );
   }
 
   /** Takes the lock on `executor`. */

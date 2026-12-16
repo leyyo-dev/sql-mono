@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.24 (2026-12-17)
+
+Migrate: the history's create retries a metadata conflict through retryTool (defensive; the conflict was not reproduced)
+
 ## 2.0.23 (2026-12-16)
 
 Migrate: Firebird, its lock a history row never committed (sql-387)

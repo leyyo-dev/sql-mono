@@ -12,7 +12,8 @@ The developer tools (version, commit, publish, banner) come from the global leyy
 - `@leyyo/core` comes from the registry (leyyo/common-mono publishes it). It is a peer dependency
   of every package, and a dev dependency for its own tests.
 - `@leyyo/util-retry` is a peer dependency of `@leyyo/sql`: the runs of a transaction after a
-  conflict wait through its `retryTool` (`prd.5.4`), never a retry of its own.
+  conflict wait through its `retryTool` (`prd.5.4`), never a retry of its own; so does the
+  history's create of `@leyyo/sql-migrate` after a conflict, its peer too.
 - `@leyyo/sql` is a peer dependency of every driver, linked with `"*"` as a dev dependency.
 - The library of a driver is installed by that driver only. A driver loads it with
   `await import(...)` when the connection opens (types with `import type`), so importing the

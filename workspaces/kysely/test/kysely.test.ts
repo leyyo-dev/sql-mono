@@ -25,6 +25,8 @@ import {
 import { SqlMysql } from '@leyyo/sql-mysql';
 import { mysql } from '@leyyo/sql-mysql/sdk';
 import { SqlPostgres } from '@leyyo/sql-postgres';
+import { pg } from '@leyyo/sql-postgres/sdk';
+import type { PostgresPool, PostgresPoolClient } from 'kysely';
 import { SqlSqlite } from '@leyyo/sql-sqlite';
 
 /** The tables of the tests. */
@@ -359,6 +361,57 @@ const server = (prefix: string) => ({
   database: env[`${prefix}_DATABASE`] ?? '',
   user: env[`${prefix}_USER`] ?? '',
   password: env[`${prefix}_PASSWORD`],
+});
+
+test('[sql-t390] Kysely close rejects pending PostgreSQL work and returns its late checkout unused', async () => {
+  const started = Promise.withResolvers<undefined>();
+  const gate = Promise.withResolvers<PostgresPoolClient>();
+  const query = vi.fn(() => Promise.resolve({ rows: [], command: 'SELECT', rowCount: 0 }));
+  const release = vi.fn();
+  // The overloads of pg's query take no mock; the test only counts its calls.
+  const client = { query, release } as unknown as PostgresPoolClient;
+  const poolApi: Pick<PostgresPool, 'connect'> = pg.Pool.prototype;
+  const connect = vi
+    .spyOn(poolApi, 'connect')
+    .mockResolvedValueOnce(client)
+    .mockImplementation(() => {
+      started.resolve(undefined);
+      return gate.promise;
+    });
+  const options = { host: '127.0.0.1', database: 'x', user: 'x' };
+  const database = SqlPostgres.create().configure(options).attach();
+  let pending: Promise<unknown> | undefined;
+  try {
+    await database.connect();
+    const item = SqlKysely.create().configure('postgres', options).attach() as SqlKysely<Database>;
+    await new SqlKyselyHost().resolve();
+    query.mockClear();
+    release.mockClear();
+    pending = testTool.rejectionOf(item.native.selectFrom('kysely_note').selectAll().execute());
+    await started.promise;
+    await item.close();
+    let outcome: unknown;
+    void pending.then((error) => {
+      outcome = error;
+    });
+    await vi.waitFor(
+      () => {
+        assert.ok(outcome instanceof SqlUnavailableError);
+      },
+      { timeout: 500 },
+    );
+    gate.resolve(client);
+    await vi.waitFor(() => {
+      assert.deepEqual(release.mock.calls, [[]]);
+    });
+    assert.equal(query.mock.calls.length, 0);
+    assert.equal(database.isConnected, true);
+  } finally {
+    gate.resolve(client);
+    await pending;
+    await database.close();
+    connect.mockRestore();
+  }
 });
 
 describe.skipIf(env['SQL_POSTGRES_HOST'] === undefined)('PostgreSQL server', () => {

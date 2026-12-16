@@ -57,11 +57,50 @@ export const sqlKyselyTypes: SqlKyselyTypeRegistry = new SqlLayerTypeRegistry<Sq
   KYSELY_SPEC,
 );
 
-/** A `pg` pool Kysely may use but never end. */
-function keptPostgresPool(pool: PostgresPool): PostgresPool {
+/**
+ * A `pg` pool Kysely may use but never end. Ending it rejects the checkouts still waiting for a
+ * client with `SqlUnavailableError` (`op: 'acquire'`), and a client that comes after that is given
+ * back to the pool unused.
+ */
+function keptPostgresPool(database: SqlBase): PostgresPool {
+  const pool = database.native as PostgresPool;
+  const pending = new Set<(error: unknown) => void>();
+  let isEnded = false;
+  const unavailable = (): SqlUnavailableError =>
+    new SqlUnavailableError({ database: database.name, op: 'acquire' });
   return {
-    connect: () => pool.connect(),
-    end: () => Promise.resolve(),
+    connect: () => {
+      if (isEnded) {
+        return Promise.reject(unavailable());
+      }
+      const { promise, resolve, reject } =
+        Promise.withResolvers<Awaited<ReturnType<PostgresPool['connect']>>>();
+      pending.add(reject);
+      pool.connect().then(
+        (client) => {
+          if (pending.delete(reject)) {
+            resolve(client);
+          } else {
+            client.release();
+          }
+        },
+        (e: unknown) => {
+          if (pending.delete(reject)) {
+            reject(e);
+          }
+        },
+      );
+      return promise;
+    },
+    end: () => {
+      isEnded = true;
+      const error = unavailable();
+      for (const reject of pending) {
+        reject(error);
+      }
+      pending.clear();
+      return Promise.resolve();
+    },
     options: pool.options,
   };
 }
@@ -219,8 +258,7 @@ sqlKyselyTypes.register('postgres', {
   config: 'leyyo.sql.postgres.SqlPostgresConfig',
   packageName: '@leyyo/sql-postgres',
   load: async () => (await import('@leyyo/sql-postgres')).SqlPostgres,
-  dialectOf: (database) =>
-    new PostgresDialect({ pool: keptPostgresPool(database.native as PostgresPool) }),
+  dialectOf: (database) => new PostgresDialect({ pool: keptPostgresPool(database) }),
 });
 sqlKyselyTypes.register('mysql', {
   config: 'leyyo.sql.mysql.SqlMysqlConfig',

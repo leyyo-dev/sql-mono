@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.48 (2026-12-18)
+
+Move the pool onto core's dataSourcePools (common-1980)
+
 ## 2.0.47 (2026-12-17)
 
 Oracle: insertId from the one out bind of RETURNING ... INTO (sql-9)

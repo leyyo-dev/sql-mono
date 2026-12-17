@@ -1,5 +1,13 @@
 import { isDeepStrictEqual } from 'node:util';
-import { attachGuard, connections, DeveloperError, logger, setupChecks } from '@leyyo/core';
+import {
+  attachGuard,
+  connections,
+  dataSourcePools,
+  DeveloperError,
+  logger,
+  setupChecks,
+  type DataSourcePool,
+} from '@leyyo/core';
 import type { SqlBase } from './base.ts';
 import { sqls } from './pool.ts';
 import { sqlBuildScope } from './setup.ts';
@@ -252,14 +260,20 @@ export interface SqlLayerPoolLeyyo<T extends SqlLayerItem> {
  * extends it with its item type and its spec.
  */
 export class SqlLayerPool<T extends SqlLayerItem> {
-  private readonly _items = new Map<string, T>();
   private _view: SqlLayerPoolLeyyo<T> | undefined;
-  private readonly _pending = new Set<object>();
   private readonly _spec: SqlLayerSpec;
+  /** The items by name: the data-source pool of `@leyyo/core`, with the layer's errors. */
+  private readonly _pool: DataSourcePool<T>;
 
   /** Takes the spec of the layer: its names and errors. */
   constructor(spec: SqlLayerSpec) {
     this._spec = spec;
+    this._pool = dataSourcePools.create<T>({
+      errors: {
+        notFound: (name, known) => spec.errors.notFound(name, known),
+        duplicateName: (item) => spec.errors.duplicateName(item.name),
+      },
+    });
   }
 
   /**
@@ -267,27 +281,22 @@ export class SqlLayerPool<T extends SqlLayerItem> {
    * @throws {DeveloperError} the layer's `not-found` error when there is none.
    */
   get(name = DEFAULT_NAME): T {
-    const found = this._items.get(name);
-    if (found === undefined) {
-      throw this._spec.errors.notFound(name, [...this._items.keys()]);
-    }
-    return found;
+    return this._pool.get(name);
   }
 
   /** The item of the name, or `undefined`. */
   find(name = DEFAULT_NAME): T | undefined {
-    return this._items.get(name);
+    return this._pool.find(name);
   }
 
   /** Every item, in the order they were attached. */
   list(): T[] {
-    return [...this._items.values()];
+    return this._pool.list();
   }
 
   /** Only for tests: forgets every item and setup. */
   $testReset(): void {
-    this._items.clear();
-    this._pending.clear();
+    this._pool.$testReset();
   }
 
   /**
@@ -297,32 +306,15 @@ export class SqlLayerPool<T extends SqlLayerItem> {
   get $leyyo(): SqlLayerPoolLeyyo<T> {
     this._view ??= {
       track: (setup) => {
-        this._track(setup);
+        this._pool.$leyyo.track(setup);
       },
       add: (setup, item) => {
-        this._add(setup, item);
+        this._pool.$leyyo.add(setup, item);
       },
       verify: () => this._verify(),
       close: () => this._close(),
     };
     return this._view;
-  }
-
-  /** Remembers a setup until it is attached. */
-  private _track(setup: object): void {
-    this._pending.add(setup);
-  }
-
-  /**
-   * Adds an attached item.
-   * @throws {DeveloperError} the layer's `duplicate-name` error.
-   */
-  private _add(setup: object, item: T): void {
-    this._pending.delete(setup);
-    if (this._items.has(item.name)) {
-      throw this._spec.errors.duplicateName(item.name);
-    }
-    this._items.set(item.name, item);
   }
 
   /**
@@ -331,10 +323,8 @@ export class SqlLayerPool<T extends SqlLayerItem> {
    * @throws {DeveloperError} the errors of `attach()` and of the items' `resolve`.
    */
   private async _verify(): Promise<void> {
-    for (const setup of [...this._pending]) {
-      (setup as { attach(): unknown }).attach();
-    }
-    await Promise.all([...this._items.values()].map((i) => i.resolve()));
+    this._pool.$leyyo.verify();
+    await Promise.all(this._pool.list().map((i) => i.resolve()));
   }
 
   /**
@@ -343,7 +333,7 @@ export class SqlLayerPool<T extends SqlLayerItem> {
    */
   private async _close(): Promise<void> {
     const label = this._spec.label;
-    const list = [...this._items.values()];
+    const list = this._pool.$leyyo.attached();
     const results = await Promise.allSettled(list.map((i) => i.close()));
     results.forEach((r, index) => {
       if (r.status === 'rejected') {

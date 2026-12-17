@@ -362,12 +362,21 @@ describe('attach() is optional', () => {
   test('[sql-t65] configure(...) alone is attached when the host starts, in creation order', async () => {
     FakeDatabase.configure(FILE);
     FakeDatabase.named('reports').configure(FILE);
-    assert.equal(sqls.find(), undefined);
     await new SqlHost().connect();
     testMatch.same(
       sqls.list().map((d) => d.name),
       ['main', 'reports'],
     );
+  });
+
+  test('[sql-t412] a read of the pool attaches the setups left without attach(), without the host', () => {
+    FakeDatabase.configure(FILE);
+    FakeDatabase.named('reports').configure(FILE);
+    testMatch.same(
+      sqls.list().map((d) => d.name),
+      ['main', 'reports'],
+    );
+    assert.equal(sqls.get('reports').name, 'reports');
   });
 
   test('[sql-t66] attach() builds the connection on its line and returns it', () => {

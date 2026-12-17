@@ -363,7 +363,7 @@ const server = (prefix: string) => ({
   password: env[`${prefix}_PASSWORD`],
 });
 
-test('[sql-t390] Kysely close rejects pending PostgreSQL work and returns its late checkout unused', async () => {
+test('[sql-t411] Kysely close rejects pending PostgreSQL work and returns its late checkout unused', async () => {
   const started = Promise.withResolvers<undefined>();
   const gate = Promise.withResolvers<PostgresPoolClient>();
   const query = vi.fn(() => Promise.resolve({ rows: [], command: 'SELECT', rowCount: 0 }));

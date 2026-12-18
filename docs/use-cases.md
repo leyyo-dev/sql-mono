@@ -167,6 +167,11 @@ SqlKysely.configure('postgres'); // `main`, reads SQL_POSTGRES_*
 
 **sql-u16**
 
+**sql-e413** sql-t123 — knex `.stream()` without options on Oracle: oracledb 6 refuses
+`undefined` options, and knex swallowed that error after taking the connection, so the stream
+never ended and kept its connection; `@leyyo/sql-knex` passes `{}` and asks for rows as objects,
+as its queries give them.
+
 ## Transactions on service methods: `@Transactional` (2026-11-18)
 
 **Situation.** A transfer debits one account and credits another; both must commit or neither.

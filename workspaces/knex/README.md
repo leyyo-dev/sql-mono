@@ -84,7 +84,9 @@ class UserService {
   holds it like the connection's own transactions do (`SqlSqlite.lease()`), so the connection's
   statements wait for a knex transaction and never run inside it (sql-t125); `useNullAsDefault` is on.
   Streams on PostgreSQL need `pg-query-stream`, which knex loads and this package does not
-  install.
+  install. On Oracle a `.stream()` without options gets `{}` and gives its rows as objects, as
+  queries do: oracledb 6 refuses `undefined` options, and knex never ended such a stream nor gave
+  its connection back (sql-t123).
 - `execute(query)` runs a query, a raw statement or a schema change through the connection's
   `execute`, with the error classes of `@leyyo/sql`; on MSSQL the affected rows of an update or a
   delete come from the `select @@rowcount` knex adds. Errors of `await kx.native(...)` are the

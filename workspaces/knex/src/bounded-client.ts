@@ -30,6 +30,12 @@ interface KnexClient {
   acquireConnection(): Promise<object>;
   releaseConnection(connection: object): Promise<void>;
   _query(connection: object, obj: KnexQueryObject): Promise<KnexQueryObject>;
+  _stream(
+    connection: object,
+    obj: KnexQueryObject,
+    stream: object,
+    options: unknown,
+  ): Promise<void>;
 }
 
 /** A client class of knex's dialects. */
@@ -125,6 +131,28 @@ function oracleClientOf(database: SqlBase): typeof Knex.Client {
         (connection as KnexOracleConnection).callTimeout = statementMs;
       }
       return connection;
+    }
+
+    /**
+     * Streams with options always, rows as objects as its queries give them: knex passes
+     * `undefined` for a `.stream()` without options, which oracledb 6 refuses at once (`NJS-005`,
+     * `queryStream` asserts an object). Knex throws that in its promise after the connection was
+     * acquired and never emits it on the stream, so the stream never ended and kept its
+     * connection (sql-313, `[sql-t123]`). Its queries ask for objects (`OUT_FORMAT_OBJECT`), its
+     * streams did not; `outFormat` of the stream's options still wins.
+     */
+    override _stream(
+      connection: object,
+      obj: KnexQueryObject,
+      stream: object,
+      options: unknown,
+    ): Promise<void> {
+      const { driver } = this as unknown as { driver: { OUT_FORMAT_OBJECT: number } };
+      const given = typeof options === 'object' && options !== null ? options : {};
+      return super._stream(connection, obj, stream, {
+        outFormat: driver.OUT_FORMAT_OBJECT,
+        ...given,
+      });
     }
   }
   return SqlKnexOracleClient as unknown as typeof Knex.Client;

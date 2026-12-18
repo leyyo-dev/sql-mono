@@ -201,15 +201,16 @@ whose steps are SQL files only imports it for that, in `src/main.ts`:
 import '@leyyo/sql-migrate';
 ```
 
-| How                       | What                                                                       |
-| ------------------------- | -------------------------------------------------------------------------- |
-| `leyyo run sql.migrate`   | the migrations of every attached connection that has some                  |
-| `leyyo run sql.seed`      | the seeds of `DEPLOY_ENV` of every attached connection that has some       |
-| `... --postgres`          | only the PostgreSQL connection `main`                                      |
-| `... --mysql reports`     | only the MySQL connection `reports`; `--<tech> [name]` may repeat          |
-| `SQL_MIGRATE_ON_START`    | migrations at start (`leyyo start --migrate`), off by default              |
-| `SQL_SEED_ON_START`       | seeds at start (`leyyo start --seed`), off by default                      |
-| `sqlMigrate.migrate(...)` | the same from code, with the arguments of the task; `sqlMigrate.seed(...)` |
+| How                        | What                                                                            |
+| -------------------------- | ------------------------------------------------------------------------------- |
+| `leyyo run sql.migrate`    | the migrations of every attached connection that has some                       |
+| `leyyo run sql.seed`       | the seeds of `DEPLOY_ENV` of every attached connection that has some            |
+| `... --postgres`           | only the PostgreSQL connection `main`                                           |
+| `... --mysql reports`      | only the MySQL connection `reports`; `--<tech> [name]` may repeat               |
+| `SQL_MIGRATE_ON_START`     | migrations at start (`leyyo start --migrate`), off by default                   |
+| `SQL_SEED_ON_START`        | seeds at start (`leyyo start --seed`), off by default                           |
+| `SQL_MIGRATE_SHOULD_CHECK` | with `SQL_MIGRATE_ON_START` off, a check of the history at start, on by default |
+| `sqlMigrate.migrate(...)`  | the same from code, with the arguments of the task; `sqlMigrate.seed(...)`      |
 
 A task runs after the bootstrap stage, with the container ready; a connection that is not eager
 opens on the task's first statement on it. At start, the migrations run at bootstrap right after
@@ -220,3 +221,15 @@ statement (`@leyyo/sql`, "When a connection opens") that has no migration or see
 opens on its first statement later. A process started for a task skips the settings at start. A
 connection that is not attached, or arguments of another form, are developer errors that list the
 attached connections. Each applied step is logged at `info` with its version, name and duration.
+
+Where the migrations do not run at start (`SQL_MIGRATE_ON_START` off, and not a task),
+`SqlMigrateHost` checks them instead (`SQL_MIGRATE_SHOULD_CHECK`, on by default;
+`sqlMigrate.check()` from code): it reads `leyyo_migrations` of every connection that has
+migrations without the lock, and logs the warning `The history has steps the code does not` (with
+`versions` and the code's `latest`) when the history holds a step the code lacks, so a pod of an
+older image says its schema is ahead of it (sql-t414 on SQLite, sql-t415 on PostgreSQL, sql-t416 on
+MySQL, sql-t417 on Firebird). It never creates the history: a missing table is looked up first (in
+`information_schema`, `sqlite_master`, `OBJECT_ID`, `user_tables` or `RDB$RELATIONS`) and reads as
+empty. A history that cannot be read is logged at `debug`. The check opens such a connection at
+start like the migrations would; turn it off where a connection must stay closed until its first
+statement.

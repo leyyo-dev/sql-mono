@@ -74,4 +74,49 @@ describe.skipIf(env['host'] === undefined)('PostgreSQL', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test('[sql-t415] the check reads the history without the lock; a missing one is empty and stays missing', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'leyyo-migrate-'));
+    packageAssets.useAppDir(dir);
+    try {
+      config.load({ sources: [testTool.source({ DEPLOY_ENV: 'test' }, 'env')] });
+      const a = await connection('pod-a');
+      await a.execute(`DROP TABLE IF EXISTS ${TABLE}`);
+      await a.execute('DROP TABLE IF EXISTS leyyo_migrations');
+      const define = (version: number): void => {
+        migrations.define({
+          connection: 'pod-a',
+          version,
+          name: `step-${String(version)}`,
+          up: async (d) => {
+            await d.execute(
+              version === 1
+                ? `CREATE TABLE ${TABLE} (pod text NOT NULL)`
+                : `ALTER TABLE ${TABLE} ADD COLUMN step${String(version)} integer`,
+            );
+          },
+        });
+      };
+      define(1);
+      testMatch.same(
+        (await sqlMigrate.check()).map((c) => c.unknown),
+        [[]],
+      );
+      const exists = await a.execute(
+        "SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_name = 'leyyo_migrations'",
+      );
+      assert.equal(Number(exists.rows[0]?.['n']), 0);
+      define(2);
+      await sqlMigrate.migrate(['--postgres', 'pod-a']);
+      // A pod of an older image: its code knows step 1 only.
+      migrations.$testReset();
+      define(1);
+      testMatch.same(
+        (await sqlMigrate.check()).map((c) => [c.tech, c.unknown.map((r) => r.version)]),
+        [['postgres', [2]]],
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

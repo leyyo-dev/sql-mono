@@ -240,8 +240,11 @@ leyyo start --migrate --seed      # the same at start (SQL_MIGRATE_ON_START, SQL
   no history row.
 - Migrations run before anything serves, seeds last in bootstrap, once the container and every
   connection are up.
+- A pod that does not run them reads the history at start without the lock and warns when it
+  holds a step the code lacks (a pod of an older image on a newer schema; 2026-12-18,
+  `SQL_MIGRATE_SHOULD_CHECK`).
 
-**sql-u18**
+**sql-u18** sql-t414, sql-t415, sql-t416, sql-t417
 
 ## A shared suite every driver passes
 

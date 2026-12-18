@@ -1,4 +1,4 @@
-import { migrateRunner, type MigrateReport } from '@leyyo/migrate';
+import { migrateRunner, type MigrateCheck, type MigrateReport } from '@leyyo/migrate';
 import { sqlArea } from './area.ts';
 
 /** Runs the migrations and the seeds of the attached SQL connections. */
@@ -20,6 +20,15 @@ export interface SqlMigrate {
    * @throws {BaseError} the error of a failing step; the steps before it stay applied.
    */
   seed(args?: readonly string[]): Promise<readonly MigrateReport[]>;
+  /**
+   * Checks the migrations of every attached connection that has some against its history, without
+   * the lock: a step the history has and the code does not is logged as a warning (`The history
+   * has steps the code does not`). `SqlMigrateHost` runs it at bootstrap where the migrations do
+   * not run. A history that cannot be read is logged at `debug` and skipped.
+   * @throws {DeveloperError} the developer errors of the steps (`leyyo.migrate.duplicate-version`,
+   * `leyyo.migrate.invalid-file`, `leyyo.sql.migrate.unsupported-tech`).
+   */
+  check(): Promise<readonly MigrateCheck[]>;
 }
 
 class SqlMigrateImpl implements SqlMigrate {
@@ -29,6 +38,10 @@ class SqlMigrateImpl implements SqlMigrate {
 
   seed(args: readonly string[] = []): Promise<readonly MigrateReport[]> {
     return migrateRunner.run(sqlArea, 'seed', args);
+  }
+
+  check(): Promise<readonly MigrateCheck[]> {
+    return migrateRunner.check(sqlArea, 'migration');
   }
 }
 

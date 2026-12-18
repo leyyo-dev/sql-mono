@@ -113,4 +113,37 @@ describe.skipIf(env['host'] === undefined)('Firebird', () => {
     const second = await sqlMigrate.migrate(['--firebird', 'pod-a']);
     assert.equal(second[0]?.applied.length, 0);
   });
+
+  test('[sql-t417] the check reads the history without the lock: empty while it is missing, the steps the code lacks after a run', async () => {
+    const a = await connection('pod-a');
+    await drop(a, TABLE);
+    await drop(a, 'leyyo_migrations');
+    const define = (version: number): void => {
+      migrations.define({
+        connection: 'pod-a',
+        version,
+        name: `step-${String(version)}`,
+        up: async (d) => {
+          await d.execute(
+            version === 1
+              ? `CREATE TABLE ${TABLE} (pod varchar(16) NOT NULL)`
+              : `ALTER TABLE ${TABLE} ADD step${String(version)} integer`,
+          );
+        },
+      });
+    };
+    define(1);
+    testMatch.same(
+      (await sqlMigrate.check()).map((c) => c.unknown),
+      [[]],
+    );
+    define(2);
+    await sqlMigrate.migrate(['--firebird', 'pod-a']);
+    migrations.$testReset();
+    define(1);
+    testMatch.same(
+      (await sqlMigrate.check()).map((c) => [c.tech, c.unknown.map((r) => r.version)]),
+      [['firebird', [2]]],
+    );
+  });
 });

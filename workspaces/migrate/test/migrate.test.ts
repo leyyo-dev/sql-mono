@@ -389,6 +389,43 @@ describe('at start', () => {
     testMatch.same((await db.execute('SELECT id FROM a')).rows, [{ id: 1 }]);
   });
 
+  test('[sql-t414] without SQL_MIGRATE_ON_START the host reads the history without the lock and warns of steps the code lacks', async () => {
+    const db = await sqlite();
+    write('migrations/sqlite/main/V1__a.sql', 'CREATE TABLE a (id integer);');
+    const logs = recordLogs();
+    // No history yet: nothing to warn about, and the check does not create it.
+    await new SqlMigrateHost().migrate();
+    assert.equal(
+      (await db.execute("SELECT name FROM sqlite_master WHERE name = 'leyyo_migrations'")).rows
+        .length,
+      0,
+    );
+    write('migrations/sqlite/main/V2__b.sql', 'CREATE TABLE b (id integer);');
+    await sqlMigrate.migrate();
+    // A pod of an older image knows step 1 only.
+    rmSync(join(appDir, 'migrations/sqlite/main/V2__b.sql'));
+    logs.warn.mockClear();
+    await new SqlMigrateHost().migrate();
+    assert.equal(logs.warn.mock.calls[0]?.[0], 'The history has steps the code does not');
+    testMatch.like(logs.warn.mock.calls[0][1], {
+      area: 'sql',
+      tech: 'sqlite',
+      connection: 'main',
+      versions: [2],
+      latest: 1,
+    });
+    testMatch.same(
+      (await sqlMigrate.check()).map((c) => [c.connection, c.unknown.map((r) => r.name)]),
+      [['main', ['b']]],
+    );
+    // Turned off, nothing is read.
+    config.$testReset();
+    load({ SQL_MIGRATE_SHOULD_CHECK: 'false' });
+    logs.warn.mockClear();
+    await new SqlMigrateHost().migrate();
+    assert.equal(logs.warn.mock.calls.length, 0);
+  });
+
   test('[sql-t165] at bootstrap the migrations follow SqlHost and the seeds every other hook', async () => {
     const order: string[] = [];
     @Injectable()

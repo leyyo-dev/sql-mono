@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.25 (2026-12-18)
+
+sql-migrate: check the history at start where migrations don't run (migrate-29)
+
 ## 2.0.24 (2026-12-17)
 
 Migrate: the history's create retries a metadata conflict through retryTool (defensive; the conflict was not reproduced)

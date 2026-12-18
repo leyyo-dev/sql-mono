@@ -32,6 +32,11 @@ interface SqlMigrateDialect {
   readonly history: string;
   /** Counts the history tables (`n`), for a database without `IF NOT EXISTS`. */
   readonly historyCount?: string;
+  /**
+   * Counts the history tables (`n`) for the read without the lock, where `historyCount` is not
+   * given: a select of a missing table would fail (and fill the server's log at every start).
+   */
+  readonly historyFound?: string;
   /** Takes the lock; it waits while another process holds it. Unused with `isLockStore`. */
   readonly lock: string;
   /** Whether the lock statement's answer says the lock was taken. */
@@ -83,6 +88,7 @@ const DIALECTS: Readonly<Record<string, SqlMigrateDialect>> = {
   postgres: {
     isTransactional: true,
     history: `CREATE TABLE IF NOT EXISTS ${TABLE} (kind varchar(16) NOT NULL, version bigint NOT NULL, name varchar(255) NOT NULL, checksum char(64), applied_at timestamptz NOT NULL, duration_ms integer NOT NULL, PRIMARY KEY (kind, version))`,
+    historyFound: `SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = '${TABLE}'`,
     // A lock of the transaction, given back when it ends.
     lock: `SELECT pg_advisory_xact_lock(hashtext('${TABLE}'))`,
     isLockFirst: true,
@@ -93,6 +99,7 @@ const DIALECTS: Readonly<Record<string, SqlMigrateDialect>> = {
   sqlite: {
     isTransactional: true,
     history: `CREATE TABLE IF NOT EXISTS ${TABLE} (kind text NOT NULL, version integer NOT NULL, name text NOT NULL, checksum text, applied_at text NOT NULL, duration_ms integer NOT NULL, PRIMARY KEY (kind, version))`,
+    historyFound: `SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = '${TABLE}'`,
     // A write takes the file's write lock at once, as BEGIN IMMEDIATE would; another process
     // waits for it (its busy timeout).
     lock: `DELETE FROM ${TABLE} WHERE 1 = 0`,
@@ -105,6 +112,7 @@ const DIALECTS: Readonly<Record<string, SqlMigrateDialect>> = {
   mssql: {
     isTransactional: true,
     history: `IF OBJECT_ID(N'${TABLE}', N'U') IS NULL CREATE TABLE ${TABLE} (kind nvarchar(16) NOT NULL, version bigint NOT NULL, name nvarchar(255) NOT NULL, checksum char(64) NULL, applied_at datetime2(3) NOT NULL, duration_ms int NOT NULL, CONSTRAINT pk_${TABLE} PRIMARY KEY (kind, version))`,
+    historyFound: `SELECT CASE WHEN OBJECT_ID(N'${TABLE}', N'U') IS NULL THEN 0 ELSE 1 END AS n`,
     lock: `DECLARE @result int; EXEC @result = sp_getapplock @Resource = N'${TABLE}', @LockMode = N'Exclusive', @LockOwner = N'Transaction', @LockTimeout = -1; SELECT @result AS result`,
     isLocked: (row) => resultOf('result')(row) >= 0,
     isLockFirst: true,
@@ -115,6 +123,7 @@ const DIALECTS: Readonly<Record<string, SqlMigrateDialect>> = {
   mysql: {
     isTransactional: false,
     history: `CREATE TABLE IF NOT EXISTS ${TABLE} (kind varchar(16) NOT NULL, version bigint NOT NULL, name varchar(255) NOT NULL, checksum char(64) NULL, applied_at datetime(3) NOT NULL, duration_ms int NOT NULL, PRIMARY KEY (kind, version))`,
+    historyFound: `SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '${TABLE}'`,
     // GET_LOCK names are of the server, so the database is part of the name.
     lock: `SELECT GET_LOCK(CONCAT('${TABLE}.', DATABASE()), -1) AS result`,
     isLocked: (row) => resultOf('result')(row) === 1,
@@ -128,6 +137,7 @@ const DIALECTS: Readonly<Record<string, SqlMigrateDialect>> = {
     // own, and mixing it with writes may fail), so the steps run beside the lock, each on its own.
     isTransactional: false,
     history: `CREATE TABLE IF NOT EXISTS ${TABLE} (kind varchar(16) NOT NULL, version bigint NOT NULL, name varchar(255) NOT NULL, checksum char(64), applied_at timestamptz NOT NULL, duration_ms integer NOT NULL, PRIMARY KEY (kind, version))`,
+    historyFound: `SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = '${TABLE}'`,
     // CockroachDB has no hashtext(); the key is fnv64a of the database and the table, since its
     // advisory locks are of the cluster, not of a database.
     lock: `SELECT pg_advisory_xact_lock(fnv64a(current_database() || '.${TABLE}')::INT8)`,
@@ -139,6 +149,7 @@ const DIALECTS: Readonly<Record<string, SqlMigrateDialect>> = {
     // DDL inside a transaction block is a preview of YugabyteDB, so the steps run beside the lock.
     isTransactional: false,
     history: `CREATE TABLE IF NOT EXISTS ${TABLE} (kind varchar(16) NOT NULL, version bigint NOT NULL, name varchar(255) NOT NULL, checksum char(64), applied_at timestamptz NOT NULL, duration_ms integer NOT NULL, PRIMARY KEY (kind, version))`,
+    historyFound: `SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = '${TABLE}'`,
     lock: `SELECT pg_advisory_xact_lock(hashtext('${TABLE}'))`,
     isLockFirst: true,
     isHistoryLocked: false,
@@ -148,6 +159,7 @@ const DIALECTS: Readonly<Record<string, SqlMigrateDialect>> = {
     // TiDB is MySQL's: DDL commits on its own, GET_LOCK is of the server.
     isTransactional: false,
     history: `CREATE TABLE IF NOT EXISTS ${TABLE} (kind varchar(16) NOT NULL, version bigint NOT NULL, name varchar(255) NOT NULL, checksum char(64) NULL, applied_at datetime(3) NOT NULL, duration_ms int NOT NULL, PRIMARY KEY (kind, version))`,
+    historyFound: `SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '${TABLE}'`,
     lock: `SELECT GET_LOCK(CONCAT('${TABLE}.', DATABASE()), -1) AS result`,
     isLocked: (row) => resultOf('result')(row) === 1,
     unlock: `SELECT RELEASE_LOCK(CONCAT('${TABLE}.', DATABASE()))`,
@@ -240,6 +252,21 @@ export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
       );
     }
     this._dialect = dialect;
+  }
+
+  /**
+   * The history without the lock, on the connection: an empty list while the table is missing,
+   * which it never creates.
+   */
+  async applied(): Promise<readonly MigrateHistoryRow[]> {
+    const found = this._dialect.historyCount ?? this._dialect.historyFound;
+    if (found !== undefined) {
+      const { rows } = await this._db.execute(found);
+      if (Number(lowered(rows[0] ?? {})['n']) === 0) {
+        return [];
+      }
+    }
+    return this._read(this._db);
   }
 
   /** Holds the lock of the connection while `work` runs, with the history created when it is missing. */
@@ -423,21 +450,7 @@ export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
     const db = this._db;
     const dialect = this._dialect;
     return {
-      applied: async (): Promise<readonly MigrateHistoryRow[]> => {
-        const { rows } = await history.execute(
-          `SELECT kind, version, name, checksum FROM ${TABLE}`,
-        );
-        return rows.map((r) => {
-          const row = lowered(r);
-          const checksum = row['checksum'];
-          return {
-            kind: String(row['kind']) as MigrateKind,
-            version: Number(row['version']),
-            name: String(row['name']),
-            checksum: typeof checksum === 'string' ? checksum.trim() : null,
-          };
-        });
-      },
+      applied: () => this._read(history),
       apply: async (step: MigrateStep<SqlBase>): Promise<number> => {
         const savepoint = dialect.savepoint;
         if (savepoint !== undefined) {
@@ -474,6 +487,21 @@ export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
         }
       },
     };
+  }
+
+  /** The rows of the history, read on `executor`. */
+  private async _read(executor: SqlExecutor): Promise<readonly MigrateHistoryRow[]> {
+    const { rows } = await executor.execute(`SELECT kind, version, name, checksum FROM ${TABLE}`);
+    return rows.map((r) => {
+      const row = lowered(r);
+      const checksum = row['checksum'];
+      return {
+        kind: String(row['kind']) as MigrateKind,
+        version: Number(row['version']),
+        name: String(row['name']),
+        checksum: typeof checksum === 'string' ? checksum.trim() : null,
+      };
+    });
   }
 
   /** Runs the statements of a SQL step one by one, or the work of a step in code. */

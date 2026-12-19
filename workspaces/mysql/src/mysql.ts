@@ -255,6 +255,18 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
   }
 
   /**
+   * mysql2's promise `PoolConnection` that holds the open transaction of this connection, or
+   * `undefined` outside one.
+   * The caller runs statements on it and never commits, rolls back, releases or keeps it (the
+   * rules of `SqlBase.activeNative`). A statement that commits by itself (DDL on MySQL) ends the
+   * transaction behind the connection's back; `beginTransaction`, `commit`, `rollback`, `release`
+   * and `destroy` of the connection are the transaction's.
+   */
+  override activeNative(candidate?: object): PoolConnection | undefined {
+    return super.activeNative(candidate) as PoolConnection | undefined;
+  }
+
+  /**
    * A transaction on one connection of the pool. Its streams read whole: a row stream left
    * half-read would block the connection for the statements after it.
    */
@@ -294,6 +306,7 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
       }
     };
     return {
+      native: connection,
       run: (sql, params) => query(sql, params),
       commit: async () => {
         await query('COMMIT');

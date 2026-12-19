@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.9 (2026-12-20)
+
+sql: activeNative, the client of the open transaction, in the base and the six drivers (sql-418)
+
 ## 2.0.8 (2026-12-16)
 
 Suite: namesTable for databases whose duplicate error names no table (newsql-106)

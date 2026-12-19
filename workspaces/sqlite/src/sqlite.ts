@@ -187,6 +187,19 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
   }
 
   /**
+   * The `DatabaseSync` of `node:sqlite` while a transaction of this connection is open, or
+   * `undefined` outside one. SQLite has one connection, so it is the same object as `native`; what
+   * differs is that the transaction holds it: a statement run on it now runs in the transaction,
+   * at once, without waiting for the connection.
+   * The caller runs statements on it and never commits, rolls back, releases or keeps it (the
+   * rules of `SqlBase.activeNative`). Never `exec` a `BEGIN`, `COMMIT` or `ROLLBACK` on it (a savepoint
+   * of its own is fine), and never `close()` it.
+   */
+  override activeNative(candidate?: object): DatabaseSync | undefined {
+    return super.activeNative(candidate) as DatabaseSync | undefined;
+  }
+
+  /**
    * A transaction that holds the connection until it ends. SQLite always runs serializable, the
    * strongest level, whatever the options ask; a read-only one turns `query_only` on for its time.
    */
@@ -227,6 +240,7 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
       }
     };
     return {
+      native,
       run: <R>(sql: string, params?: SqlParams) =>
         Promise.resolve().then(() => this._now<R>(native, sql, params)),
       stream: <R>(sql: string, params?: SqlParams) => this._iterate<R>(native, sql, params),

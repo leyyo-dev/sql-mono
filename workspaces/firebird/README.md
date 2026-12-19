@@ -174,6 +174,10 @@ win and a warning is logged.
 
 <!-- lists:start -->
 
+Inside a transaction (`transaction(...)`, `@Transactional`) `main.activeNative()` is the
+node-firebird `Transaction` that holds it: its `query` and `execute` run in the transaction. Never
+call its `commit` or `rollback` (the rules are in the README of `@leyyo/sql`).
+
 ## Environment variables
 
 | Key                                    | Type                 | Default    | Secret | Aliases             |

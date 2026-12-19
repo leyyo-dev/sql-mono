@@ -151,6 +151,12 @@ export interface SqlNativeTransaction {
   stream?<R>(sql: string, params?: SqlParams): AsyncIterable<R>;
   /** One statement for many parameter sets; `run` for each set without it. */
   batch?(sql: string, paramSets: readonly SqlParams[]): Promise<number>;
+  /**
+   * The client of the library the transaction runs on (a pooled client, a connection, the
+   * library's own transaction object): what `activeNative()` gives while it is open. A driver
+   * whose transaction holds none leaves it out, and `activeNative()` is then a developer error.
+   */
+  readonly native?: object;
   commit(): Promise<void>;
   rollback(): Promise<void>;
 }
@@ -274,6 +280,8 @@ export abstract class SqlBase<
   /** The driver, e.g. `postgres`. */
   readonly tech: string;
   private readonly _activeTransactions = new WeakMap<object, SqlTransaction>();
+  /** The client each open transaction runs on; `undefined` where the driver gives none. */
+  private readonly _transactionNatives = new WeakMap<SqlTransaction, object | undefined>();
   private _savepoints = 0;
   private _native: N | undefined;
   private readonly _settings: SqlSettings<O, C>;
@@ -703,6 +711,50 @@ export abstract class SqlBase<
   }
 
   /**
+   * The client of the driver's library that holds the open transaction of this connection: the one
+   * pooled client (pg's `PoolClient`, a mysql2 or Oracle connection, the `Transaction` of mssql or
+   * node-firebird, the `DatabaseSync` of SQLite) its statements run on, for what must run inside
+   * that transaction without going through `execute`: an ORM or a query builder that shares the
+   * connection hands it to its own library, so its statements are committed or rolled back with
+   * the rest. `candidate` is read as by `activeTransaction`: the connection itself (or nothing) for
+   * the transaction of the running call, or a `tx`; a savepoint gives the client of its
+   * transaction. Without an open transaction (none, a foreign or an ended one) it is `undefined`,
+   * and the caller uses `native` (the pool) instead. The lookup starts no transaction and borrows
+   * no connection.
+   *
+   * The client belongs to the transaction. The caller may run statements on it, and set and roll
+   * back to savepoints of its own; it never commits or rolls back the transaction (no `COMMIT`,
+   * `ROLLBACK`, `client.commit()`, an auto-commit statement or DDL that commits by itself), never
+   * begins another on it, never releases, closes or destroys it, never changes its session for
+   * later callers, and never keeps it beyond the work of the transaction: after the commit or
+   * rollback it is back in the pool and serves other callers. Read it where it is used, each time.
+   * Its statements are not measured or logged by the connection, and its errors are the
+   * library's: `mapError(e)` turns them into the error classes of the package.
+   * @throws {DeveloperError} `leyyo.sql.no-transaction-native` inside an open transaction of a
+   * driver whose transactions hold no client of the library.
+   */
+  activeNative(candidate: object = this): unknown {
+    const tx = this.activeTransaction(candidate);
+    if (tx === undefined) {
+      return undefined;
+    }
+    const native = this._transactionNatives.get(tx);
+    if (native === undefined) {
+      throw new DeveloperError(
+        'leyyo.sql.no-transaction-native',
+        `${this.tech} (${this.name}) gives no native client of its open transaction`,
+        {
+          connection: this.name,
+          driver: this.tech,
+          hint: 'The driver runs its transactions without one client of its library that other code could run statements on; falling back to native (the pool) would run them outside the transaction.',
+          fix: 'Run the statements of the transaction through tx.execute, tx.stream and tx.batch (or the connection, which joins it), or use a driver whose transactions give their client.',
+        },
+      );
+    }
+    return native;
+  }
+
+  /**
    * Runs `work` in a transaction on one connection of the pool: its statements (`tx.execute`,
    * `tx.stream`, `tx.batch`, and every `execute`, `stream` and `batch` of this connection made
    * while it runs, such as a repository's) are committed when it ends, rolled back when it throws;
@@ -797,6 +849,8 @@ export abstract class SqlBase<
       },
     };
     this._activeTransactions.set(facade, facade);
+    // A savepoint runs on the client of its transaction.
+    this._transactionNatives.set(facade, this._transactionNatives.get(outer));
     const end = (): void => {
       isOpen = false;
       this._activeTransactions.delete(facade);
@@ -928,6 +982,7 @@ export abstract class SqlBase<
       },
     };
     this._activeTransactions.set(facade, facade);
+    this._transactionNatives.set(facade, tx.native);
     const end = (): void => {
       isOpen = false;
       this._activeTransactions.delete(facade);

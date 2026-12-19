@@ -477,6 +477,68 @@ describe('transactions, streams and batches', () => {
     assert.equal(main.activeTransaction(expired), undefined);
   });
 
+  test('[sql-t419] activeNative gives the client of the open transaction, of its savepoints too, and nothing outside it', async () => {
+    const main = FakeDatabase.create().configure(FILE).attach();
+    const other = FakeDatabase.create('other').configure(FILE).attach();
+    const client = { id: 'held by the transaction' };
+    main.transactionClient = client;
+    other.transactionClient = { id: 'of the other connection' };
+    await Promise.all([main.connect(), other.connect()]);
+    assert.equal(main.activeNative(), undefined);
+    const kept = await main.transaction(async (tx) => {
+      assert.equal(main.activeNative(), client);
+      assert.equal(main.activeNative(tx), client);
+      assert.equal(main.activeNative(main), client);
+      assert.notEqual(main.activeNative(), main.native);
+      assert.equal(other.activeNative(), undefined);
+      assert.equal(other.activeNative(tx), undefined);
+      // a joined transaction and a savepoint run on the same client
+      await main.transaction((joined) => {
+        assert.equal(main.activeNative(joined), client);
+        return Promise.resolve();
+      });
+      await main.savepoint((inner) => {
+        assert.notEqual(inner, tx);
+        assert.equal(main.activeNative(inner), client);
+        assert.equal(main.activeNative(), client);
+        return Promise.resolve();
+      });
+      await other.transaction((foreign) => {
+        assert.equal(main.activeNative(foreign), undefined);
+        assert.equal(main.activeNative(), client);
+        assert.equal(other.activeNative(), other.transactionClient);
+        return Promise.resolve();
+      });
+      return tx;
+    });
+    assert.equal(main.activeNative(kept), undefined);
+    assert.equal(main.activeNative(), undefined);
+  });
+
+  test('[sql-t420] activeNative of a driver whose transactions hold no client is a developer error, never the pool', async () => {
+    const db = FakeDatabase.create().configure(FILE).attach();
+    await db.connect();
+    assert.equal(db.activeNative(), undefined);
+    const refused = await db.transaction((tx) => {
+      const inside: unknown[] = [];
+      for (const candidate of [db, tx]) {
+        try {
+          db.activeNative(candidate);
+        } catch (e) {
+          inside.push(e);
+        }
+      }
+      return Promise.resolve(inside);
+    });
+    assert.equal(refused.length, 2);
+    for (const e of refused) {
+      assert.ok(e instanceof DeveloperError);
+      assert.equal(e.code, 'leyyo.sql.no-transaction-native');
+      testMatch.like(e.params, { connection: 'main', driver: db.tech });
+    }
+    assert.equal(db.activeNative(), undefined);
+  });
+
   test('[sql-t355] a throw of afterCommit work is logged and stops neither the commit nor the rest', async () => {
     const db = FakeDatabase.create().configure(FILE).attach();
     await db.connect();

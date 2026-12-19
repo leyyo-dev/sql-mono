@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.2 (2026-12-20)
+
+sql: activeNative, the client of the open transaction, in the base and the six drivers (sql-418)
+
 ## 2.0.1 (2026-12-17)
 
 Firebird: the login is SRP only, never Legacy_Auth unless authPlugins says so (sql-t409)

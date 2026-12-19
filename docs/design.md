@@ -227,6 +227,13 @@ interface SqlResult<R> {
 - Whatever `execute` does not cover (transactions, streams, prepared statements, bulk loads,
   `LISTEN`, ...) goes through `native`. Errors from `native` are the library's own; the
   application passes them to `mapError` when it wants the Leyyo classes.
+- `activeNative()` gives the client that holds the open transaction of the running call (decided
+  2026-12-19, sql-418): the driver's `begin` returns it as `native` of its `SqlNativeTransaction`,
+  and the base keeps it per open transaction (a savepoint shares its transaction's). `undefined`
+  outside a transaction; a developer error (`leyyo.sql.no-transaction-native`) inside one of a
+  driver that gives none, since an adapter that fell back to the pool would leave the transaction
+  silently. The base method answers `unknown`; each driver narrows it to its library's type. The
+  caller runs statements on it and never ends the transaction or releases the client.
 
 ## 8. Errors
 

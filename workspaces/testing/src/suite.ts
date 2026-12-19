@@ -47,6 +47,12 @@ export interface SqlSuiteDialect {
    */
   readonly namesTable?: boolean;
   /**
+   * Whether a transaction of the driver holds a client of its library (`activeNative`); `true` by
+   * default. Without one `activeNative()` inside a transaction is a developer error
+   * (`leyyo.sql.no-transaction-native`).
+   */
+  readonly hasTransactionNative?: boolean;
+  /**
    * Whether the database has savepoints (`savepoint`, `@Transactional({ propagation: 'nested' })`);
    * `true` by default. Without them the driver refuses a savepoint
    * (`leyyo.sql.unsupported-transaction`).
@@ -63,6 +69,18 @@ export interface SqlSuiteTarget {
   readonly attach: (name: string, uniques?: SqlUniques) => SqlBase;
   /** The statements of the database. */
   readonly dialect: SqlSuiteDialect;
+  /**
+   * Inserts a row of the suite's table through the client of an open transaction
+   * (`db.activeNative()`), with the library's own call. Given, the suite checks that such a
+   * statement is committed and rolled back with the transaction; without it only the lookup is
+   * checked.
+   */
+  readonly insertNative?: (
+    native: unknown,
+    table: string,
+    id: number,
+    name: string,
+  ) => Promise<unknown>;
 }
 
 /**
@@ -256,6 +274,51 @@ export function sqlSuite(_file: number, target: SqlSuiteTarget): void {
       testMatch.like(await testTool.rejectionOf(db.savepoint(() => Promise.resolve())), {
         code: 'leyyo.sql.savepoint-outside',
       });
+    });
+
+    test(`[sql-t421] activeNative gives the client the open transaction holds; its statements commit and roll back with it`, async () => {
+      assert.equal(db.activeNative(), undefined);
+      if (dialect.hasTransactionNative === false) {
+        const refused = await testTool.rejectionOf(
+          db.transaction(() => Promise.resolve(db.activeNative())),
+        );
+        testMatch.like(refused, { code: 'leyyo.sql.no-transaction-native' });
+        return;
+      }
+      const { insertNative } = target;
+      const kept = await db.transaction(async (tx) => {
+        const client = db.activeNative();
+        assert.ok(typeof client === 'object' && client !== null);
+        assert.equal(db.activeNative(tx), client);
+        if (dialect.hasSavepoints !== false) {
+          await db.savepoint((inner) => {
+            assert.equal(db.activeNative(inner), client);
+            assert.equal(db.activeNative(), client);
+            return Promise.resolve();
+          });
+        }
+        if (insertNative !== undefined) {
+          await insertNative(client, table, 70, 'seventy');
+          // the transaction reads what its client wrote before the commit
+          const seen = await tx.execute<{ id: number | bigint }>(dialect.selectAll(table));
+          assert.ok(seen.rows.some((r) => Number(r.id) === 70));
+        }
+        return tx;
+      });
+      assert.equal(db.activeNative(kept), undefined);
+      assert.equal(db.activeNative(), undefined);
+      if (insertNative === undefined) {
+        return;
+      }
+      assert.ok((await ids()).includes(70));
+      await assert.rejects(
+        db.transaction(async () => {
+          await insertNative(db.activeNative(), table, 71, 'seventy-one');
+          throw new TypeError('the work fails');
+        }),
+        TypeError,
+      );
+      assert.ok(!(await ids()).includes(71));
     });
 
     test(`[sql-t36] a batch inserts every set, or none when one fails`, async () => {

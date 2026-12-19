@@ -52,6 +52,8 @@ describe.skipIf(!isSet)('PostgreSQL server', () => {
         .configure(config.get(SqlPostgresConfig))
         .uniques(uniques ?? {})
         .attach(),
+    insertNative: (native, t, id, name) =>
+      (native as PoolClient).query(`INSERT INTO ${t} (id, name) VALUES ($1, $2)`, [id, name]),
     dialect: {
       create: (t) => `CREATE TABLE ${t} (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)`,
       drop: (t) => `DROP TABLE ${t}`,

@@ -139,6 +139,11 @@ checked out with its locks held (sql-t181, sql-t182).
 
 <!-- lists:start -->
 
+Inside a transaction (`transaction(...)`, `@Transactional`) `main.activeNative()` is the mssql
+`Transaction` that holds it: `new mssql.Request(main.activeNative())` runs a statement in it.
+Never call its `begin`, `commit` or `rollback`, and await every request before the work ends (the
+rules are in the README of `@leyyo/sql`).
+
 ## Environment variables
 
 | Key                                 | Type                 | Default    | Secret | Aliases |

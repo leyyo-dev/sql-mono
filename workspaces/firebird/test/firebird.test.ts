@@ -18,6 +18,7 @@ import {
 } from '@leyyo/sql';
 import { sqlSuite } from '@leyyo/sql-testing';
 import { SqlFirebird, SqlFirebirdConfig, type SqlFirebirdOptions } from '@leyyo/sql-firebird';
+import type { Transaction } from 'node-firebird';
 
 // Runs against a real server when SQL_FIREBIRD_HOST is set, with the other SQL_FIREBIRD_* keys of
 // its config; skipped otherwise.
@@ -50,6 +51,8 @@ describe.skipIf(!isSet)('Firebird server', () => {
         .configure(config.get(SqlFirebirdConfig))
         .uniques(uniques ?? {})
         .attach(),
+    insertNative: (native, t, id, name) =>
+      (native as Transaction).queryAsync(`INSERT INTO ${t} (id, name) VALUES (?, ?)`, [id, name]),
     dialect: {
       create: (t) =>
         `CREATE TABLE ${t} (id INTEGER NOT NULL PRIMARY KEY, name VARCHAR(100) NOT NULL UNIQUE)`,

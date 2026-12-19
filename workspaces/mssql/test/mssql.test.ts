@@ -25,6 +25,7 @@ import {
   type SqlMssqlOptions,
 } from '@leyyo/sql-mssql';
 import { mssql } from '@leyyo/sql-mssql/sdk';
+import type { Transaction } from 'mssql';
 
 // Runs against a real server when SQL_MSSQL_HOST is set, with the other SQL_MSSQL_* keys of its
 // config; skipped otherwise.
@@ -49,6 +50,11 @@ describe.skipIf(!isSet)('MSSQL server', () => {
         .native({ options: { trustServerCertificate: true } })
         .uniques(uniques ?? {})
         .attach(),
+    insertNative: (native, t, id, name) =>
+      new mssql.Request(native as Transaction)
+        .input('id', id)
+        .input('name', name)
+        .query(`INSERT INTO ${t} (id, name) VALUES (@id, @name)`),
     dialect: {
       create: (t) => `CREATE TABLE ${t} (id INT PRIMARY KEY, name NVARCHAR(100) NOT NULL UNIQUE)`,
       drop: (t) => `DROP TABLE ${t}`,

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/sql-testing",
-  "version": "2.0.8",
+  "version": "2.0.9",
   "description": "The shared tests of the sql packages of the Leyyo platform, on Vitest (sqlSuite): a dev dependency of their tests, never of production code",
   "keywords": [
     "leyyo",
@@ -58,7 +58,7 @@
   },
   "peerDependencies": {
     "@leyyo/core": "^2.0.144",
-    "@leyyo/sql": "^2.0.31",
+    "@leyyo/sql": "^2.0.49",
     "vitest": "^5.0.0"
   },
   "devDependencies": {

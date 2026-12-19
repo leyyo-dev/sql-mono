@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.35 (2026-12-20)
+
+sql: activeNative, the client of the open transaction, in the base and the six drivers (sql-418)
+
 ## 2.0.34 (2026-12-17)
 
 Oracle: insertId from the one out bind of RETURNING ... INTO (sql-9)

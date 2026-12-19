@@ -147,6 +147,10 @@ when the server ends it.
 
 <!-- lists:start -->
 
+Inside a transaction (`transaction(...)`, `@Transactional`) `main.activeNative()` is the oracledb
+`Connection` that holds it, for statements of an ORM that must run in it; leave `autoCommit` off
+and never call its `commit`, `rollback` or `close` (the rules are in the README of `@leyyo/sql`).
+
 ## Environment variables
 
 | Key                                  | Type                 | Default    | Secret | Aliases |

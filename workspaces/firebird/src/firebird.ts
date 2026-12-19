@@ -294,6 +294,17 @@ export class SqlFirebird extends SqlBase<ConnectionPool, SqlFirebirdOptions> {
   }
 
   /**
+   * node-firebird's `Transaction` of the open transaction of this connection, or `undefined`
+   * outside one: its `query`, `execute` and `sequentially` run in the transaction.
+   * The caller runs statements on it and never commits, rolls back, releases or keeps it (the
+   * rules of `SqlBase.activeNative`). Never call its `commit`, `rollback`, `commitRetaining` or
+   * `rollbackRetaining`.
+   */
+  override activeNative(candidate?: object): Transaction | undefined {
+    return super.activeNative(candidate) as Transaction | undefined;
+  }
+
+  /**
    * A transaction on one connection of the pool, with the isolation level of the options (see
    * `ISOLATION`) and Firebird's `READ ONLY` for a read-only one. A batch goes through Firebird's
    * batch API (Firebird 4), a stream through a cursor of the transaction.
@@ -328,6 +339,7 @@ export class SqlFirebird extends SqlBase<ConnectionPool, SqlFirebirdOptions> {
       }
     };
     return {
+      native: tx,
       run: (sql, params) => this._query(tx, sql, params),
       stream: (sql, params) => this._rows(tx, sql, params, { isStalled: false }),
       batch: (sql, paramSets) => this._batch(tx, sql, paramSets),

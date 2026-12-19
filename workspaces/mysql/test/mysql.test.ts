@@ -35,6 +35,7 @@ import {
   type SqlMysqlOptions,
 } from '@leyyo/sql-mysql';
 import { mysql } from '@leyyo/sql-mysql/sdk';
+import type { PoolConnection } from 'mysql2/promise';
 
 // Runs against a real server when SQL_MYSQL_HOST is set, with the other SQL_MYSQL_* keys of its
 // config; skipped otherwise.
@@ -58,6 +59,8 @@ describe.skipIf(!isSet)('MySQL server', () => {
         .configure(config.get(SqlMysqlConfig))
         .uniques(uniques ?? {})
         .attach(),
+    insertNative: (native, t, id, name) =>
+      (native as PoolConnection).query(`INSERT INTO ${t} (id, name) VALUES (?, ?)`, [id, name]),
     dialect: {
       create: (t) => `CREATE TABLE ${t} (id INT PRIMARY KEY, name VARCHAR(100) NOT NULL UNIQUE)`,
       drop: (t) => `DROP TABLE ${t}`,

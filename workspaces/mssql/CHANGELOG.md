@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.32 (2026-12-20)
+
+sql: activeNative, the client of the open transaction, in the base and the six drivers (sql-418)
+
 ## 2.0.31 (2026-12-16)
 
 Savepoints: db.savepoint(work) and @Transactional({ propagation: 'nested' }) (sql-11)

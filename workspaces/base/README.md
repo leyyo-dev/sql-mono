@@ -200,6 +200,40 @@ itself, or omit the argument, to resolve its current transaction from the async 
 or expired transaction, or a connection with no active scope, returns `undefined`. This lookup
 does not borrow a database connection.
 
+`db.activeNative()` gives the client of the driver's library that holds that transaction, for an
+ORM or a query builder that shares the connection and must run its own statements inside it
+(`@Transactional` around Drizzle, Prisma, Kysely or knex code). It takes the same argument as
+`activeTransaction` (nothing or the connection for the running call, or a `tx`; a savepoint gives
+the client of its transaction) and is `undefined` without an open transaction, so one line picks
+the right client:
+
+```ts
+const client = db.activeNative() ?? db.native; // the transaction's client, else the pool
+```
+
+| Driver     | `activeNative()` inside a transaction                                     |
+| ---------- | ------------------------------------------------------------------------- |
+| PostgreSQL | pg's `PoolClient`                                                         |
+| MySQL      | mysql2's promise `PoolConnection`                                         |
+| SQL Server | mssql's `Transaction`; a statement is `new mssql.Request(transaction)`    |
+| Oracle     | oracledb's `Connection`                                                   |
+| Firebird   | node-firebird's `Transaction`                                             |
+| SQLite     | the `DatabaseSync` (the same object as `native`, held by the transaction) |
+
+The client belongs to the transaction; the caller only borrows it for statements:
+
+- **May:** run statements on it, and set, release and roll back to savepoints of its own.
+- **Never:** commit or roll back the transaction (`COMMIT`, `ROLLBACK`, `client.commit()`,
+  `autoCommit: true` on Oracle, DDL that commits by itself), begin another one on it, release,
+  close or destroy it, change its session for later callers, or keep it: after the commit or
+  rollback it is back in the pool and serves other callers. Read `activeNative()` where it is
+  used, each time.
+- Its statements are not counted, timed or logged by the connection, and its errors are the
+  library's own; `db.mapError(e)` turns them into the error classes of the package.
+- A driver whose transactions hold no client of its library throws `leyyo.sql.no-transaction-native`
+  inside a transaction instead of answering `undefined`: falling back to the pool would run the
+  statements outside the transaction without a sign (sql-t419, sql-t420; on every driver sql-t421).
+
 ### `@Transactional`
 
 A service method runs in a transaction of a connection, Spring's way; its repositories need no
@@ -494,6 +528,7 @@ The codes of the `DeveloperError`s the package throws: a mistake in the code or 
 | `leyyo.sql.invalid-name`            | A SQL connection name is kebab-case                                     |
 | `leyyo.sql.missing-options`         | A SQL setup needs .configure(...) before .attach()                      |
 | `leyyo.sql.not-found`               | No SQL connection of this name                                          |
+| `leyyo.sql.no-transaction-native`   | The driver gives no native client of its open transaction               |
 | `leyyo.sql.not-open`                | The native client exists once the connection is open                    |
 | `leyyo.core.setup.repeated-option`  | .configure() can be called once on a SQL setup                          |
 | `leyyo.sql.savepoint-outside`       | A savepoint was asked for without an open transaction of the connection |

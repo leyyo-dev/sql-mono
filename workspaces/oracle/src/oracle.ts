@@ -439,6 +439,18 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
   }
 
   /**
+   * oracledb's `Connection` that holds the open transaction of this connection, or `undefined`
+   * outside one.
+   * The caller runs statements on it and never commits, rolls back, releases or keeps it (the
+   * rules of `SqlBase.activeNative`). Leave `autoCommit` off in the options of its `execute` and
+   * `executeMany` (it would commit the transaction), and never call its `commit`, `rollback` or
+   * `close`.
+   */
+  override activeNative(candidate?: object): Connection | undefined {
+    return super.activeNative(candidate) as Connection | undefined;
+  }
+
+  /**
    * A transaction on one connection of the pool. Oracle has two isolation levels: read
    * uncommitted runs as read committed, repeatable read as serializable, the next stronger one
    * (which the SQL standard allows); a read-only transaction is Oracle's `READ ONLY`. A batch is
@@ -466,6 +478,7 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
       throw e;
     }
     return {
+      native: connection,
       run: (sql, params) => this._statement(connection, sql, params, false),
       // A stalled close inside a transaction is left to its commit or rollback (`callTimeout`).
       stream: (sql, params) => this._rows(connection, sql, params, { isStalled: false }),

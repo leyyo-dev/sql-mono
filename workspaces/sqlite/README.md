@@ -63,6 +63,12 @@ The connection opens on its first statement (or transaction, stream, batch), and
 Statements run synchronously in the process; `native` is the `DatabaseSync` of `node:sqlite`.
 `RAISE(...)` in a trigger comes out as `SqlRaisedError` with its message.
 
+Inside a transaction (`transaction(...)`, `@Transactional`) `main.activeNative()` is that same
+`DatabaseSync`, held by the transaction: a statement run on it there runs in the transaction, at
+once. Outside one it is `undefined`, and code that runs its own statements takes a lease (below).
+Never `exec` a `BEGIN`, `COMMIT` or `ROLLBACK` on it, and never `close()` it (the rules are in the
+README of `@leyyo/sql`).
+
 One statement, stream or transaction holds the connection at a time; the others wait for it. Inside
 the work of a transaction a statement of the connection joins it (the base's ambient transaction);
 one that leaves it (`@Transactional` with `requires-new` or `not-supported`) would wait for the

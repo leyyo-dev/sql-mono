@@ -246,6 +246,37 @@ leyyo start --migrate --seed      # the same at start (SQL_MIGRATE_ON_START, SQL
 
 **sql-u18** sql-t414, sql-t415, sql-t416, sql-t417
 
+## An ORM on the connection joins its transaction: `activeNative()` (2026-12-19)
+
+**Situation.** A service method is `@Transactional` and writes through Drizzle (or Prisma, Kysely,
+knex) that shares the leyyo connection. The ORM runs on the pool, so its statements take another
+connection: they are not rolled back with the method, and they do not see what it wrote. On SQLite
+it worked by accident of the one connection; the same code on PostgreSQL did not join.
+
+**In NestJS.** `@nestjs-cls/transactional` has an adapter per library, each keeping the library's
+own transaction object in the request context; a library without an adapter does not join.
+
+**What Leyyo offers.** `db.activeNative()` gives the client of the driver's library that holds the
+open transaction of the running call (pg's `PoolClient`, a mysql2 or Oracle connection, the
+`Transaction` of mssql or node-firebird, SQLite's `DatabaseSync`), and `undefined` outside one:
+
+```ts
+const client = db.activeNative() ?? db.native; // the transaction's client, else the pool
+await drizzle(client).insert(notes).values(note);
+```
+
+**What it brings.**
+
+- One line makes an adapter join: its statements are committed and rolled back with the
+  transaction, also inside a savepoint (`nested`).
+- The rules are in the JSDoc and the README: run statements, never commit, roll back, release or
+  keep the client.
+- A driver that cannot give a client throws `leyyo.sql.no-transaction-native` instead of letting
+  the adapter fall back to the pool and run outside the transaction without a sign.
+- The shared suite checks it on every driver, with a statement of the library's own.
+
+**sql-u422** sql-t419, sql-t420, sql-t421
+
 ## A shared suite every driver passes
 
 **Situation.** Five drivers written by hand drift: one maps a timeout differently, one closes its

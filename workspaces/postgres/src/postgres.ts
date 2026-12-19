@@ -363,6 +363,17 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
   }
 
   /**
+   * pg's `PoolClient` that holds the open transaction of this connection (`BEGIN` ran on it), or
+   * `undefined` outside one: `drizzle(db.activeNative() ?? db.native)`, `client.query(...)`.
+   * The caller runs statements on it and never commits, rolls back, releases or keeps it (the
+   * rules of `SqlBase.activeNative`). Never call its `release()`; the transaction does, after its
+   * `COMMIT` or `ROLLBACK`.
+   */
+  override activeNative(candidate?: object): PoolClient | undefined {
+    return super.activeNative(candidate) as PoolClient | undefined;
+  }
+
+  /**
    * A client of the pool, waited for at most `pool.acquireTimeoutMs`. pg's pool also ends the wait
    * at `connectTimeoutMs` (it has one timer for opening a client and for waiting for a free one).
    * @throws {SqlTimeoutError} when no client got free in time.
@@ -392,6 +403,7 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
       }
     };
     return {
+      native: client,
       run: (sql, params) => this._query(client, sql, params),
       stream: (sql, params) => this._cursor(client, sql, params),
       commit: async () => {

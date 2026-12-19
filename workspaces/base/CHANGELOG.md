@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.49 (2026-12-20)
+
+sql: activeNative, the client of the open transaction, in the base and the six drivers (sql-418)
+
 ## 2.0.48 (2026-12-18)
 
 Move the pool onto core's dataSourcePools (common-1980)

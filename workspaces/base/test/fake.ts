@@ -93,6 +93,8 @@ export class FakeDatabase extends SqlBase<FakeClient, SqlFileOptions> {
   openGate: Promise<void> | undefined;
   /** The clients `open` gave, in order. */
   readonly clients: FakeClient[] = [];
+  /** When set, a transaction gives it as its native client (`activeNative`); none without it. */
+  transactionClient: object | undefined;
   /** When set, `shut` waits for it before the client counts as closed. */
   shutGate: Promise<void> | undefined;
 
@@ -167,6 +169,7 @@ export class FakeDatabase extends SqlBase<FakeClient, SqlFileOptions> {
   ): Promise<SqlNativeTransaction> {
     native.calls.push({ sql: `BEGIN ${JSON.stringify(options)}` });
     return Promise.resolve({
+      ...(this.transactionClient === undefined ? {} : { native: this.transactionClient }),
       run: <R>(sql: string, params?: SqlParams) => this.run<R>(native, sql, params),
       commit: () => this.run(native, 'COMMIT').then(() => undefined),
       rollback: () => {

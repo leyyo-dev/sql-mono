@@ -15,6 +15,7 @@ import {
 } from '@leyyo/sql';
 import { sqlSuite } from '@leyyo/sql-testing';
 import { SQL_SQLITE_CONFIG, SqlSqlite, SqlSqliteConfig } from '@leyyo/sql-sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 import { attachHere, createHere } from './fixtures/attacher.ts';
 
 // SQLite runs in memory, so the shared suite always runs.
@@ -24,6 +25,10 @@ sqlSuite(2, {
       .configure({ file: ':memory:' })
       .uniques(uniques ?? {})
       .attach(),
+  insertNative: (native, t, id, name) =>
+    Promise.resolve(
+      (native as DatabaseSync).prepare(`INSERT INTO ${t} (id, name) VALUES (?, ?)`).run(id, name),
+    ),
   dialect: {
     create: (t) => `CREATE TABLE ${t} (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)`,
     drop: (t) => `DROP TABLE ${t}`,

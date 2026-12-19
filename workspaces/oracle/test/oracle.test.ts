@@ -26,6 +26,7 @@ import {
 import { sqlSuite } from '@leyyo/sql-testing';
 import { SqlOracle, SqlOracleConfig, type SqlOracleOptions } from '@leyyo/sql-oracle';
 import { oracledb } from '@leyyo/sql-oracle/sdk';
+import type { Connection } from 'oracledb';
 
 // Runs against a real server when SQL_ORACLE_HOST or SQL_ORACLE_CONNECT_STRING is set, with the
 // other SQL_ORACLE_* keys of its config: in thin mode, or in thick mode when SQL_ORACLE_LIB_DIR
@@ -52,6 +53,11 @@ describe.skipIf(!isSet)('Oracle server', () => {
         .configure(config.get(SqlOracleConfig))
         .uniques(uniques ?? {})
         .attach(),
+    insertNative: (native, t, id, name) =>
+      (native as Connection).execute(`INSERT INTO ${t} (id, name) VALUES (:id, :name)`, {
+        id,
+        name,
+      }),
     dialect: {
       create: (t) =>
         `CREATE TABLE ${t} (id NUMBER PRIMARY KEY, name VARCHAR2(100) NOT NULL UNIQUE)`,

@@ -123,6 +123,11 @@ user needs the right to kill its own threads, which every MySQL user has (`PROCE
 
 <!-- lists:start -->
 
+Inside a transaction (`transaction(...)`, `@Transactional`) `main.activeNative()` is the mysql2
+`PoolConnection` that holds it, for statements of an ORM that must run in it; never commit, roll
+back, release or destroy it, and run no DDL on it (MySQL commits by itself then). The rules are in
+the README of `@leyyo/sql`.
+
 ## Environment variables
 
 | Key                                 | Type                 | Default    | Secret | Aliases |

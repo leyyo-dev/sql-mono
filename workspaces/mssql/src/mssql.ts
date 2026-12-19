@@ -20,7 +20,13 @@ import {
   type SqlTransactionOptions,
 } from '@leyyo/sql';
 import type mssqlLibrary from 'mssql';
-import type { config as MssqlConfig, Connection, ConnectionPool, Request } from 'mssql';
+import type {
+  config as MssqlConfig,
+  Connection,
+  ConnectionPool,
+  Request,
+  Transaction,
+} from 'mssql';
 import {
   SQL_MSSQL_CANCEL_TIMEOUT_DEFAULT_MS,
   SqlMssqlConfig,
@@ -255,6 +261,18 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
   }
 
   /**
+   * mssql's `Transaction` of the open transaction of this connection, or `undefined` outside one:
+   * a statement runs in it through a request made on it, `new mssql.Request(db.activeNative())`
+   * (`mssql` from `@leyyo/sql-mssql/sdk`); its connection is not reachable apart from it.
+   * The caller runs statements on it and never commits, rolls back, releases or keeps it (the
+   * rules of `SqlBase.activeNative`). Never call its `begin`, `commit` or `rollback`, and await every
+   * request before the work ends: mssql refuses a commit while a request of the transaction runs.
+   */
+  override activeNative(candidate?: object): Transaction | undefined {
+    return super.activeNative(candidate) as Transaction | undefined;
+  }
+
+  /**
    * A transaction of mssql on one connection of the pool; SQL Server has no read-only transaction.
    * Its streams read whole: one connection runs one request at a time.
    * @throws {DeveloperError} `leyyo.sql.unsupported-transaction` for `isReadOnly`.
@@ -277,6 +295,7 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
     // The statements of the transaction that run; a rollback cancels them.
     const running = new Map<Request, Promise<unknown>>();
     return {
+      native: tx,
       run: async <R>(sql: string, params?: SqlParams): Promise<SqlResult<R>> => {
         const request = new mssql.Request(tx);
         const answer = this._query<R>(request, sql, params);

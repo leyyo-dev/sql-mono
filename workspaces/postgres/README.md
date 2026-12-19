@@ -160,6 +160,10 @@ const listener = await db.listen('leyyo_outbox', (payload) => wake(payload));
 await listener.stop();
 ```
 
+Inside a transaction (`transaction(...)`, `@Transactional`) `main.activeNative()` is the pg
+`PoolClient` that holds it, for statements of an ORM that must run in it; never `release()` it or
+send it `COMMIT` or `ROLLBACK` (the rules are in the README of `@leyyo/sql`).
+
 ## Environment variables
 
 | Key                                    | Type                 | Default    | Secret | Aliases      |

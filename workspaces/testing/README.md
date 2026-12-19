@@ -54,6 +54,12 @@ import { sqlSuite } from '@leyyo/sql-testing';
 sqlSuite(2, { attach, dialect });
 ```
 
+`insertNative` of the target (optional) inserts a row through the client of an open transaction
+(`db.activeNative()`) with the library's own call; with it the suite checks that such a statement
+is committed and rolled back with the transaction (sql-t421). A driver whose transactions hold no
+client says `hasTransactionNative: false` in its dialect, and the suite expects the developer
+error instead.
+
 It is a test package: a dev dependency of tests only, never a dependency of production code, so
 an application installed with `npm ci --omit=dev` carries neither it nor Vitest.
 

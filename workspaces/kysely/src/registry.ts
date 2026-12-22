@@ -17,6 +17,7 @@ import {
   type MysqlPoolConnection,
   type MysqlQueryResult,
   type PostgresPool,
+  type PostgresPoolClient,
 } from 'kysely';
 import { SqliteLeaseDialect } from './sqlite-lease.ts';
 import { KYSELY_SPEC } from './spec.ts';
@@ -44,6 +45,13 @@ export interface SqlKyselyTypeEntry extends SqlLayerTypeEntry {
    * connection, which stays its owner's.
    */
   readonly dialectOf: (database: SqlBase) => Dialect;
+  /**
+   * Whether the dialect joins the open transaction of the connection (`@Transactional`,
+   * `database.transaction(...)`): while one is open, what it acquires is the client that holds it
+   * (`database.activeNative()`), and it gives that client back to nobody. The statements of Kysely
+   * then commit and roll back with the transaction, and a Kysely transaction is a savepoint of it.
+   */
+  readonly isJoining?: boolean;
 }
 
 /**
@@ -72,6 +80,11 @@ function keptPostgresPool(database: SqlBase): PostgresPool {
     connect: () => {
       if (isEnded) {
         return Promise.reject(unavailable());
+      }
+      // Inside an open transaction of the connection: its client, borrowed (join-dialect.ts).
+      const held = database.activeNative() as PostgresPoolClient | undefined;
+      if (held !== undefined) {
+        return Promise.resolve(held);
       }
       const { promise, resolve, reject } =
         Promise.withResolvers<Awaited<ReturnType<PostgresPool['connect']>>>();
@@ -198,6 +211,18 @@ function keptMysqlPool(database: SqlBase): MysqlPool {
   // One wrapper per connection of the pool, so Kysely keeps its own per connection.
   const wrapped = new WeakMap<MysqlPoolConnection, SqlKyselyMysqlConnection>();
   const getConnection = promisify(pool.getConnection.bind(pool));
+  const boundedOf = (connection: MysqlPoolConnection): SqlKyselyMysqlConnection => {
+    let bounded = wrapped.get(connection);
+    if (bounded === undefined) {
+      bounded = new SqlKyselyMysqlConnection(
+        connection,
+        timeoutMs,
+        database as Partial<MysqlKiller>,
+      );
+      wrapped.set(connection, bounded);
+    }
+    return bounded;
+  };
   const pending = new Set<() => void>();
   let isEnded = false;
   return {
@@ -220,6 +245,13 @@ function keptMysqlPool(database: SqlBase): MysqlPool {
         cancel();
         return;
       }
+      // Inside an open transaction of the connection: its connection, borrowed (join-dialect.ts).
+      const held = database.activeNative() as
+        { readonly connection: MysqlPoolConnection } | undefined;
+      if (held !== undefined) {
+        callback(undefined, boundedOf(held.connection));
+        return;
+      }
       pending.add(cancel);
       const acquiring = getConnection();
       void limits
@@ -232,16 +264,7 @@ function keptMysqlPool(database: SqlBase): MysqlPool {
               connection.release();
               return;
             }
-            let bounded = wrapped.get(connection);
-            if (bounded === undefined) {
-              bounded = new SqlKyselyMysqlConnection(
-                connection,
-                timeoutMs,
-                database as Partial<MysqlKiller>,
-              );
-              wrapped.set(connection, bounded);
-            }
-            callback(undefined, bounded);
+            callback(undefined, boundedOf(connection));
           },
           (e: unknown) => {
             if (pending.delete(cancel)) {
@@ -265,12 +288,14 @@ sqlKyselyTypes.register('postgres', {
   packageName: '@leyyo/sql-postgres',
   load: async () => (await import('@leyyo/sql-postgres')).SqlPostgres,
   dialectOf: (database) => new PostgresDialect({ pool: keptPostgresPool(database) }),
+  isJoining: true,
 });
 sqlKyselyTypes.register('mysql', {
   config: 'leyyo.sql.mysql.SqlMysqlConfig',
   packageName: '@leyyo/sql-mysql',
   load: async () => (await import('@leyyo/sql-mysql')).SqlMysql,
   dialectOf: (database) => new MysqlDialect({ pool: keptMysqlPool(database) }),
+  isJoining: true,
 });
 sqlKyselyTypes.register('sqlite', {
   config: 'leyyo.sql.sqlite.SqlSqliteConfig',
@@ -278,4 +303,5 @@ sqlKyselyTypes.register('sqlite', {
   load: async () => (await import('@leyyo/sql-sqlite')).SqlSqlite,
   // Through the connection's queue, never on its database directly (sqlite-lease.ts).
   dialectOf: (database) => new SqliteLeaseDialect(database as SqlSqlite),
+  isJoining: true,
 });

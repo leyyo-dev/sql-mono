@@ -13,6 +13,7 @@ import {
   type SqlKyselyType,
   type SqlKyselyTypes,
 } from './registry.ts';
+import { SqlKyselyJoinDialect } from './join-dialect.ts';
 import { KYSELY_SPEC } from './spec.ts';
 
 /** What `.native(...)` takes: Kysely's own config (`plugins`, `log`), without the dialect. */
@@ -127,7 +128,9 @@ export class SqlKysely<DB extends SqlKyselyDatabase = SqlKyselyDatabase> extends
 
   /**
    * The Kysely instance, typed by the tables of the database, created on first use once the
-   * connection is open.
+   * connection is open. Inside an open transaction of the connection (`@Transactional`,
+   * `database.transaction(...)`) its statements run on that transaction's client and so commit and
+   * roll back with it, and its `transaction()` is a savepoint of it.
    * @throws {DeveloperError} `leyyo.sql.kysely.not-resolved` before bootstrap,
    * `leyyo.sql.not-open` while the connection is closed.
    * @throws {SqlUnavailableError} while an optional connection it shares is down; it is built once
@@ -137,10 +140,15 @@ export class SqlKysely<DB extends SqlKyselyDatabase = SqlKyselyDatabase> extends
     if (this._native === undefined) {
       this.assertUp();
     }
-    this._native ??= new Kysely<DB>({
-      ...this.options,
-      dialect: this.entry.dialectOf(this.database),
-    });
+    if (this._native === undefined) {
+      const database = this.database;
+      const dialect = this.entry.dialectOf(database);
+      this._native = new Kysely<DB>({
+        ...this.options,
+        dialect:
+          this.entry.isJoining === true ? new SqlKyselyJoinDialect(dialect, database) : dialect,
+      });
+    }
     return this._native;
   }
 

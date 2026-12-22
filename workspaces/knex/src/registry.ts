@@ -45,6 +45,14 @@ export interface SqlKnexTypeEntry extends SqlLayerTypeEntry {
    * here, e.g. a `SqlKnexLeasePool` over the connections it lends (MSSQL, SQLite).
    */
   readonly poolOf?: (database: SqlBase) => object;
+  /**
+   * The connection of the open transaction of the running call (`@Transactional`,
+   * `database.transaction(...)`), in the form knex's client runs on, `undefined` outside one:
+   * what `database.activeNative()` gives, or what knex takes of it. A type that gives it joins:
+   * inside the transaction knex runs on that connection, so its statements commit and roll back
+   * with it, and a knex transaction is a savepoint of it. A type without it stays outside.
+   */
+  readonly heldOf?: (database: SqlBase) => object | undefined;
 }
 
 /**
@@ -62,6 +70,8 @@ export const sqlKnexTypes: SqlKnexTypeRegistry = new SqlLayerTypeRegistry<SqlKne
 sqlKnexTypes.register('postgres', {
   client: 'pg',
   isPooled: true,
+  // pg's `PoolClient`, as knex takes it of the pool.
+  heldOf: (database) => database.activeNative() as object | undefined,
   config: 'leyyo.sql.postgres.SqlPostgresConfig',
   packageName: '@leyyo/sql-postgres',
   load: async () => (await import('@leyyo/sql-postgres')).SqlPostgres,
@@ -69,6 +79,9 @@ sqlKnexTypes.register('postgres', {
 sqlKnexTypes.register('mysql', {
   client: 'mysql2',
   isPooled: true,
+  // The callback connection under the `PoolConnection` of mysql2/promise: knex runs on that one.
+  heldOf: (database) =>
+    (database.activeNative() as { readonly connection: object } | undefined)?.connection,
   config: 'leyyo.sql.mysql.SqlMysqlConfig',
   packageName: '@leyyo/sql-mysql',
   load: async () => (await import('@leyyo/sql-mysql')).SqlMysql,
@@ -110,6 +123,8 @@ sqlKnexTypes.register('sqlite', {
       const lease = await (database as SqlSqlite).lease();
       return { connection: lease.native, release: lease.release };
     }),
+  // The database the transaction holds; a lease would wait for the transaction it runs in.
+  heldOf: (database) => database.activeNative() as object | undefined,
   config: 'leyyo.sql.sqlite.SqlSqliteConfig',
   packageName: '@leyyo/sql-sqlite',
   load: async () => (await import('@leyyo/sql-sqlite')).SqlSqlite,

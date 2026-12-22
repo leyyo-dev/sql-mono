@@ -277,6 +277,25 @@ await drizzle(client).insert(notes).values(note);
 
 **sql-u422** sql-t419, sql-t420, sql-t421
 
+## knex and Kysely in a `@Transactional` method (2026-12-23)
+
+**Situation.** A service method is `@Transactional` and writes one row through the connection and
+one through the knex or the Kysely instance that shares it; both must be kept or neither.
+
+**In NestJS.** `@nestjs-cls/transactional` with its Knex or Kysely adapter; the code reads the
+transaction from `txHost.tx` instead of the injected instance.
+
+**What Leyyo offers.** `SqlKnex.native` and `SqlKysely.native` follow the open transaction of the
+running call on PostgreSQL, MySQL and SQLite: nothing to pass, the injected instance stays the
+object the code uses. A transaction of knex or Kysely begun inside is a savepoint of the open one;
+outside one it is the library's own.
+
+**What it does not bring.** knex on SQL Server and Oracle, and the types other packages register
+until they say how (`heldOf`, `isJoining`). The isolation level a nested transaction asks for is
+not applied.
+
+**sql-u434** sql-t424, sql-t425, sql-t426, sql-t427, sql-t428, sql-t429, sql-t430, sql-t431, sql-t432, sql-t433
+
 ## A shared suite every driver passes
 
 **Situation.** Five drivers written by hand drift: one maps a timeout differently, one closes its

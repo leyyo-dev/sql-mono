@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.30 (2026-12-23)
+
+sql-knex, sql-kysely: join an open transaction of the connection on PostgreSQL, MySQL and SQLite; a transaction of theirs inside it is a savepoint (sql-423)
+
 ## 2.0.29 (2026-12-17)
 
 Give the Kysely close test its own id (sql-t411)

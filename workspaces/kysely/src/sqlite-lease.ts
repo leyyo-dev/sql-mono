@@ -75,6 +75,11 @@ class SqliteLeaseDriver extends SqliteDriver {
 
   override async acquireConnection(): Promise<DatabaseConnection> {
     this._assertAvailable();
+    // Inside an open transaction of the connection: the database it holds, with nothing to give back.
+    const held = this._database.activeNative();
+    if (held !== undefined) {
+      return new SqliteLeaseConnection(held);
+    }
     const lease = await this._database.lease();
     if (this._isDestroyed) {
       lease.release();

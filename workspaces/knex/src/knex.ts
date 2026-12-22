@@ -63,6 +63,65 @@ function preserveExternalPoolOnDestroy(
   };
 }
 
+/** The members of a knex client the joining replaces. */
+interface JoiningClient {
+  acquireConnection(): Promise<object>;
+  releaseConnection(connection: object): Promise<void>;
+  transaction(container: unknown, config?: unknown, outerTx?: unknown): unknown;
+}
+
+/**
+ * Makes a knex join the open transaction of its leyyo connection (`@Transactional`,
+ * `database.transaction(...)`): while one is open, the connection knex acquires is the one the
+ * transaction holds (`held`, read at every acquire), borrowed and never given back to the pool
+ * here, so the statements of the knex commit and roll back with the transaction. A knex
+ * transaction begun inside it is a savepoint of it, as knex's own nested transactions are (a
+ * `BEGIN` cannot run inside it and a `COMMIT` would end it): a throw or `trx.rollback()` undoes
+ * only its statements, and the isolation level stays that of the open transaction. Outside one,
+ * knex runs as it is.
+ */
+function joinTransactions(client: JoiningClient, held: () => object | undefined): void {
+  const acquire = client.acquireConnection.bind(client);
+  const release = client.releaseConnection.bind(client);
+  // The method of the client's class: a joined transaction runs it on a client that says it is in
+  // a transaction already.
+  const own = Object.getPrototypeOf(client) as JoiningClient;
+  // How often each connection is borrowed now; a borrowed one is the transaction's to give back.
+  const borrowed = new Map<object, number>();
+  client.acquireConnection = () => {
+    const connection = held();
+    if (connection === undefined) {
+      return acquire();
+    }
+    borrowed.set(connection, (borrowed.get(connection) ?? 0) + 1);
+    return Promise.resolve(connection);
+  };
+  client.releaseConnection = (connection) => {
+    const count = borrowed.get(connection);
+    if (count === undefined) {
+      return release(connection);
+    }
+    if (count === 1) {
+      borrowed.delete(connection);
+    } else {
+      borrowed.set(connection, count - 1);
+    }
+    return Promise.resolve();
+  };
+  client.transaction = (container, config, outerTx) => {
+    if (outerTx !== undefined && outerTx !== null) {
+      return own.transaction.call(client, container, config, outerTx);
+    }
+    if (held() === undefined) {
+      return own.transaction.call(client, container, config, outerTx);
+    }
+    // `transacting` makes knex open a savepoint instead of a transaction, and release or roll
+    // back to it at the end.
+    const joined = Object.create(client, { transacting: { value: true } }) as JoiningClient;
+    return own.transaction.call(joined, container, config, outerTx);
+  };
+}
+
 /** The pool of the knexes, with the methods the package uses itself; not exported from the package. */
 class SqlKnexPoolImpl extends SqlLayerPool<SqlKnex> implements SqlKnexPool {
   constructor() {
@@ -167,7 +226,10 @@ export class SqlKnex extends SqlLayerItemBase<SqlKnexTypeEntry, SqlKnexNative> {
   }
 
   /**
-   * The knex instance, created on first use once the connection is open.
+   * The knex instance, created on first use once the connection is open. Inside an open
+   * transaction of the connection (`@Transactional`, `database.transaction(...)`) on `postgres`,
+   * `mysql` and `sqlite` its statements run on that transaction's connection and so commit and
+   * roll back with it, and its `transaction` is a savepoint of it.
    * @throws {DeveloperError} `leyyo.sql.knex.not-resolved` before bootstrap,
    * `leyyo.sql.not-open` while the connection is closed.
    * @throws {SqlUnavailableError} while an optional connection it shares is down; it is built once
@@ -189,6 +251,10 @@ export class SqlKnex extends SqlLayerItemBase<SqlKnexTypeEntry, SqlKnexNative> {
         client: entry.isPooled ? boundedClientOf(client, database) : client,
         ...pool,
       });
+      const heldOf = entry.heldOf;
+      if (entry.isPooled && heldOf !== undefined) {
+        joinTransactions(native.client as JoiningClient, () => heldOf(database));
+      }
       if (entry.isPooled) {
         preserveExternalPoolOnDestroy(
           native.client as ExternalPoolClient,

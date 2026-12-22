@@ -97,6 +97,14 @@ class UserService {
   transaction waits forever, so run it on the transaction. Destroying the Kysely instance never ends that pool or closes that database (sql-t139, sql-t144).
   Errors are Kysely's and the library's; `kx.database.mapError(e)` maps them to the error classes
   of `@leyyo/sql`.
+- **`@Transactional`.** A transaction of the leyyo connection (`@Transactional` of `@leyyo/sql`,
+  `database.transaction(...)`) covers the statements of Kysely on the three types: inside its work
+  Kysely runs on the client the transaction holds (`database.activeNative()`, read at every
+  statement), so they are committed and rolled back with it, next to the connection's own
+  statements (sql-t424, sql-t426, sql-t428). A `native.transaction()` inside it is a savepoint of
+  that transaction: a throw undoes only its statements, and its isolation level and access mode are
+  not applied (sql-t425, sql-t427). Outside one, a Kysely transaction is Kysely's own. A type of
+  another package joins when its entry says `isJoining` and its pool gives the transaction's client.
 - MSSQL and Oracle are not types yet: Kysely's MSSQL dialect runs on tedious, not on the `mssql`
   pool of `@leyyo/sql-mssql`, and Kysely has no dialect of its own for Oracle.
 - **Other types.** A package adds its own type with `sqlKyselyTypes.register(type, { config,

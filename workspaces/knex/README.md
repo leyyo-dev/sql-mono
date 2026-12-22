@@ -87,12 +87,22 @@ class UserService {
   install. On Oracle a `.stream()` without options gets `{}` and gives its rows as objects, as
   queries do: oracledb 6 refuses `undefined` options, and knex never ended such a stream nor gave
   its connection back (sql-t123).
+- **`@Transactional`.** A transaction of the leyyo connection (`@Transactional` of `@leyyo/sql`,
+  `database.transaction(...)`) covers the statements of the knex on `postgres`, `mysql` and
+  `sqlite`: inside its work knex runs on the connection the transaction holds
+  (`database.activeNative()`, read at every statement), so they are committed and rolled back with
+  it, next to the connection's own statements (sql-t429, sql-t431, sql-t433). A
+  `native.transaction(...)` inside it is a savepoint of that transaction, as knex's own nested
+  transactions are: a throw or `trx.rollback()` undoes only its statements, and its isolation level
+  is not applied (sql-t430, sql-t432). Outside one, a knex transaction is knex's own. On `mssql`
+  and `oracle`, and on a type of another package that gives no `heldOf`, the knex still runs
+  outside the transaction.
 - `execute(query)` runs a query, a raw statement or a schema change through the connection's
   `execute`, with the error classes of `@leyyo/sql`; on MSSQL the affected rows of an update or a
   delete come from the `select @@rowcount` knex adds. Errors of `await kx.native(...)` are the
   library's; `kx.database.mapError(e)` maps them.
 - **Other types.** A package adds its own type, for its own driver, with
-  `sqlKnexTypes.register(type, { client, isPooled, poolOf, config, packageName, load })` and adds its
+  `sqlKnexTypes.register(type, { client, isPooled, poolOf, heldOf, config, packageName, load })` and adds its
   options to `SqlKnexTypes` (`declare module '@leyyo/sql-knex'`). This creates nothing, so it is
   not an attach. leyyo/newsql-mono registers `cockroachdb`, `yugabytedb` and `tidb` this way.
 

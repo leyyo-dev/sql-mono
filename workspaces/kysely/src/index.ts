@@ -2,6 +2,7 @@ import './guard.ts';
 
 export { SqlKyselyHost } from './host.ts';
 export { InjectKysely } from './inject.ts';
+export { SqlKyselyJoinDialect } from './join-dialect.ts';
 export {
   kyselies,
   SqlKysely,

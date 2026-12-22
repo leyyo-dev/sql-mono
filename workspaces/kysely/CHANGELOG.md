@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.31 (2026-12-23)
+
+sql-kysely: SqlKyselyJoinDialect is exported, for a layer that builds its own Kysely on a type's dialect (orm-242)
+
 ## 2.0.30 (2026-12-23)
 
 sql-knex, sql-kysely: join an open transaction of the connection on PostgreSQL, MySQL and SQLite; a transaction of theirs inside it is a savepoint (sql-423)

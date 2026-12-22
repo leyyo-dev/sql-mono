@@ -105,6 +105,9 @@ class UserService {
   that transaction: a throw undoes only its statements, and its isolation level and access mode are
   not applied (sql-t425, sql-t427). Outside one, a Kysely transaction is Kysely's own. A type of
   another package joins when its entry says `isJoining` and its pool gives the transaction's client.
+  A layer that builds its own Kysely on a type's dialect (`sqlKyselyTypes.find(type).dialectOf(db)`)
+  joins the same way by wrapping it: `new SqlKyselyJoinDialect(dialect, db)` when the entry says
+  `isJoining`.
 - MSSQL and Oracle are not types yet: Kysely's MSSQL dialect runs on tedious, not on the `mssql`
   pool of `@leyyo/sql-mssql`, and Kysely has no dialect of its own for Oracle.
 - **Other types.** A package adds its own type with `sqlKyselyTypes.register(type, { config,

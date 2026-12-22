@@ -1,5 +1,7 @@
+import { createRequire } from 'node:module';
 import {
   SqlLayerTypeRegistry,
+  SqlUnavailableError,
   type SqlBase,
   type SqlLayerDriver,
   type SqlLayerTypeEntry,
@@ -50,9 +52,10 @@ export interface SqlKnexTypeEntry extends SqlLayerTypeEntry {
    * `database.transaction(...)`), in the form knex's client runs on, `undefined` outside one:
    * what `database.activeNative()` gives, or what knex takes of it. A type that gives it joins:
    * inside the transaction knex runs on that connection, so its statements commit and roll back
-   * with it, and a knex transaction is a savepoint of it. A type without it stays outside.
+   * with it, and a knex transaction is a savepoint of it. A type without it stays outside. `client`
+   * is the client of the knex, for a type whose connections knex prepares itself.
    */
-  readonly heldOf?: (database: SqlBase) => object | undefined;
+  readonly heldOf?: (database: SqlBase, client: Knex.Client) => object | undefined;
 }
 
 /**
@@ -86,6 +89,63 @@ sqlKnexTypes.register('mysql', {
   packageName: '@leyyo/sql-mysql',
   load: async () => (await import('@leyyo/sql-mysql')).SqlMysql,
 });
+/** What knex adds to an oracledb connection it runs on, and reads of it. */
+interface KnexOracleUtils {
+  monkeyPatchConnection(connection: object, client: object): void;
+}
+
+/** The oracledb client of knex, as the joining calls it. */
+interface KnexOracleClient {
+  checkVersion(connection: object): unknown;
+}
+
+// The dialects of knex have no exports map, so their modules are required by path, when used.
+const requireDialect = createRequire(import.meta.url);
+
+/** The connection of each open Oracle transaction as knex takes it. */
+const oracleHeld = new WeakMap<object, object>();
+
+/**
+ * The oracledb connection of an open transaction as knex runs on it: knex prepares every
+ * connection it acquires (its own `executeAsync`, `commitAsync`, `rollbackAsync`) and commits after
+ * each statement outside a transaction of its own, and after each of its transactions. Here what
+ * knex adds stays on a stand-in, never on the connection, and its commit, rollback and close do
+ * nothing: the transaction ends where it began. A knex transaction inside is a savepoint, which
+ * knex rolls back to by statement.
+ */
+function oracleHeldOf(connection: object, client: object): object {
+  let held = oracleHeld.get(connection);
+  if (held === undefined) {
+    const added = new Map<PropertyKey, unknown>();
+    const stand = new Proxy(connection, {
+      get(target, key) {
+        if (added.has(key)) {
+          return added.get(key);
+        }
+        const value: unknown = Reflect.get(target, key, target);
+        return typeof value === 'function'
+          ? (value as (...args: unknown[]) => unknown).bind(target)
+          : value;
+      },
+      set(_target, key, value) {
+        added.set(key, value);
+        return true;
+      },
+    });
+    const utils = requireDialect('knex/lib/dialects/oracledb/utils') as KnexOracleUtils;
+    utils.monkeyPatchConnection(stand, client);
+    const nothing = (): Promise<void> => Promise.resolve();
+    added.set('commitAsync', nothing);
+    added.set('rollbackAsync', nothing);
+    added.set('close', nothing);
+    // The limits knex takes from the server's version, as at its own acquire.
+    (client as KnexOracleClient).checkVersion(stand);
+    oracleHeld.set(connection, stand);
+    held = stand;
+  }
+  return held;
+}
+
 /** The part of an mssql `ConnectionPool` that lends its tedious connections. */
 interface MssqlLender {
   acquire(): Promise<object>;
@@ -103,6 +163,25 @@ sqlKnexTypes.register('mssql', {
       return { connection, release: () => pool.release(connection) };
     });
   },
+  // The tedious connection the mssql `Transaction` holds: knex runs on that one. One connection
+  // runs one request at a time, so the statements of the knex and of the connection are awaited
+  // one after the other inside the transaction.
+  heldOf: (database) => {
+    const tx = database.activeNative() as
+      { readonly _acquiredConnection?: object | null } | undefined;
+    if (tx === undefined) {
+      return undefined;
+    }
+    if (tx._acquiredConnection === undefined || tx._acquiredConnection === null) {
+      // The server ended the transaction: on the pool the statement would run outside it.
+      throw new SqlUnavailableError({
+        connection: database.name,
+        driver: database.tech,
+        op: 'acquire',
+      });
+    }
+    return tx._acquiredConnection;
+  },
   config: 'leyyo.sql.mssql.SqlMssqlConfig',
   packageName: '@leyyo/sql-mssql',
   load: async () => (await import('@leyyo/sql-mssql')).SqlMssql,
@@ -110,6 +189,10 @@ sqlKnexTypes.register('mssql', {
 sqlKnexTypes.register('oracle', {
   client: 'oracledb',
   isPooled: true,
+  heldOf: (database, client) => {
+    const connection = database.activeNative() as object | undefined;
+    return connection === undefined ? undefined : oracleHeldOf(connection, client);
+  },
   config: 'leyyo.sql.oracle.SqlOracleConfig',
   packageName: '@leyyo/sql-oracle',
   load: async () => (await import('@leyyo/sql-oracle')).SqlOracle,

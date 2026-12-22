@@ -116,9 +116,12 @@ function joinTransactions(client: JoiningClient, held: () => object | undefined)
       return own.transaction.call(client, container, config, outerTx);
     }
     // `transacting` makes knex open a savepoint instead of a transaction, and release or roll
-    // back to it at the end.
+    // back to it at the end. An outer transaction that never completes stands for the open one:
+    // with it the dialects that name their savepoints (MSSQL) name this one, so its rollback
+    // goes back to the savepoint, not to the start of the open transaction.
     const joined = Object.create(client, { transacting: { value: true } }) as JoiningClient;
-    return own.transaction.call(joined, container, config, outerTx);
+    const outer = { _lastChild: Promise.resolve(), isCompleted: (): boolean => false };
+    return own.transaction.call(joined, container, config, outer);
   };
 }
 
@@ -227,8 +230,8 @@ export class SqlKnex extends SqlLayerItemBase<SqlKnexTypeEntry, SqlKnexNative> {
 
   /**
    * The knex instance, created on first use once the connection is open. Inside an open
-   * transaction of the connection (`@Transactional`, `database.transaction(...)`) on `postgres`,
-   * `mysql` and `sqlite` its statements run on that transaction's connection and so commit and
+   * transaction of the connection (`@Transactional`, `database.transaction(...)`) its statements
+   * run on that transaction's connection and so commit and
    * roll back with it, and its `transaction` is a savepoint of it.
    * @throws {DeveloperError} `leyyo.sql.knex.not-resolved` before bootstrap,
    * `leyyo.sql.not-open` while the connection is closed.
@@ -253,7 +256,8 @@ export class SqlKnex extends SqlLayerItemBase<SqlKnexTypeEntry, SqlKnexNative> {
       });
       const heldOf = entry.heldOf;
       if (entry.isPooled && heldOf !== undefined) {
-        joinTransactions(native.client as JoiningClient, () => heldOf(database));
+        const client = native.client as Knex.Client;
+        joinTransactions(client, () => heldOf(database, client));
       }
       if (entry.isPooled) {
         preserveExternalPoolOnDestroy(

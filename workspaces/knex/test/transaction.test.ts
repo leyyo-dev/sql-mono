@@ -3,7 +3,9 @@ import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
 import { sqls, type SqlBase, type SqlServerOptions } from '@leyyo/sql';
 import { knexes, SqlKnex, SqlKnexHost, type SqlKnexType } from '@leyyo/sql-knex';
+import { SqlMssql } from '@leyyo/sql-mssql';
 import { SqlMysql } from '@leyyo/sql-mysql';
+import { SqlOracle } from '@leyyo/sql-oracle';
 import { SqlPostgres } from '@leyyo/sql-postgres';
 import { SqlSqlite } from '@leyyo/sql-sqlite';
 
@@ -25,12 +27,22 @@ function server(prefix: string): SqlServerOptions {
   };
 }
 
-/** The ids in the table, in order, read outside any transaction. */
-async function idsOf(database: SqlBase): Promise<number[]> {
-  const { rows } = await database.execute<{ id: number }>(
-    'SELECT id FROM knex_tx_note ORDER BY id',
+/** The ids in the table, in order, read outside any transaction through the connection. */
+async function idsOf(item: SqlKnex): Promise<number[]> {
+  const { rows } = await item.execute<{ id: number | string }>(
+    item.native('knex_tx_note').select('id').orderBy('id'),
   );
-  return rows.map((r) => r.id);
+  return rows.map((r) => Number(r.id));
+}
+
+/** Writes a row through the connection itself (`database.execute`), in the type's own SQL. */
+async function own(item: SqlKnex, id: number): Promise<void> {
+  await item.execute(item.native('knex_tx_note').insert({ id, title: 'own' }));
+}
+
+/** Empties the table through the connection. */
+async function clear(item: SqlKnex): Promise<void> {
+  await item.execute(item.native('knex_tx_note').delete());
 }
 
 /** The attached connection and a knex instance sharing it, with an empty table. */
@@ -41,10 +53,11 @@ async function shared(database: SqlBase, type: SqlKnexType, options: object): Pr
     .attach();
   await new SqlKnexHost().resolve();
   assert.equal(item.isOwned, false);
-  await database.execute(
-    'CREATE TABLE IF NOT EXISTS knex_tx_note (id INTEGER PRIMARY KEY, title VARCHAR(64) NOT NULL)',
-  );
-  await database.execute('DELETE FROM knex_tx_note');
+  await item.native.schema.dropTableIfExists('knex_tx_note');
+  await item.native.schema.createTable('knex_tx_note', (t) => {
+    t.integer('id').primary();
+    t.string('title', 64).notNullable();
+  });
   return item;
 }
 
@@ -52,7 +65,7 @@ async function shared(database: SqlBase, type: SqlKnexType, options: object): Pr
 async function covers(database: SqlBase, item: SqlKnex): Promise<void> {
   await assert.rejects(
     database.transaction(async () => {
-      await database.execute("INSERT INTO knex_tx_note (id, title) VALUES (1, 'own')");
+      await own(item, 1);
       await item.native('knex_tx_note').insert({ id: 2, title: 'knex' });
       // knex reads what the transaction wrote: it runs on its client.
       const seen = await item.native('knex_tx_note').select<{ id: number }[]>('id');
@@ -61,12 +74,12 @@ async function covers(database: SqlBase, item: SqlKnex): Promise<void> {
     }),
     { message: /roll back/ },
   );
-  testMatch.same(await idsOf(database), []);
+  testMatch.same(await idsOf(item), []);
   await database.transaction(async () => {
-    await database.execute("INSERT INTO knex_tx_note (id, title) VALUES (1, 'own')");
+    await own(item, 1);
     await item.native('knex_tx_note').insert({ id: 2, title: 'knex' });
   });
-  testMatch.same(await idsOf(database), [1, 2]);
+  testMatch.same(await idsOf(item), [1, 2]);
 }
 
 /** A knex transaction inside it is a savepoint; outside one it is knex's own. */
@@ -84,7 +97,7 @@ async function nests(database: SqlBase, item: SqlKnex): Promise<void> {
       await trx('knex_tx_note').insert({ id: 3, title: 'kept' });
     });
   });
-  testMatch.same(await idsOf(database), [1, 3]);
+  testMatch.same(await idsOf(item), [1, 3]);
   // Outside a transaction of the connection: knex's own, which commits and rolls back itself.
   await item.native.transaction(async (trx) => {
     await trx('knex_tx_note').insert({ id: 4, title: 'own' });
@@ -96,9 +109,9 @@ async function nests(database: SqlBase, item: SqlKnex): Promise<void> {
     }),
     { message: /own/ },
   );
-  testMatch.same(await idsOf(database), [1, 3, 4]);
+  testMatch.same(await idsOf(item), [1, 3, 4]);
   // The client went back to the pool each time: a statement of the connection still runs.
-  await database.execute('DELETE FROM knex_tx_note');
+  await clear(item);
 }
 
 describe('SQLite in a transaction of the leyyo connection', () => {
@@ -148,7 +161,38 @@ describe.skipIf(env['SQL_MYSQL_HOST'] === undefined)(
       const database = SqlMysql.create().configure(options).attach();
       const item = await shared(database, 'mysql', options);
       await covers(database, item);
-      await database.execute('DELETE FROM knex_tx_note');
+      await clear(item);
+      await nests(database, item);
+      await database.close();
+    });
+  },
+);
+
+describe.skipIf(env['SQL_MSSQL_HOST'] === undefined)(
+  'SQL Server in a transaction of the leyyo connection',
+  () => {
+    test('[sql-t435] a transaction of the connection covers the statements of knex, and a knex transaction inside it is a savepoint', async () => {
+      // On loopback, without TLS: the test container's certificate is self-signed.
+      const options = { ...server('SQL_MSSQL'), ssl: false };
+      const database = SqlMssql.create().configure(options).attach();
+      const item = await shared(database, 'mssql', options);
+      await covers(database, item);
+      await clear(item);
+      await nests(database, item);
+      await database.close();
+    });
+  },
+);
+
+describe.skipIf(env['SQL_ORACLE_HOST'] === undefined)(
+  'Oracle in a transaction of the leyyo connection',
+  () => {
+    test('[sql-t436] a transaction of the connection covers the statements of knex, and a knex transaction inside it is a savepoint', async () => {
+      const options = server('SQL_ORACLE');
+      const database = SqlOracle.create().configure(options).attach();
+      const item = await shared(database, 'oracle', options);
+      await covers(database, item);
+      await clear(item);
       await nests(database, item);
       await database.close();
     });

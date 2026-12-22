@@ -290,11 +290,12 @@ running call on PostgreSQL, MySQL and SQLite: nothing to pass, the injected inst
 object the code uses. A transaction of knex or Kysely begun inside is a savepoint of the open one;
 outside one it is the library's own.
 
-**What it does not bring.** knex on SQL Server and Oracle, and the types other packages register
-until they say how (`heldOf`, `isJoining`). The isolation level a nested transaction asks for is
-not applied.
+knex also joins on SQL Server and Oracle.
 
-**sql-u434** sql-t424, sql-t425, sql-t426, sql-t427, sql-t428, sql-t429, sql-t430, sql-t431, sql-t432, sql-t433
+**What it does not bring.** The types other packages register, until they say how (`heldOf`,
+`isJoining`). The isolation level a nested transaction asks for is not applied.
+
+**sql-u434** sql-t424, sql-t425, sql-t426, sql-t427, sql-t428, sql-t429, sql-t430, sql-t431, sql-t432, sql-t433, sql-t435, sql-t436
 
 ## A shared suite every driver passes
 

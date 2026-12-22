@@ -88,15 +88,17 @@ class UserService {
   queries do: oracledb 6 refuses `undefined` options, and knex never ended such a stream nor gave
   its connection back (sql-t123).
 - **`@Transactional`.** A transaction of the leyyo connection (`@Transactional` of `@leyyo/sql`,
-  `database.transaction(...)`) covers the statements of the knex on `postgres`, `mysql` and
-  `sqlite`: inside its work knex runs on the connection the transaction holds
-  (`database.activeNative()`, read at every statement), so they are committed and rolled back with
-  it, next to the connection's own statements (sql-t429, sql-t431, sql-t433). A
-  `native.transaction(...)` inside it is a savepoint of that transaction, as knex's own nested
-  transactions are: a throw or `trx.rollback()` undoes only its statements, and its isolation level
-  is not applied (sql-t430, sql-t432). Outside one, a knex transaction is knex's own. On `mssql`
-  and `oracle`, and on a type of another package that gives no `heldOf`, the knex still runs
-  outside the transaction.
+  `database.transaction(...)`) covers the statements of the knex on every type: inside its work
+  knex runs on the connection the transaction holds (`database.activeNative()`, read at every
+  statement), so they are committed and rolled back with it, next to the connection's own
+  statements (sql-t429, sql-t431, sql-t433, sql-t435, sql-t436). A `native.transaction(...)` inside
+  it is a savepoint of that transaction, as knex's own nested transactions are: a throw or
+  `trx.rollback()` undoes only its statements, and its isolation level is not applied (sql-t430,
+  sql-t432). Outside one, a knex transaction is knex's own. On MSSQL the transaction's one
+  connection runs one request at a time, so await the statements of the knex and of the connection
+  one after the other inside it. On Oracle, what knex adds to a connection it runs on stays off the
+  transaction's connection, and knex's commit after each statement does nothing there. A type of
+  another package joins when its entry gives `heldOf`.
 - `execute(query)` runs a query, a raw statement or a schema change through the connection's
   `execute`, with the error classes of `@leyyo/sql`; on MSSQL the affected rows of an update or a
   delete come from the `select @@rowcount` knex adds. Errors of `await kx.native(...)` are the

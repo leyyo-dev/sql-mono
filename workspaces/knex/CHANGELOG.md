@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.31 (2026-12-23)
+
+sql-knex, sql-kysely: knex and kysely are re-exported from a /sdk entry, not from the main entry (sql-314)
+
 ## 2.0.30 (2026-12-23)
 
 sql-knex: the knex joins an open transaction on SQL Server and Oracle too (sql-423)

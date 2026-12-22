@@ -19,5 +19,3 @@ export {
   type SqlKyselyTypeRegistry,
   type SqlKyselyTypes,
 } from './registry.ts';
-// The only Kysely of the process; applications import it from here.
-export * as kysely from 'kysely';

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.32 (2026-12-23)
+
+sql-knex, sql-kysely: knex and kysely are re-exported from a /sdk entry, not from the main entry (sql-314)
+
 ## 2.0.31 (2026-12-23)
 
 sql-kysely: SqlKyselyJoinDialect is exported, for a layer that builds its own Kysely on a type's dialect (orm-242)

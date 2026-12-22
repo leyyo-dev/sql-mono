@@ -31,7 +31,8 @@ Stability: experimental, no stability promise yet.
 # @leyyo/sql-knex
 
 Knex on a SQL database of a type: `postgres`, `mysql`, `mssql`, `oracle`, `sqlite`, and the types
-other packages register. Applications import `knex` from here and never install it themselves (sql-t345);
+other packages register. Applications import `knex` from the `/sdk` entry (`import { knex } from '@leyyo/sql-knex/sdk'`),
+never from the main entry, and never install it themselves (sql-t345);
 they install the driver of the type they use (`@leyyo/sql-postgres`, ...), an optional peer of this
 package, loaded at bootstrap.
 

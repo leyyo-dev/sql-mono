@@ -658,10 +658,11 @@ describe('await on SQLite', () => {
     },
   );
 
-  test('[sql-t345] applications take knex from the package: it is the library itself', async () => {
-    const { knex } = await import('@leyyo/sql-knex');
+  test('[sql-t345] applications take knex from the /sdk entry: it is the library itself', async () => {
+    const { knex } = await import('@leyyo/sql-knex/sdk');
     const library = await import('knex');
     assert.equal(knex, library.default);
+    assert.equal('knex' in (await import('@leyyo/sql-knex')), false, 'not in the main entry');
   });
 
   test('[sql-t370] Knex close lets an active transaction roll back and return its lease', async () => {

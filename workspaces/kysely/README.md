@@ -41,7 +41,8 @@ Stability: experimental, no stability promise yet.
 # @leyyo/sql-kysely
 
 Kysely on a SQL database of a type: `postgres`, `mysql`, `sqlite`, and the types other packages
-register. Applications import `kysely` from here and never install it themselves (sql-t346); they install the
+register. Applications import `kysely` from the `/sdk` entry (`import { kysely } from '@leyyo/sql-kysely/sdk'`),
+never from the main entry, and never install it themselves (sql-t346); they install the
 driver of the type they use (`@leyyo/sql-postgres`, ...), an optional peer of this package, loaded
 at bootstrap.
 

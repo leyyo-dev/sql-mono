@@ -18,10 +18,10 @@ import {
   kyselies,
   SqlKysely,
   SqlKyselyHost,
-  kysely,
   sqlKyselyTypes,
   type SqlKyselyType,
 } from '@leyyo/sql-kysely';
+import { kysely } from '@leyyo/sql-kysely/sdk';
 import { SqlMysql } from '@leyyo/sql-mysql';
 import { mysql } from '@leyyo/sql-mysql/sdk';
 import { SqlPostgres } from '@leyyo/sql-postgres';
@@ -454,10 +454,11 @@ describe.skipIf(env['SQL_MYSQL_HOST'] === undefined)('MySQL server', () => {
 });
 
 describe('configure and named', () => {
-  test('[sql-t346] applications take kysely from the package: it is the library itself', async () => {
+  test('[sql-t346] applications take kysely from the /sdk entry: it is the library itself', async () => {
     const library = await import('kysely');
     assert.equal(kysely.Kysely, library.Kysely);
     assert.equal(kysely.sql, library.sql);
+    assert.equal('kysely' in (await import('@leyyo/sql-kysely')), false, 'not in the main entry');
   });
 
   test('[sql-t147] the static configure and named start a setup that is attached at the start', async () => {

@@ -19,5 +19,3 @@ export {
   type SqlKnexTypeRegistry,
   type SqlKnexTypes,
 } from './registry.ts';
-// The only knex of the process; applications import it from here.
-export { default as knex, type Knex } from 'knex';

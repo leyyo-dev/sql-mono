@@ -1,0 +1,116 @@
+{
+  "runs": [
+    {
+      "package": "@leyyo/sql-mysql",
+      "target": "MySQL 8.4 (mysql:8.4)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "pass",
+      "tests": 24
+    },
+    {
+      "package": "@leyyo/sql-knex",
+      "target": "PostgreSQL 16 (postgres:16-alpine)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "pass",
+      "tests": 4
+    },
+    {
+      "package": "@leyyo/sql-knex",
+      "target": "MySQL 8.4 (mysql:8.4)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "pass",
+      "tests": 3
+    },
+    {
+      "package": "@leyyo/sql-postgres",
+      "target": "PostgreSQL 16 (postgres:16-alpine)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "pass",
+      "tests": 27
+    },
+    {
+      "package": "@leyyo/sql-kysely",
+      "target": "PostgreSQL 16 (postgres:16-alpine)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "pass",
+      "tests": 4
+    },
+    {
+      "package": "@leyyo/sql-kysely",
+      "target": "MySQL 8.4 (mysql:8.4)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "pass",
+      "tests": 2
+    },
+    {
+      "package": "@leyyo/sql-oracle",
+      "target": "Oracle Database 23ai Free (gvenzl/oracle-free:23-slim)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "pass",
+      "tests": 22
+    },
+    {
+      "package": "@leyyo/sql-knex",
+      "target": "Oracle Database 23ai Free (gvenzl/oracle-free:23-slim)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "pass",
+      "tests": 3
+    },
+    {
+      "package": "@leyyo/sql-knex",
+      "target": "SQL Server 2025 (mcr.microsoft.com/mssql/server:2025-latest)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "pass",
+      "tests": 3
+    },
+    {
+      "package": "@leyyo/sql-mssql",
+      "target": "SQL Server 2025 (mcr.microsoft.com/mssql/server:2025-latest)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "pass",
+      "tests": 24
+    },
+    {
+      "package": "@leyyo/sql-firebird",
+      "target": "Firebird 5 (firebirdsql/firebird:5)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "pass",
+      "tests": 21
+    },
+    {
+      "package": "@leyyo/sql-migrate",
+      "target": "MySQL 8.4 (mysql:8.4)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "pass",
+      "tests": 1
+    },
+    {
+      "package": "@leyyo/sql-migrate",
+      "target": "PostgreSQL 16 (postgres:16-alpine)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "pass",
+      "tests": 2
+    },
+    {
+      "package": "@leyyo/sql-migrate",
+      "target": "Firebird 5 (firebirdsql/firebird:5)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "fail",
+      "tests": 3
+    }
+  ]
+}

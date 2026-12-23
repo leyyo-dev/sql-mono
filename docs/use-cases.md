@@ -464,6 +464,46 @@ await sqls.get().execute('SELECT 1');
 
 **sql-u309** sql-t304, sql-t305, sql-t306, sql-t307, sql-t308, sql-t312
 
+## A connection attached inside a bootstrap hook (2026-12-23)
+
+**Situation.** A service reads from its config which database it runs on, so it loads the driver
+and attaches the connection in a bootstrap hook, once the config is loaded. The hook runs after the
+host of the SQL connections already opened what was attached before the start, so the new
+connection is unknown to it: the first statement fails as unavailable, though the server is up,
+until the application opens and closes the connection by hand.
+
+**In NestJS.** A connection that depends on the config is `TypeOrmModule.forRootAsync` with a
+factory: the module system orders it, and the data source is initialized with the module. A data
+source created later by hand (`new DataSource(...)`) is the application's to initialize and to
+destroy.
+
+**What Leyyo offers.** `.attach()` at any time: before the start, inside a bootstrap or a ready
+hook, or while the application runs. `SqlHost` takes the connection in as it is attached, with no
+`before:` or other declaration by the application.
+
+```ts
+@Injectable()
+class AppSetup {
+  @OnBootstrap()
+  async attach(): Promise<void> {
+    if (config.get(StoreConfig).driver === 'postgres') {
+      const { SqlPostgres, SQL_POSTGRES_CONFIG } = await import('@leyyo/sql-postgres');
+      SqlPostgres.create().configure(SQL_POSTGRES_CONFIG).attach(); // opened by its first statement
+    }
+  }
+}
+```
+
+**What it brings.**
+
+- The connection opens on its first statement (an eager one before the application runs), has its
+  health check and closes at shutdown, like one attached before the start.
+- A wrong config key or an eager connection that cannot open still stops the start, with the same
+  error; nothing fails silently. After the start such a failure is logged as an error.
+- The order of the hooks does not matter: whichever hook uses the connection first opens it, once.
+
+**sql-u449** sql-t437, sql-t438, sql-t439, sql-t440, sql-t441, sql-t442, sql-t443, sql-t444
+
 ## Oracle thick mode opens at start (2026-11-27)
 
 **Situation.** A service talks to an Oracle 11g server through Instant Client (thick mode,

@@ -5,6 +5,7 @@ import {
   type DataSourcePool,
 } from '@leyyo/core';
 import type { SqlBase } from './base.ts';
+import { sqlAttachWatch } from './attach-watch.ts';
 import { sqlHooks, type SqlHook } from './hooks.ts';
 
 /**
@@ -25,6 +26,10 @@ export type SqlPool = DataSourcePool<SqlBase, SqlHook>;
 export const sqls: SqlPool = dataSourcePools.create<SqlBase, SqlHook>({
   hooks: sqlHooks,
   resetKey: 'leyyo.sql.sqls',
+  // One attached after the host started joins the lifecycle too (record-39).
+  onAdd: (database) => {
+    sqlAttachWatch.added(database);
+  },
   errors: {
     notFound: (name, known) => {
       const attached = known.join(', ') || 'none';

@@ -513,3 +513,25 @@ IMMEDIATE`). Not a general lock API (none is needed elsewhere, 2026-11-15).
   that differs only in it, and open a shared connection left for its first statement at their own
   start, after `SqlHost`, through `connections`. The migrations and seeds of
   `@leyyo/sql-migrate` that run at start open only the connections they have steps for.
+- A connection attached after `SqlHost.connect` ran (decided 2026-12-23, record-39, the agent's
+  own decision): the host opens what is attached late, instead of the application declaring
+  `before: [SqlHost]` on its hook (which works, and stays allowed). The pool tells the host of
+  every attach through `onAdd` of its spec and `sqlAttachWatch` (`src/attach-watch.ts`, internal;
+  the host watches from the moment it took its list until its shutdown hook). The host registers
+  the connection with `connections` in the attach itself, so its first statement opens it
+  (`ensureOpen`, one shared open) whichever hook uses it first, and gives it its health check;
+  reading its config and `connections.start` (the open of an eager one) run in the background.
+  `SqlHost.connectLate`, a hook of `ready` and of `verify` (after every ready hook), waits for
+  them and throws the first failure, so a wrong config or an eager required connection that cannot
+  open fails the start with its own error, never silently. After `verify` nothing waits: the
+  failure is logged as an error (`A SQL connection attached after the start failed`) and the
+  statement fails with it. The shutdown hook closes every attached connection, late ones
+  included, and ends the watch: one attached after it is not opened. Why not at the end of
+  bootstrap: the lifecycle of `@leyyo/core` has no such point for a host (`lifecycle.defer` is
+  waited for only after the ready hooks, and belongs to the global lifecycle, not to the one a
+  test makes), and open-on-use makes the order of the hooks irrelevant. Not covered: a host that
+  is itself first loaded inside a hook (a plain `import('@leyyo/sql-postgres')` with no static
+  import of `@leyyo/sql` anywhere) has no bootstrap hook in that start, so nothing watches; core
+  warns `leyyo.core.class.late.linked`. The virtual layers keep the trap: a Kysely or knex
+  instance attached after `SqlKyselyHost` / `SqlKnexHost` ran is never resolved
+  (`SqlLayerPool._verify`, `layer.ts`) and fails with the layer's `not-resolved` developer error.

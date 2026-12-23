@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.50 (2026-12-23)
+
+sql: a store or database attached after the host's bootstrap is opened, checked and closed by the host (record-39)
+
 ## 2.0.49 (2026-12-20)
 
 sql: activeNative, the client of the open transaction, in the base and the six drivers (sql-418)

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/sql-firebird",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "description": "The Firebird driver of the Leyyo SQL base, on node-firebird (pure JavaScript, the wire protocol)",
   "keywords": [
     "leyyo",

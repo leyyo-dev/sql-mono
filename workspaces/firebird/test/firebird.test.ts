@@ -207,6 +207,159 @@ describe.skipIf(!isSet)('Firebird statements', () => {
     assert.ok(down instanceof SqlUnavailableError, String(down));
     testMatch.like(down.params, { driver: 'firebird', op: 'connect' });
   });
+
+  test('[sql-t451] schema statements run at once from two connections all take effect, each tried again when Firebird refuses it', async () => {
+    const other = SqlFirebird.create(`other-${suffix.replace('_', '-')}`)
+      .configure(config.get(SqlFirebirdConfig))
+      .attach();
+    await other.connect();
+    const names = [0, 1, 2, 3, 4, 5].map((i) => `${table}_c${String(i)}`);
+    try {
+      // Firebird refuses a schema change made while another transaction changes the schema, also
+      // of another table: without the tries again about half of these fail (update conflict).
+      await Promise.all(
+        names.map((n, i) => (i % 2 === 0 ? db : other).execute(`CREATE TABLE ${n} (id INTEGER)`)),
+      );
+      const { rows } = await db.execute<{ N: number }>(
+        `SELECT COUNT(*) AS N FROM RDB$RELATIONS WHERE RDB$RELATION_NAME STARTING WITH UPPER('${table}_c')`,
+      );
+      assert.equal(Number(rows[0]?.N), names.length);
+      await Promise.all(names.map((n, i) => (i % 2 === 0 ? db : other).execute(`DROP TABLE ${n}`)));
+    } finally {
+      for (const n of names) {
+        await db.execute(`DROP TABLE ${n}`).catch(() => undefined);
+      }
+      await other.close();
+    }
+  });
+});
+
+/** What a fake pool did, in order. */
+type PoolCall = 'get' | 'begin' | 'query' | 'commit' | 'rollback' | 'detach' | 'destroy';
+
+/**
+ * A fake pool of node-firebird: every connection gives transactions whose statement fails with the
+ * next of `failures.query` and whose commit and rollback fail with `failures.commit` and
+ * `failures.rollback`, as long as there is one.
+ */
+const fakePool = (failures: {
+  query?: (Error | undefined)[];
+  commit?: (Error | undefined)[];
+  rollback?: Error;
+}): { native: object; calls: PoolCall[] } => {
+  const calls: PoolCall[] = [];
+  const step = (call: PoolCall, error: Error | undefined): Promise<void> => {
+    calls.push(call);
+    return error === undefined ? Promise.resolve() : Promise.reject(error);
+  };
+  const native = {
+    getAsync: () => {
+      calls.push('get');
+      return Promise.resolve({
+        connection: {
+          _socket: {
+            destroy: () => {
+              calls.push('destroy');
+            },
+          },
+        },
+        transactionAsync: () => {
+          calls.push('begin');
+          return Promise.resolve({
+            queryAsync: async () => {
+              await step('query', failures.query?.shift());
+              return { rows: [{ ID: 1 }] };
+            },
+            commitAsync: () => step('commit', failures.commit?.shift()),
+            rollbackAsync: () => step('rollback', failures.rollback),
+          });
+        },
+        detach: () => {
+          calls.push('detach');
+        },
+        detachAsync: () => {
+          calls.push('detach');
+          return Promise.resolve();
+        },
+      });
+    },
+  };
+  return { native, calls };
+};
+
+/** The protected `run` of the driver, on a fake pool; errors mapped as `execute` maps them. */
+const runOn = async (db: SqlFirebird, native: object, sql: string): Promise<unknown> => {
+  try {
+    return await (
+      db as unknown as { run(native: object, sql: string): Promise<{ rows: unknown[] }> }
+    ).run(native, sql);
+  } catch (e) {
+    throw db.mapError(e);
+  }
+};
+
+describe('a statement on its own', () => {
+  afterEach(() => {
+    sqls.$testReset();
+  });
+
+  const conflict = (): Error =>
+    fbError('deadlock, update conflicts with concurrent update', 335544336);
+  const ONCE: PoolCall[] = ['get', 'begin', 'query', 'commit', 'detach'];
+  const FAILED: PoolCall[] = ['get', 'begin', 'query', 'rollback', 'detach'];
+
+  test('[sql-t452] runs in a transaction of its own; a failed statement or commit is rolled back, and a failed rollback drops the connection', async () => {
+    const db = SqlFirebird.create().configure(SQL).attach();
+    const fine = fakePool({});
+    testMatch.like(await runOn(db, fine.native, 'SELECT 1 FROM RDB$DATABASE'), {
+      rows: [{ ID: 1 }],
+    });
+    testMatch.same(fine.calls, ONCE);
+    const wrong = fakePool({ query: [fbError('Token unknown', 335544569)] });
+    await assert.rejects(runOn(db, wrong.native, 'SELEC 1'), SqlQueryError);
+    testMatch.same(wrong.calls, FAILED);
+    // node-firebird's own query leaves the transaction open here, on a connection of the pool.
+    const late = fakePool({
+      commit: [fbError('violation of FOREIGN KEY', 335544466, ['FK', 'T'])],
+    });
+    await assert.rejects(runOn(db, late.native, 'DELETE FROM t'), SqlIntegrityError);
+    testMatch.same(late.calls, ['get', 'begin', 'query', 'commit', 'rollback', 'detach']);
+    const broken = fakePool({
+      query: [fbError('Token unknown', 335544569)],
+      rollback: fbError('Error writing data to the connection', 335544727),
+    });
+    await assert.rejects(runOn(db, broken.native, 'SELEC 1'), SqlQueryError);
+    testMatch.same(broken.calls, ['get', 'begin', 'query', 'rollback', 'destroy', 'detach']);
+  });
+
+  test('[sql-t453] a schema statement refused for a schema change at the same time is run again, four times at most; another statement or error once', async () => {
+    const db = SqlFirebird.create().configure(SQL).attach();
+    const twice = fakePool({ query: [conflict()], commit: [conflict()] });
+    await runOn(db, twice.native, '-- the orders\n/* v2 */ CREATE TABLE orders (id INTEGER)');
+    testMatch.same(twice.calls, [
+      ...FAILED,
+      ...['get', 'begin', 'query', 'commit', 'rollback', 'detach'],
+      ...ONCE,
+    ]);
+    const always = fakePool({ query: [0, 1, 2, 3, 4, 5].map(conflict) });
+    await assert.rejects(
+      runOn(db, always.native, 'alter table orders add note varchar(10)'),
+      SqlDeadlockError,
+    );
+    assert.equal(always.calls.filter((c) => c === 'query').length, 5);
+    for (const sql of [
+      'UPDATE orders SET note = NULL',
+      "EXECUTE BLOCK AS BEGIN EXECUTE STATEMENT 'DROP TABLE orders'; END",
+    ]) {
+      const rows = fakePool({ query: [conflict()] });
+      await assert.rejects(runOn(db, rows.native, sql), SqlDeadlockError);
+      testMatch.same(rows.calls, FAILED);
+    }
+    // In use by another statement: waiting does not help.
+    const used = fakePool({ query: [fbError('object TABLE "ORDERS" is in use', 335544453)] });
+    await assert.rejects(runOn(db, used.native, 'DROP TABLE orders'));
+    testMatch.same(used.calls, FAILED);
+  });
 });
 
 describe('error mapping', () => {

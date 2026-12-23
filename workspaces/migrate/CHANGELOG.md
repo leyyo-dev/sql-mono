@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.27 (2026-12-23)
+
+real-server fixes: ClickHouse statement limit kept by the driver; Firebird schema statements retried on a metadata conflict; CockroachDB INT contract (columnar-257, sql-450, newsql-148)
+
 ## 2.0.26 (2026-12-23)
 
 tests: suites against real servers record their run with vitestKit.useRealRun (site-33)

@@ -86,7 +86,7 @@
       "kind": "container",
       "date": "2026-12-23",
       "result": "pass",
-      "tests": 21
+      "tests": 22
     },
     {
       "package": "@leyyo/sql-migrate",
@@ -109,7 +109,7 @@
       "target": "Firebird 5 (firebirdsql/firebird:5)",
       "kind": "container",
       "date": "2026-12-23",
-      "result": "fail",
+      "result": "pass",
       "tests": 3
     }
   ]

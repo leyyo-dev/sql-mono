@@ -62,6 +62,21 @@ const WIRE_CRYPT = { disabled: 0, enabled: 1, required: 2 } as const;
 const STREAM_END_MS = 1_000;
 
 /**
+ * A statement that changes the schema, after its leading comments. `EXECUTE BLOCK` is left out: it
+ * runs any PSQL.
+ */
+const SCHEMA_STATEMENT = /^(?:CREATE|RECREATE|ALTER|DROP|COMMENT\s+ON|GRANT|REVOKE)\b/i;
+
+/** Comments in front of a statement: `-- ...` lines and `/* ... *\/` blocks. */
+const LEADING_COMMENTS = /^(?:\s+|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/;
+
+/** How often a schema statement refused for a schema change at the same time is run again. */
+const SCHEMA_RETRIES = 4;
+
+/** The wait before the first of those tries; it doubles with each one. */
+const SCHEMA_RETRY_MS = 20;
+
+/**
  * The isolation levels as node-firebird names its transaction parameter blocks. Firebird never
  * reads uncommitted rows: read uncommitted runs as read committed (`rec_version`, the newest
  * committed version without waiting), the next stronger level, as the SQL standard allows.
@@ -279,18 +294,71 @@ export class SqlFirebird extends SqlBase<ConnectionPool, SqlFirebirdOptions> {
     await native.destroyAsync();
   }
 
-  /** One statement on a connection of the pool, committed on its own. */
+  /**
+   * One statement on a connection of the pool, committed on its own (`_alone`). A schema statement
+   * that Firebird refused because another transaction changes the schema at the same time is run
+   * again, at most `SCHEMA_RETRIES` times after short waits: Firebird never waits for a change of
+   * its system tables, whatever the tables of the two statements (two `CREATE TABLE` of different
+   * tables clash), and the refused statement changed nothing.
+   */
   protected async run<R>(
     native: ConnectionPool,
     sql: string,
     params?: SqlParams,
   ): Promise<SqlResult<R>> {
-    const db = await native.getAsync();
-    try {
-      return await this._query<R>(db, sql, params);
-    } finally {
-      db.detach();
+    const isSchema = SCHEMA_STATEMENT.test(sql.replace(LEADING_COMMENTS, ''));
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this._alone<R>(native, sql, params);
+      } catch (e) {
+        if (!isSchema || attempt >= SCHEMA_RETRIES || this.errorClassOf(e) !== SqlDeadlockError) {
+          throw e;
+        }
+        // 20, 40, 80, 160 ms, each spread over its second half, so two losers do not meet again.
+        const delayMs = SCHEMA_RETRY_MS * 2 ** attempt;
+        await new Promise((resolve) => {
+          setTimeout(resolve, Math.round(delayMs * (0.5 + Math.random() / 2)));
+        });
+      }
     }
+  }
+
+  /**
+   * One statement in a transaction of its own, on a connection of the pool. node-firebird's own
+   * `query` of a connection leaves that transaction open when its commit fails (a schema change
+   * is checked at the commit), and the connection would go back to the pool with it; here a failed
+   * statement or commit is rolled back, and a connection whose rollback failed is dropped.
+   */
+  private async _alone<R>(
+    native: ConnectionPool,
+    sql: string,
+    params: SqlParams | undefined,
+  ): Promise<SqlResult<R>> {
+    const db = await native.getAsync();
+    let tx: Transaction;
+    try {
+      tx = await db.transactionAsync();
+    } catch (e) {
+      db.detach();
+      throw e;
+    }
+    let result: SqlResult<R>;
+    try {
+      result = await this._query<R>(tx, sql, params);
+      await tx.commitAsync();
+    } catch (e) {
+      try {
+        await tx.rollbackAsync();
+      } catch {
+        // The statement's error is what the caller hears; the connection is not used again.
+        this._discard(db);
+        throw e;
+      }
+      db.detach();
+      throw e;
+    }
+    db.detach();
+    return result;
   }
 
   /**

@@ -102,7 +102,10 @@ PROCEDURE | FUNCTION | PACKAGE | TRIGGER | TYPE`) ends at a line of `/`; on Fire
   insert of it waits, SQLite the file's write lock. A pod waits at
   most the connection's statement timeout (5 min by default). MySQL, Oracle and Firebird hold the lock
   on one connection of the pool while the steps run on the others, so their pool needs at least two
-  connections; on Oracle the history rows are committed when the run ends.
+  connections; on Oracle the history rows are committed when the run ends. On Firebird a schema
+  statement of a step that meets another schema change in the database (Firebird refuses it at once
+  instead of waiting) is run again by `@leyyo/sql-firebird`, so a run does not fail for it
+  (sql-t407, sql-t451).
 - **NewSQL.** CockroachDB takes `pg_advisory_xact_lock` keyed by `fnv64a` of the database and the
   table (it has no `hashtext()`, and its advisory locks are of the cluster), YugabyteDB
   `pg_advisory_xact_lock` as PostgreSQL, TiDB `GET_LOCK` as MySQL; their steps run beside the lock,

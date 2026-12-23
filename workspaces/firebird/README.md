@@ -162,6 +162,15 @@ Errors are mapped by Firebird's code (`gdscode`, the first of the status vector)
 | out of memory, too many handles                                             | `SqlQuotaError`          |
 | syntax, an unknown table or column, a conversion, a write in a read-only tx | `SqlQueryError`          |
 
+A statement outside a transaction runs in a transaction of its own, committed when it ends; a
+failed statement or commit is rolled back before its connection goes back to the pool (sql-t452).
+Firebird never waits for a change of its system tables: a schema statement run while another
+transaction changes the schema, also of another table, fails at once with an update conflict.
+Outside a transaction the driver runs such a statement (`CREATE`, `RECREATE`, `ALTER`, `DROP`,
+`COMMENT ON`, `GRANT`, `REVOKE`) again, up to 4 times after short waits, since the refused
+statement changed nothing; after them, and for every other statement, an `EXECUTE BLOCK` and a
+statement in a transaction, the conflict is `SqlDeadlockError` (sql-t451, sql-t453).
+
 A taken key names its constraint (`INTEG_4` for one Firebird named), its table and its columns,
 read from `Problematic key value is ("NAME" = ...)` of the message, in lower case when Firebird
 wrote them in capitals; never the values (sql-t283, sql-t398). `.uniques(...)` wins over them. A

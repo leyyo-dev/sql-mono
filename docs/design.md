@@ -388,6 +388,22 @@ Taken on 2026-11-01:
 13. **Open on the first statement** (2026-11-27, sql-23). A connection opens on its first
     statement unless it is eager, the drivers load their library with `await import(...)` when it
     opens, and each driver re-exports its library from its `/sdk` entry only (section 15).
+14. **Firebird: a statement on its own, and schema changes at the same time** (2026-12-23,
+    sql-450; taken by Claude). Firebird never waits for a change of its system tables: a schema
+    statement run while another transaction changes the schema, also of another table (two
+    `CREATE TABLE` of different tables), fails at once with `deadlock, update conflicts with
+concurrent update`, in `WAIT` mode too. On a real Firebird 5 that failed a step of
+    `@leyyo/sql-migrate` (`sql-t407`) whenever other schema changes ran in the database at that
+    moment; the migrate lock itself (a row of the history the other run waits for) was never the
+    cause. `SqlFirebird` now runs a statement outside a transaction in a transaction of its own
+    (node-firebird's `query` of a connection leaves it open when the commit fails, on a pooled
+    connection), rolls a failed statement or commit back, and runs a schema statement (`CREATE`,
+    `RECREATE`, `ALTER`, `DROP`, `COMMENT ON`, `GRANT`, `REVOKE`) refused that way again, up to 4
+    times after 20 to 160 ms: the refused statement changed nothing. Only there: a statement in a
+    transaction, an `EXECUTE BLOCK` and every other statement fail once with `SqlDeadlockError`,
+    as on the other databases (`retries` of a transaction is the caller's choice). Left as it is:
+    the retry of the history's create in `@leyyo/sql-migrate`, which also covers the race between
+    its count and its create.
 
 ## 12. Knex
 

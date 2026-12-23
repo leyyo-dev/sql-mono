@@ -9,8 +9,10 @@ import {
   connections,
   Injectable,
   OnBootstrap,
+  OnReady,
   packageAssets,
   tasks,
+  type BaseError,
   type DeveloperError,
   Logger,
 } from '@leyyo/core';
@@ -489,6 +491,75 @@ describe('at start', () => {
       testMatch.same((await main.execute('SELECT id FROM a')).rows, [{ id: 1 }]);
     } finally {
       await lifecycle.stop();
+      connections.$testReset();
+    }
+  });
+
+  test('[sql-t456] a connection attached after the migrate host ran gets its steps in the same start: in a bootstrap hook before the ready stage, in a ready hook at verify, migrations before seeds; a failing one stops the start', async () => {
+    const seen: Record<string, unknown> = {};
+    const steps = { isFailing: false };
+    @Injectable()
+    class LateSetup {
+      /** Attaches a connection after the migrations of the others ran. */
+      @OnBootstrap({ after: [SqlMigrateHost] })
+      attach(): void {
+        SqlSqlite.create('boot').configure(FILE).attach();
+      }
+
+      /** Reads what the bootstrap stage left, and attaches another one. */
+      @OnReady()
+      async use(): Promise<void> {
+        seen['boot'] = (await sqls.get('boot').execute('SELECT id FROM b')).rows;
+        SqlSqlite.create('ready').configure(FILE).attach();
+      }
+    }
+    SqlSqlite.create().configure(FILE).attach();
+    write('migrations/sqlite/main/V1__a.sql', 'CREATE TABLE a (id integer);');
+    write('migrations/sqlite/boot/V1__b.sql', 'CREATE TABLE b (id integer);');
+    write('seeds/sqlite/boot/test/S1__b.sql', 'INSERT INTO b VALUES (1);');
+    write('seeds/sqlite/ready/test/S1__r.sql', 'INSERT INTO r VALUES (2);');
+    migrations.define({
+      connection: 'ready',
+      version: 1,
+      name: 'r',
+      up: async (d) => {
+        if (steps.isFailing) {
+          await d.execute('CREATE TABLE');
+        }
+        await d.execute('CREATE TABLE r (id integer)');
+      },
+    });
+    config.$testReset();
+    load({ SQL_MIGRATE_ON_START: 'true', SQL_SEED_ON_START: 'true' });
+    const lifecycle = testTool.lifecycle([SqlSeedHost, LateSetup, SqlMigrateHost, SqlHost]);
+    await lifecycle.start();
+    try {
+      // Migrated and seeded before the first ready hook.
+      testMatch.same(seen['boot'], [{ id: 1 }]);
+      // Attached in a ready hook: done once the start is over.
+      testMatch.same((await sqls.get('ready').execute('SELECT id FROM r')).rows, [{ id: 2 }]);
+      testMatch.same(await tablesOf(sqls.get()), ['a']);
+      // While the application runs nothing runs by itself; the application asks for it.
+      const runtime = SqlSqlite.create('runtime').configure(FILE).attach();
+      write('migrations/sqlite/runtime/V1__c.sql', 'CREATE TABLE c (id integer);');
+      await testTool.flush();
+      testMatch.same(await tablesOf(runtime), []);
+      await sqlMigrate.migrate(['--sqlite', 'runtime']);
+      testMatch.same(await tablesOf(runtime), ['c']);
+    } finally {
+      await lifecycle.stop();
+      connections.$testReset();
+    }
+    // A late migration that fails stops the start, as one at bootstrap does.
+    sqls.$testReset();
+    SqlSqlite.create().configure(FILE).attach();
+    steps.isFailing = true;
+    const failing = testTool.lifecycle([SqlSeedHost, LateSetup, SqlMigrateHost, SqlHost]);
+    try {
+      const error = (await testTool.rejectionOf(failing.start())) as BaseError;
+      testMatch.like(error.params, { target: 'SqlMigrateHost', member: 'migrateLate' });
+      assert.equal(failing.state, 'failed');
+    } finally {
       connections.$testReset();
     }
   });

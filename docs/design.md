@@ -548,6 +548,48 @@ IMMEDIATE`). Not a general lock API (none is needed elsewhere, 2026-11-15).
   test makes), and open-on-use makes the order of the hooks irrelevant. Not covered: a host that
   is itself first loaded inside a hook (a plain `import('@leyyo/sql-postgres')` with no static
   import of `@leyyo/sql` anywhere) has no bootstrap hook in that start, so nothing watches; core
-  warns `leyyo.core.class.late.linked`. The virtual layers keep the trap: a Kysely or knex
-  instance attached after `SqlKyselyHost` / `SqlKnexHost` ran is never resolved
-  (`SqlLayerPool._verify`, `layer.ts`) and fails with the layer's `not-resolved` developer error.
+  warns `leyyo.core.class.late.linked`.
+- A Kysely or knex instance attached after `SqlKyselyHost` / `SqlKnexHost` resolved the others
+  (decided by proposal 2026-12-23, by the session that works the todo, not by the user yet;
+  record-39): it resolves as it is attached, the way a late connection is opened. `SqlLayerPool`
+  (`layer.ts`) watches itself through `onAdd` of its data-source pool from `_verify` until
+  `_close`: `_startLate` calls the item's `resolve()` at once; `verifyLate`, called by the hosts'
+  `resolveLate` (a hook of `ready` and of `verify`), waits for the late resolves and throws the
+  first failure, so a missing driver, `ambiguous-share`, a wrong config or a connection that
+  cannot open stops the start as at bootstrap. After `verify` nothing waits: the failure is logged
+  as an error (`An item of a layer attached after the start failed to resolve`) and the item keeps
+  failing with `not-resolved`; `resolve()` may be called again. `SqlLayerItemBase.resolve()` is
+  single-flight now (the host, the late path and the application's own `await item.resolve()`
+  share one open). The order against the SQL connection it shares:
+  - connection first (attached before the start, or late at any earlier moment), layer after it:
+    shared. A late connection is registered with `connections` in its attach, so the layer opens
+    it through `ensureOpen` like one of bootstrap.
+  - layer first, the connection right after it in the same run of code (no `await` between):
+    shared; the resolve reads `sqls` only after the driver's `import()`.
+  - layer first, the connection in a later hook or tick: the layer has opened a connection of its
+    own (`{layer}-{name}`) by then and keeps it; nothing re-points it, because its client (the
+    Kysely or knex instance, open transactions) is built on that connection. Attach the connection
+    first. Known limit, kept on purpose.
+    Not resolved inside the attaching hook: the resolve is asynchronous (the driver loads), so code
+    that attaches a layer and uses it in the same hook awaits `item.resolve()` itself; from the next
+    stage on it is resolved. No other layer in this repository has the shape: only
+    `@leyyo/sql-knex` and `@leyyo/sql-kysely` are built on `SqlLayerPool`.
+- A connection attached after `SqlMigrateHost.migrate` ran (decided by proposal 2026-12-23, by
+  the session that works the todo, not by the user yet; record-39). Before, it got no migrations
+  in that start, and when it was attached inside a bootstrap hook it still got its seeds (the seed
+  hook runs last and reads `sqls.list()`), on a schema that was never migrated. Now
+  `sqlStartRuns` (`workspaces/migrate/src/start-runs.ts`, internal) remembers which connections
+  had their pass and runs the rest in the next one, migrations always before seeds:
+  `SqlSeedHost.seed` (end of bootstrap) first migrates (or checks) what was attached since, so
+  everything attached inside a bootstrap hook is migrated and seeded before the ready stage;
+  `SqlMigrateHost.migrateLate` and `SqlSeedHost.seedLate` (`@OnVerify`) do the same for what a
+  ready hook attached, before the application counts as running. A failing step stops the start
+  in each of them, as at bootstrap. The host needs no watch: it compares `sqls.list()` with what
+  it ran. Chosen over refusing a late connection by a developer error: attaching inside a hook is
+  an allowed setup since the hosts open it (above), and a refusal would make importing
+  `@leyyo/sql-migrate` forbid it. While the application runs nothing runs by itself: a schema
+  change in a serving process has no start to fail and nobody waiting for it, so its failure
+  could only be logged while requests already use the connection; the application that attaches
+  at runtime (a tenant's database) calls `sqlMigrate.migrate(['--<tech>', name])` and
+  `sqlMigrate.seed(...)` itself and handles the error. `@leyyo/document-migrate` and
+  `@leyyo/search-migrate` do the same.

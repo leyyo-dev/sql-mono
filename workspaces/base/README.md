@@ -463,7 +463,10 @@ its own:
   opening it then when it was left for its first statement (an optional one that cannot open is
   shared all the same and tried again by `connections`; the item's `assertUp()` fails with its
   `SqlUnavailableError` before the layer builds its client while it is down), or opens one of the
-  layer's own (`{layer}-{name}`). The host and the inject decorator stay in the layer's package: the lifecycle
+  layer's own (`{layer}-{name}`). An item attached after the layer's host resolved the others
+  resolves as it is attached: `SqlLayerPool` calls its `resolve()` (single-flight) and the host's
+  `ready` / `verify` hook waits for it through `pool.$leyyo.verifyLate(isLast)`, so a failure
+  stops the start; after the start it is logged as an error (sql-t454, sql-t455). The host and the inject decorator stay in the layer's package: the lifecycle
   and the build read them from the class they are written on.
 - A driver loads its library in `open(options)` with `await import(...)` (its types with
   `import type`) and re-exports it from its `/sdk` entry only, never from its main entry, so

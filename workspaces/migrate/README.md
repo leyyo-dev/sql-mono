@@ -221,8 +221,17 @@ opens on the task's first statement on it. At start, the migrations run at boots
 end of bootstrap, after every other bootstrap hook; both before the ready stage, where servers start
 to listen. They open only the connections they have steps for: a connection left for its first
 statement (`@leyyo/sql`, "When a connection opens") that has no migration or seed stays closed and
-opens on its first statement later. A process started for a task skips the settings at start. A
-connection that is not attached, or arguments of another form, are developer errors that list the
+opens on its first statement later. A process started for a task skips the settings at start.
+
+A connection attached after the migrations of the start ran gets its steps in the same start: one
+attached inside a bootstrap hook is migrated (or checked) and seeded at the end of bootstrap,
+before the ready stage; one attached inside a ready hook at `verify`, after every ready hook and
+before the application counts as running; its migrations always before its seeds, and a failing
+step stops the start (sql-t456). A connection attached while the application runs gets nothing by
+itself, because no start is left to fail: the application runs them and handles the error,
+`await sqlMigrate.migrate(['--postgres', 'tenant-7'])`, then `sqlMigrate.seed(...)`.
+
+A connection that is not attached, or arguments of another form, are developer errors that list the
 attached connections. Each applied step is logged at `info` with its version, name and duration.
 
 Where the migrations do not run at start (`SQL_MIGRATE_ON_START` off, and not a task),

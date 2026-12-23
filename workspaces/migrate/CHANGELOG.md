@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.28 (2026-12-23)
+
+a Kysely or knex instance attached late resolves; a source attached in a hook gets its migrations and seeds in that start (record-39)
+
 ## 2.0.27 (2026-12-23)
 
 real-server fixes: ClickHouse statement limit kept by the driver; Firebird schema statements retried on a metadata conflict; CockroachDB INT contract (columnar-257, sql-450, newsql-148)

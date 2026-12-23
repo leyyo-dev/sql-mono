@@ -251,6 +251,13 @@ export interface SqlLayerPoolLeyyo<T extends SqlLayerItem> {
    * item.
    */
   verify(): Promise<void>;
+  /**
+   * Waits for the items attached after `verify` (inside a bootstrap or a ready hook): each opens or
+   * shares its connection as it is attached. Called at `ready` and, with `isLast`, at `verify`;
+   * from then on an item attached later still resolves at once, its failure logged as an error.
+   * @throws {DeveloperError} the errors of the items' `resolve`.
+   */
+  verifyLate(isLast: boolean): Promise<void>;
   /** Closes the connections the items own; a failure is logged, never thrown. */
   close(): Promise<void>;
 }
@@ -264,6 +271,12 @@ export class SqlLayerPool<T extends SqlLayerItem> {
   private readonly _spec: SqlLayerSpec;
   /** The items by name: the data-source pool of `@leyyo/core`, with the layer's errors. */
   private readonly _pool: DataSourcePool<T>;
+  /** Whether the host resolved the items attached before it, so one attached now resolves itself. */
+  private _isWatching = false;
+  /** Whether the start still waits for the late ones (`verifyLate` at `verify` has not run). */
+  private _isStarting = true;
+  /** The resolves of the items attached after `verify`, not waited for yet. */
+  private _late: Promise<void>[] = [];
 
   /** Takes the spec of the layer: its names and errors. */
   constructor(spec: SqlLayerSpec) {
@@ -272,6 +285,10 @@ export class SqlLayerPool<T extends SqlLayerItem> {
       errors: {
         notFound: (name, known) => spec.errors.notFound(name, known),
         duplicateName: (item) => spec.errors.duplicateName(item.name),
+      },
+      // One attached after the host resolved the others resolves as it is attached (record-39).
+      onAdd: (item) => {
+        this._startLate(item);
       },
     });
   }
@@ -297,6 +314,7 @@ export class SqlLayerPool<T extends SqlLayerItem> {
   /** Only for tests: forgets every item and setup. */
   $testReset(): void {
     this._pool.$testReset();
+    this._unwatch();
   }
 
   /**
@@ -312,6 +330,7 @@ export class SqlLayerPool<T extends SqlLayerItem> {
         this._pool.$leyyo.add(setup, item);
       },
       verify: () => this._verify(),
+      verifyLate: (isLast) => this._verifyLate(isLast),
       close: () => this._close(),
     };
     return this._view;
@@ -324,7 +343,65 @@ export class SqlLayerPool<T extends SqlLayerItem> {
    */
   private async _verify(): Promise<void> {
     this._pool.$leyyo.verify();
-    await Promise.all(this._pool.list().map((i) => i.resolve()));
+    const list = this._pool.list();
+    // From here on an item resolves as it is attached (record-39).
+    this._late = [];
+    this._isStarting = true;
+    this._isWatching = true;
+    await Promise.all(list.map((i) => i.resolve()));
+  }
+
+  /**
+   * Waits for the items attached after `_verify`; the first failure stops the start. With
+   * `isLast` (the `verify` stage) the start ends: a later one logs its failure instead.
+   */
+  private async _verifyLate(isLast: boolean): Promise<void> {
+    try {
+      while (this._late.length > 0) {
+        const batch = this._late;
+        this._late = [];
+        const failed = (await Promise.allSettled(batch)).find((r) => r.status === 'rejected');
+        if (failed !== undefined) {
+          throw failed.reason;
+        }
+      }
+    } finally {
+      if (isLast) {
+        this._isStarting = false;
+      }
+    }
+  }
+
+  /**
+   * Opens or shares the connection of an item attached after `_verify`: at once, so a SQL
+   * connection attached before it (at any time) is shared; waited for by `verifyLate` during the
+   * start and logged as an error after it.
+   */
+  private _startLate(item: T): void {
+    if (!this._isWatching) {
+      return;
+    }
+    const label = this._spec.label;
+    const resolving = item.resolve();
+    if (this._isStarting) {
+      // `verifyLate` reads the error; this copy keeps one nobody waits for from being unhandled.
+      resolving.catch(() => undefined);
+      this._late.push(resolving);
+      return;
+    }
+    resolving.catch((e: unknown) => {
+      poolLog.error('An item of a layer attached after the start failed to resolve', e, {
+        layer: label,
+        [label]: item.name,
+      });
+    });
+  }
+
+  /** Ends the late path: an item attached after the shutdown is not resolved. */
+  private _unwatch(): void {
+    this._isWatching = false;
+    this._isStarting = true;
+    this._late = [];
   }
 
   /**
@@ -332,6 +409,7 @@ export class SqlLayerPool<T extends SqlLayerItem> {
    * error is logged as a warning.
    */
   private async _close(): Promise<void> {
+    this._unwatch();
     const label = this._spec.label;
     const list = this._pool.$leyyo.attached();
     const results = await Promise.allSettled(list.map((i) => i.close()));
@@ -529,6 +607,8 @@ export class SqlLayerItemBase<E extends SqlLayerTypeEntry, N> implements SqlLaye
   private readonly _source: object | undefined;
   private _database: SqlBase | undefined;
   private _isOwned = false;
+  /** The resolve under way, shared by its callers: the connection is made once. */
+  private _resolving: Promise<void> | undefined;
 
   /**
    * Created by the layer's setup at `.attach()`; never call it yourself.
@@ -580,15 +660,26 @@ export class SqlLayerItemBase<E extends SqlLayerTypeEntry, N> implements SqlLaye
   /**
    * Loads the driver of the type and makes the connection: an attached connection of the driver
    * with the same parameters (options and `.native(...)`) is shared, otherwise the item opens one
-   * of its own. The layer's host calls it at bootstrap, after the config is loaded.
+   * of its own. The layer's host calls it at bootstrap, after the config is loaded, and for an
+   * item attached later as it is attached; code that attaches one inside a hook and uses it in the
+   * same hook awaits it itself. Calls at the same time share one resolve; a failed one may be
+   * tried again.
    * @throws {DeveloperError} the layer's `missing-driver` error when the driver is not installed,
    * `leyyo.sql.ambiguous-share` when several attached connections match, the errors of the
    * driver's config and of its connect.
    */
-  async resolve(): Promise<void> {
+  resolve(): Promise<void> {
     if (this._database !== undefined) {
-      return;
+      return Promise.resolve();
     }
+    this._resolving ??= this._resolve().finally(() => {
+      this._resolving = undefined;
+    });
+    return this._resolving;
+  }
+
+  /** Loads the driver and makes the connection. */
+  private async _resolve(): Promise<void> {
     const { label, errors } = this._spec;
     let driver;
     try {

@@ -502,7 +502,32 @@ class AppSetup {
   error; nothing fails silently. After the start such a failure is logged as an error.
 - The order of the hooks does not matter: whichever hook uses the connection first opens it, once.
 
-**sql-u449** sql-t437, sql-t438, sql-t439, sql-t440, sql-t441, sql-t442, sql-t443, sql-t444
+### Kysely, knex and the migrations on such a connection (2026-12-23)
+
+**Situation.** The same service puts Kysely (or knex) on the connection it attached in its
+bootstrap hook, and ships migrations for it. The hosts of the layers and of the migrations had
+already run: the Kysely instance failed with `not-resolved` on its first query, and the connection
+got its seeds without its migrations, or neither.
+
+**In NestJS.** A query builder made by hand in a provider factory is the application's to create
+and destroy; TypeORM's `migrationsRun` belongs to the data source that is initialized, whenever
+that is.
+
+**What Leyyo offers.** The layer and the migrations follow the connection: a Kysely or knex
+instance attached late resolves as it is attached (sharing the connection attached before it),
+and `SQL_MIGRATE_ON_START` / `SQL_SEED_ON_START` reach a connection attached inside a bootstrap
+hook before the ready stage, one attached inside a ready hook before the application runs.
+
+**What it brings.**
+
+- A failure (a missing driver, a failing migration) stops the start, as for what was attached
+  before it.
+- Seeds never run on a connection whose migrations did not.
+- A connection attached while the application runs is migrated by the application itself
+  (`sqlMigrate.migrate(['--postgres', name])`): a schema change in a serving process is its
+  decision and its error to handle.
+
+**sql-u449** sql-t437, sql-t438, sql-t439, sql-t440, sql-t441, sql-t442, sql-t443, sql-t444, sql-t454, sql-t455, sql-t456
 
 ## Oracle thick mode opens at start (2026-11-27)
 

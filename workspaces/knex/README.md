@@ -77,6 +77,17 @@ class UserService {
   with `SqlUnavailableError` (503) while it is down, and the knex builds its client on its first
   use once the connection is back (sql-t319). A type
   whose driver is not installed stops the start (`leyyo.sql.knex.missing-driver`).
+- **Attached later.** A knex may be attached after the start resolved the others: inside a
+  bootstrap or a ready hook, or while the application runs. It resolves as it is attached, the
+  same way: it shares an attached connection with its parameters (one opened at start, or one
+  attached late before it, or right after it in the same run of code), otherwise it opens its
+  own. Attach the connection before the knex: one attached in a later hook finds the knex on
+  a connection of its own already. During the start `SqlKnexHost.resolveLate` (a `ready` and
+  `verify` hook) waits for it, so a missing driver or a connection that cannot open still stops
+  the start; while the application runs the failure is logged as an error and the knex stays
+  `not-resolved`. The resolve is asynchronous: code that uses the knex in the hook that attaches
+  it awaits it first, `await SqlKnex.named('reports').configure('postgres').attach().resolve()`
+  (sql-t455).
 - **`await`.** `native` runs on the connection: `await`, transactions and streams work on every
   type, and knex never closes the connection (sql-t121, sql-t347). On PostgreSQL, MySQL and Oracle (and on the pooled
   types of other packages) it takes the connection's own pool. On MSSQL it leases the tedious

@@ -3,7 +3,16 @@ import { strict as assert } from 'node:assert';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { config, connections, Injectable, packageGuard, Logger } from '@leyyo/core';
+import {
+  config,
+  connections,
+  Injectable,
+  logger,
+  OnBootstrap,
+  packageGuard,
+  Logger,
+  testResets,
+} from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SqlBase,
@@ -982,6 +991,82 @@ describe('an optional connection down at start', () => {
       vi.useRealTimers();
       await host.close();
       connections.$testReset();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+/** What the application's bootstrap hook of a test does; set by the test before the start. */
+const lateSteps: { bootstrap: () => Promise<void> | void } = { bootstrap: () => undefined };
+
+/** An application class whose bootstrap hook runs after `SqlKnexHost` resolved the knexes. */
+@Injectable()
+class LateSetup {
+  @OnBootstrap({ after: [SqlKnexHost] })
+  async attach(): Promise<void> {
+    await lateSteps.bootstrap();
+  }
+}
+
+describe('knexes attached after the host resolved (record-39)', () => {
+  test('[sql-t455] a knex attached in a bootstrap hook after the host shares a connection attached before it (at start or late); one that cannot resolve fails the start, and is logged as an error while the application runs', async () => {
+    config.load({ sources: [testTool.source({}, 'env')] });
+    const dir = mkdtempSync(join(tmpdir(), 'leyyo-knex-late-'));
+    const fileOf = (name: string): { file: string } => ({ file: join(dir, `${name}.db`) });
+    try {
+      const early = SqlSqlite.create('early').configure(fileOf('early')).attach();
+      let onEarly: SqlKnex | undefined;
+      let onLate: SqlKnex | undefined;
+      let late: SqlSqlite | undefined;
+      lateSteps.bootstrap = () => {
+        onEarly = SqlKnex.create('on-early').configure('sqlite', fileOf('early')).attach();
+        late = SqlSqlite.create('late').configure(fileOf('late')).attach();
+        onLate = SqlKnex.create('on-late').configure('sqlite', fileOf('late')).attach();
+      };
+      const lifecycle = testTool.lifecycle([SqlHost, SqlKnexHost, LateSetup]);
+      await lifecycle.start();
+      const lines = logger.$testCapture();
+      try {
+        assert.equal(onEarly?.database, early);
+        assert.ok(onLate !== undefined);
+        assert.equal(onLate.database, late);
+        assert.equal(onLate.isOwned, false);
+        testMatch.same(await onLate.native.raw('SELECT 1 AS one'), [{ one: 1 }]);
+        // While the application runs there is no start to fail: the error is logged.
+        SqlSqlite.create('twin').configure(fileOf('late')).attach();
+        const broken = SqlKnex.create('broken').configure('sqlite', fileOf('late')).attach();
+        await testTool.until(() =>
+          lines.some(
+            (line) =>
+              line.message === 'An item of a layer attached after the start failed to resolve',
+          ),
+        );
+        assert.equal(
+          await testTool.rejectionCodeOf(() => broken.database),
+          'leyyo.sql.knex.not-resolved',
+        );
+      } finally {
+        await lifecycle.stop();
+      }
+      // During the start a late knex that cannot resolve stops it, as one attached in time does.
+      connections.$testReset();
+      knexes.$testReset();
+      sqls.$testReset();
+      SqlSqlite.create('one').configure(fileOf('same')).attach();
+      SqlSqlite.create('two').configure(fileOf('same')).attach();
+      lateSteps.bootstrap = () => {
+        SqlKnex.create().configure('sqlite', fileOf('same')).attach();
+      };
+      const failing = testTool.lifecycle([SqlHost, SqlKnexHost, LateSetup]);
+      assert.equal(
+        await testTool.rejectionCodeOf(() => failing.start()),
+        'leyyo.sql.ambiguous-share',
+      );
+      assert.equal(failing.state, 'failed');
+    } finally {
+      connections.$testReset();
+      config.$testReset();
+      await testResets.$testRun();
       rmSync(dir, { recursive: true, force: true });
     }
   });

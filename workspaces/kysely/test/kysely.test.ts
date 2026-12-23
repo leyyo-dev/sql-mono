@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { config, connections, Injectable, Logger } from '@leyyo/core';
+import { config, connections, Injectable, Logger, OnBootstrap, testResets } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   SqlHost,
@@ -675,6 +675,85 @@ describe('an optional connection down at start', () => {
       await host.close();
       connections.$testReset();
       config.$testReset();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+/** What the application's bootstrap hook of a test does; set by the test before the start. */
+const lateSteps: { bootstrap: () => Promise<void> | void } = { bootstrap: () => undefined };
+
+/** An application class whose bootstrap hook runs after `SqlKyselyHost` resolved the instances. */
+@Injectable()
+class LateSetup {
+  @OnBootstrap({ after: [SqlKyselyHost] })
+  async attach(): Promise<void> {
+    await lateSteps.bootstrap();
+  }
+}
+
+describe('instances attached after the host resolved (record-39)', () => {
+  test('[sql-t454] a Kysely instance attached in a bootstrap hook after the host shares a connection opened at start, one attached late before it and one attached right after it; alone it opens its own; all work once the start is over', async () => {
+    config.load({ sources: [testTool.source({}, 'env')] });
+    const dir = mkdtempSync(join(tmpdir(), 'leyyo-kysely-late-'));
+    const fileOf = (name: string): { file: string } => ({ file: join(dir, `${name}.db`) });
+    const early = SqlSqlite.create('early').configure(fileOf('early')).attach();
+    const items: Record<string, SqlKysely> = {};
+    const sources: Record<string, SqlSqlite> = {};
+    lateSteps.bootstrap = () => {
+      // 1. The source was opened by the start.
+      items['early'] = SqlKysely.create('on-early').configure('sqlite', fileOf('early')).attach();
+      // 2. The source arrives late, before the instance.
+      sources['before'] = SqlSqlite.create('before').configure(fileOf('before')).attach();
+      items['before'] = SqlKysely.create('on-before')
+        .configure('sqlite', fileOf('before'))
+        .attach();
+      // 3. The instance first, its source right after it in the same run of code.
+      items['after'] = SqlKysely.create('on-after').configure('sqlite', fileOf('after')).attach();
+      sources['after'] = SqlSqlite.create('after').configure(fileOf('after')).attach();
+      // 4. No attached source of its parameters.
+      items['own'] = SqlKysely.create('on-own').configure('sqlite', fileOf('own')).attach();
+    };
+    const lifecycle = testTool.lifecycle([SqlHost, SqlKyselyHost, LateSetup]);
+    try {
+      await lifecycle.start();
+      assert.equal(items['early']?.database, early);
+      assert.equal(items['before']?.database, sources['before']);
+      assert.equal(items['after']?.database, sources['after']);
+      testMatch.same(
+        [items['early'].isOwned, items['before']?.isOwned, items['after']?.isOwned],
+        [false, false, false],
+      );
+      // Opened through `connections`, as a shared one is at bootstrap.
+      assert.equal(connections.find('sql', 'before')?.isIdle, false);
+      assert.equal(items['own']?.isOwned, true);
+      assert.equal(items['own'].database.name, 'kysely-on-own');
+      const { sql } = kysely;
+      for (const item of Object.values(items)) {
+        const { rows } = await sql<{ one: number }>`SELECT 1 AS one`.execute(item.native);
+        testMatch.same(rows, [{ one: 1 }]);
+      }
+      // While the application runs: resolved as it is attached, awaited by the caller.
+      const runtime = SqlKysely.create('runtime').configure('sqlite', fileOf('early')).attach();
+      await runtime.resolve();
+      assert.equal(runtime.database, early);
+      const owned = items['own'].database;
+      await lifecycle.stop();
+      // The host closes what a late instance owns; a shared one closes with its own lifecycle.
+      assert.equal(owned.isConnected, false);
+      assert.equal(early.isConnected, false);
+      // After the shutdown nothing resolves by itself.
+      const after = SqlKysely.create('stopped').configure('sqlite', fileOf('own')).attach();
+      await testTool.flush();
+      assert.equal(
+        await testTool.rejectionCodeOf(() => after.database),
+        'leyyo.sql.kysely.not-resolved',
+      );
+    } finally {
+      await lifecycle.stop();
+      connections.$testReset();
+      config.$testReset();
+      await testResets.$testRun();
       rmSync(dir, { recursive: true, force: true });
     }
   });

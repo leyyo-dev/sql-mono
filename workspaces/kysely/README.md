@@ -89,6 +89,17 @@ class UserService {
   `native` fails at once with `SqlUnavailableError` (503) while it is down, and the instance builds
   its Kysely on its first use once the connection is back (sql-t320).
   A type whose driver is not installed stops the start (`leyyo.sql.kysely.missing-driver`).
+- **Attached later.** A Kysely instance may be attached after the start resolved the others: inside a
+  bootstrap or a ready hook, or while the application runs. It resolves as it is attached, the
+  same way: it shares an attached connection with its parameters (one opened at start, or one
+  attached late before it, or right after it in the same run of code), otherwise it opens its
+  own. Attach the connection before the instance: one attached in a later hook finds the instance on
+  a connection of its own already. During the start `SqlKyselyHost.resolveLate` (a `ready` and
+  `verify` hook) waits for it, so a missing driver or a connection that cannot open still stops
+  the start; while the application runs the failure is logged as an error and the instance stays
+  `not-resolved`. The resolve is asynchronous: code that uses the instance in the hook that attaches
+  it awaits it first, `await SqlKysely.named('reports').configure('postgres').attach().resolve()`
+  (sql-t454).
 - `native` is a `Kysely<DB>` on the connection's own client, through Kysely's dialect of the type:
   the `pg` pool (PostgreSQL), the callback pool under the `mysql2` pool (MySQL), the `node:sqlite`
   database (SQLite). On SQLite every statement and every transaction of Kysely holds the

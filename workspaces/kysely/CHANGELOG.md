@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.33 (2026-12-23)
+
+tests: suites against real servers record their run with vitestKit.useRealRun (site-33)
+
 ## 2.0.32 (2026-12-23)
 
 sql-knex, sql-kysely: knex and kysely are re-exported from a /sdk entry, not from the main entry (sql-314)

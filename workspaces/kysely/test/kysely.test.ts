@@ -28,6 +28,7 @@ import { SqlPostgres } from '@leyyo/sql-postgres';
 import { pg } from '@leyyo/sql-postgres/sdk';
 import type { PostgresPool, PostgresPoolClient } from 'kysely';
 import { SqlSqlite } from '@leyyo/sql-sqlite';
+import { vitestKit } from '@leyyo/test/vitest';
 
 /** The tables of the tests. */
 interface Database {
@@ -415,6 +416,11 @@ test('[sql-t411] Kysely close rejects pending PostgreSQL work and returns its la
 });
 
 describe.skipIf(env['SQL_POSTGRES_HOST'] === undefined)('PostgreSQL server', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/sql-kysely',
+    target: 'PostgreSQL 16 (postgres:16-alpine)',
+    kind: 'container',
+  });
   test('[sql-t144] shares an attached pool and never ends it', async () => {
     const options = server('SQL_POSTGRES');
     await shared(() => SqlPostgres.create().configure(options).attach(), 'postgres', options);
@@ -447,6 +453,11 @@ describe.skipIf(env['SQL_POSTGRES_HOST'] === undefined)('PostgreSQL server', () 
 });
 
 describe.skipIf(env['SQL_MYSQL_HOST'] === undefined)('MySQL server', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/sql-kysely',
+    target: 'MySQL 8.4 (mysql:8.4)',
+    kind: 'container',
+  });
   test('[sql-t146] shares an attached pool and never ends it', async () => {
     const options = server('SQL_MYSQL');
     await shared(() => SqlMysql.create().configure(options).attach(), 'mysql', options);

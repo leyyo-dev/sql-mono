@@ -27,6 +27,7 @@ import {
 import { sqlSuite } from '@leyyo/sql-testing';
 import { SqlPostgres, SqlPostgresConfig } from '@leyyo/sql-postgres';
 import type { PoolClient } from 'pg';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs against a real server when SQL_POSTGRES_HOST is set, with the other SQL_POSTGRES_* keys of its
 // config; skipped otherwise.
@@ -41,6 +42,11 @@ const SQL: SqlServerOptions = { host: 'localhost', database: 'x', user: 'x', pas
 const SERVER = testTool.envOf('SQL_POSTGRES');
 
 describe.skipIf(!isSet)('PostgreSQL server', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/sql-postgres',
+    target: 'PostgreSQL 16 (postgres:16-alpine)',
+    kind: 'container',
+  });
   beforeAll(() => {
     config.load({ sources: [envSource()] });
   });
@@ -196,6 +202,11 @@ describe('error mapping', () => {
 });
 
 describe.skipIf(!isSet)('PostgreSQL commits and streams', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/sql-postgres',
+    target: 'PostgreSQL 16 (postgres:16-alpine)',
+    kind: 'container',
+  });
   const TABLE = 'leyyo_pg_commit_test';
   let db: SqlPostgres;
 
@@ -364,6 +375,11 @@ describe('timeouts', () => {
 });
 
 describe.skipIf(!isSet)('PostgreSQL timeouts', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/sql-postgres',
+    target: 'PostgreSQL 16 (postgres:16-alpine)',
+    kind: 'container',
+  });
   afterEach(() => {
     sqls.$testReset();
   });

@@ -5,6 +5,7 @@ import { config, DeveloperError, envSource } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { SqlUnavailableError, sqls } from '@leyyo/sql';
 import { SqlPostgres, SqlPostgresConfig } from '@leyyo/sql-postgres';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // The server tests run when SQL_POSTGRES_HOST is set, as in postgres.test.ts.
 const isSet =
@@ -113,6 +114,11 @@ describe('listen', () => {
 });
 
 describe.skipIf(!isSet)('listen on a PostgreSQL server', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/sql-postgres',
+    target: 'PostgreSQL 16 (postgres:16-alpine)',
+    kind: 'container',
+  });
   afterEach(() => {
     config.$testReset();
   });

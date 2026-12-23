@@ -8,6 +8,7 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import { sqls, type SqlBase } from '@leyyo/sql';
 import { migrations, sqlMigrate } from '@leyyo/sql-migrate';
 import { SqlFirebird } from '@leyyo/sql-firebird';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs when the keys of a Firebird server are set (`SQL_FIREBIRD_HOST`, ...; CONTRIBUTING).
 const env = testTool.envOf('SQL_FIREBIRD');
@@ -38,6 +39,11 @@ async function drop(db: SqlBase, table: string): Promise<void> {
 }
 
 describe.skipIf(env['host'] === undefined)('Firebird', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/sql-migrate',
+    target: 'Firebird 5 (firebirdsql/firebird:5)',
+    kind: 'container',
+  });
   beforeEach(() => {
     appDir = mkdtempSync(join(tmpdir(), 'leyyo-migrate-'));
     packageAssets.useAppDir(appDir);

@@ -30,6 +30,7 @@ import {
 } from '@leyyo/sql-knex';
 import { SqlSqlite } from '@leyyo/sql-sqlite';
 import type { Knex } from 'knex';
+import { vitestKit } from '@leyyo/test/vitest';
 import { attachHere, createHere } from './fixtures/attacher.ts';
 
 // The types the tests register, as a package registers its own.
@@ -439,6 +440,8 @@ interface LiveServer {
   readonly title: string;
   readonly type: 'postgres' | 'mysql' | 'oracle' | 'mssql' | 'sqlite';
   readonly isSet: boolean;
+  /** The real server and its version, as the record of a real run names it; none in memory. */
+  readonly target?: string;
   /** The options of `.configure(...)`; without them the driver's config is read. */
   readonly options?: SqlFileOptions;
 }
@@ -452,6 +455,7 @@ const SERVERS: readonly LiveServer[] = [
   {
     id: '3.1',
     title: 'PostgreSQL',
+    target: 'PostgreSQL 16 (postgres:16-alpine)',
     type: 'postgres',
     isSet:
       testTool.envOf('SQL_POSTGRES')['host'] !== undefined ||
@@ -460,12 +464,14 @@ const SERVERS: readonly LiveServer[] = [
   {
     id: '3.2',
     title: 'MySQL',
+    target: 'MySQL 8.4 (mysql:8.4)',
     type: 'mysql',
     isSet: testTool.envOf('SQL_MYSQL')['host'] !== undefined,
   },
   {
     id: '3.3',
     title: 'Oracle',
+    target: 'Oracle Database 23ai Free (gvenzl/oracle-free:23-slim)',
     type: 'oracle',
     isSet:
       testTool.envOf('SQL_ORACLE')['host'] !== undefined ||
@@ -474,6 +480,7 @@ const SERVERS: readonly LiveServer[] = [
   {
     id: '3.4',
     title: 'MSSQL',
+    target: 'SQL Server 2025 (mcr.microsoft.com/mssql/server:2025-latest)',
     type: 'mssql',
     isSet: testTool.envOf('SQL_MSSQL')['host'] !== undefined,
   },
@@ -489,6 +496,13 @@ const setupOf = (server: LiveServer, name?: string): SqlKnexSetup =>
 
 for (const server of SERVERS) {
   describe.skipIf(!server.isSet)(`knex on the pool of ${server.title}`, () => {
+    if (server.target !== undefined) {
+      vitestKit.useRealRun({
+        package: '@leyyo/sql-knex',
+        target: server.target,
+        kind: 'container',
+      });
+    }
     // afterEach forgets the config, so every test loads it again; from a copy, since the load
     // takes the secrets out of the values it is given too.
     beforeEach(() => {

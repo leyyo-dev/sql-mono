@@ -8,6 +8,7 @@ import { SqlMysql } from '@leyyo/sql-mysql';
 import { SqlOracle } from '@leyyo/sql-oracle';
 import { SqlPostgres } from '@leyyo/sql-postgres';
 import { SqlSqlite } from '@leyyo/sql-sqlite';
+import { vitestKit } from '@leyyo/test/vitest';
 
 const env = process.env;
 
@@ -135,6 +136,11 @@ describe('SQLite in a transaction of the leyyo connection', () => {
 describe.skipIf(env['SQL_POSTGRES_HOST'] === undefined)(
   'PostgreSQL in a transaction of the leyyo connection',
   () => {
+    vitestKit.useRealRun({
+      package: '@leyyo/sql-knex',
+      target: 'PostgreSQL 16 (postgres:16-alpine)',
+      kind: 'container',
+    });
     test('[sql-t431] a transaction of the connection covers the statements of knex: committed with it, rolled back with it', async () => {
       const options = server('SQL_POSTGRES');
       const database = SqlPostgres.create().configure(options).attach();
@@ -156,6 +162,11 @@ describe.skipIf(env['SQL_POSTGRES_HOST'] === undefined)(
 describe.skipIf(env['SQL_MYSQL_HOST'] === undefined)(
   'MySQL in a transaction of the leyyo connection',
   () => {
+    vitestKit.useRealRun({
+      package: '@leyyo/sql-knex',
+      target: 'MySQL 8.4 (mysql:8.4)',
+      kind: 'container',
+    });
     test('[sql-t433] a transaction of the connection covers the statements of knex, and a knex transaction inside it is a savepoint', async () => {
       const options = server('SQL_MYSQL');
       const database = SqlMysql.create().configure(options).attach();
@@ -171,6 +182,11 @@ describe.skipIf(env['SQL_MYSQL_HOST'] === undefined)(
 describe.skipIf(env['SQL_MSSQL_HOST'] === undefined)(
   'SQL Server in a transaction of the leyyo connection',
   () => {
+    vitestKit.useRealRun({
+      package: '@leyyo/sql-knex',
+      target: 'SQL Server 2025 (mcr.microsoft.com/mssql/server:2025-latest)',
+      kind: 'container',
+    });
     test('[sql-t435] a transaction of the connection covers the statements of knex, and a knex transaction inside it is a savepoint', async () => {
       // On loopback, without TLS: the test container's certificate is self-signed.
       const options = { ...server('SQL_MSSQL'), ssl: false };
@@ -187,6 +203,11 @@ describe.skipIf(env['SQL_MSSQL_HOST'] === undefined)(
 describe.skipIf(env['SQL_ORACLE_HOST'] === undefined)(
   'Oracle in a transaction of the leyyo connection',
   () => {
+    vitestKit.useRealRun({
+      package: '@leyyo/sql-knex',
+      target: 'Oracle Database 23ai Free (gvenzl/oracle-free:23-slim)',
+      kind: 'container',
+    });
     test('[sql-t436] a transaction of the connection covers the statements of knex, and a knex transaction inside it is a savepoint', async () => {
       const options = server('SQL_ORACLE');
       const database = SqlOracle.create().configure(options).attach();

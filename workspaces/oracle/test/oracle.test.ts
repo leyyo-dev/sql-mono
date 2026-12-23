@@ -27,6 +27,7 @@ import { sqlSuite } from '@leyyo/sql-testing';
 import { SqlOracle, SqlOracleConfig, type SqlOracleOptions } from '@leyyo/sql-oracle';
 import { oracledb } from '@leyyo/sql-oracle/sdk';
 import type { Connection } from 'oracledb';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs against a real server when SQL_ORACLE_HOST or SQL_ORACLE_CONNECT_STRING is set, with the
 // other SQL_ORACLE_* keys of its config: in thin mode, or in thick mode when SQL_ORACLE_LIB_DIR
@@ -42,6 +43,11 @@ const SQL: SqlOracleOptions = { host: 'localhost', database: 'xe', user: 'x', pa
 const SERVER = testTool.envOf('SQL_ORACLE');
 
 describe.skipIf(!isSet)('Oracle server', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/sql-oracle',
+    target: 'Oracle Database 23ai Free (gvenzl/oracle-free:23-slim)',
+    kind: 'container',
+  });
   beforeAll(() => {
     config.load({ sources: [envSource()] });
   });
@@ -74,6 +80,11 @@ describe.skipIf(!isSet)('Oracle server', () => {
 });
 
 describe.skipIf(!isSet)('Oracle ids', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/sql-oracle',
+    target: 'Oracle Database 23ai Free (gvenzl/oracle-free:23-slim)',
+    kind: 'container',
+  });
   test('[sql-t410] an insert with RETURNING ... INTO tells the id of its one out bind; an update without one does not', async () => {
     // The keys as the process got them: another load of the config would miss the password.
     const database = SqlOracle.create('ids')
@@ -118,6 +129,11 @@ describe.skipIf(!isSet)('Oracle ids', () => {
 });
 
 describe.skipIf(!isSet)('Oracle long texts', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/sql-oracle',
+    target: 'Oracle Database 23ai Free (gvenzl/oracle-free:23-slim)',
+    kind: 'container',
+  });
   test('[sql-t324] a string longer than a VARCHAR2 bind is written as a CLOB, by position and by name', async () => {
     config.load({ sources: [envSource()] });
     const database = SqlOracle.create('long-text').configure(config.get(SqlOracleConfig)).attach();
@@ -519,6 +535,11 @@ describe('timeouts', () => {
 });
 
 describe.skipIf(!isSet)('Oracle timeouts', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/sql-oracle',
+    target: 'Oracle Database 23ai Free (gvenzl/oracle-free:23-slim)',
+    kind: 'container',
+  });
   afterEach(() => {
     sqls.$testReset();
   });

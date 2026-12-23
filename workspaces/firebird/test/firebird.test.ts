@@ -19,6 +19,7 @@ import {
 import { sqlSuite } from '@leyyo/sql-testing';
 import { SqlFirebird, SqlFirebirdConfig, type SqlFirebirdOptions } from '@leyyo/sql-firebird';
 import type { Transaction } from 'node-firebird';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs against a real server when SQL_FIREBIRD_HOST is set, with the other SQL_FIREBIRD_* keys of
 // its config; skipped otherwise.
@@ -40,6 +41,11 @@ const fbError = (message: string, gdscode?: number, gdsparams?: unknown[]): Erro
   });
 
 describe.skipIf(!isSet)('Firebird server', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/sql-firebird',
+    target: 'Firebird 5 (firebirdsql/firebird:5)',
+    kind: 'container',
+  });
   beforeAll(() => {
     config.load({ sources: [envSource()] });
   });
@@ -70,6 +76,11 @@ describe.skipIf(!isSet)('Firebird server', () => {
 });
 
 describe.skipIf(!isSet)('Firebird statements', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/sql-firebird',
+    target: 'Firebird 5 (firebirdsql/firebird:5)',
+    kind: 'container',
+  });
   const suffix = `${String(process.pid)}_${String(Date.now())}`;
   const table = `leyyo_fb_${suffix}`;
   let db: SqlFirebird;

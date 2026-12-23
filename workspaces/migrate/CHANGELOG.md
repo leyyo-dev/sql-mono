@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.26 (2026-12-23)
+
+tests: suites against real servers record their run with vitestKit.useRealRun (site-33)
+
 ## 2.0.25 (2026-12-18)
 
 sql-migrate: check the history at start where migrations don't run (migrate-29)

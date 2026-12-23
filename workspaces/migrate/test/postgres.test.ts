@@ -8,6 +8,7 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import { sqls, type SqlBase } from '@leyyo/sql';
 import { migrations, sqlMigrate } from '@leyyo/sql-migrate';
 import { SqlPostgres } from '@leyyo/sql-postgres';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs when the keys of a PostgreSQL server are set (`SQL_POSTGRES_HOST`, ...; CONTRIBUTING).
 const env = testTool.envOf('SQL_POSTGRES');
@@ -29,6 +30,11 @@ async function connection(name: string): Promise<SqlBase> {
 }
 
 describe.skipIf(env['host'] === undefined)('PostgreSQL', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/sql-migrate',
+    target: 'PostgreSQL 16 (postgres:16-alpine)',
+    kind: 'container',
+  });
   afterEach(async () => {
     const db = sqls.find('pod-a');
     await db?.execute(`DROP TABLE IF EXISTS ${TABLE}`);

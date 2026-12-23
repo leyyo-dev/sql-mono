@@ -26,6 +26,7 @@ import {
 } from '@leyyo/sql-mssql';
 import { mssql } from '@leyyo/sql-mssql/sdk';
 import type { Transaction } from 'mssql';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs against a real server when SQL_MSSQL_HOST is set, with the other SQL_MSSQL_* keys of its
 // config; skipped otherwise.
@@ -38,6 +39,11 @@ const SQL: SqlServerOptions = { host: 'localhost', database: 'x', user: 'x', pas
 const SERVER = testTool.envOf('SQL_MSSQL');
 
 describe.skipIf(!isSet)('MSSQL server', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/sql-mssql',
+    target: 'SQL Server 2025 (mcr.microsoft.com/mssql/server:2025-latest)',
+    kind: 'container',
+  });
   beforeAll(() => {
     config.load({ sources: [envSource()] });
   });
@@ -191,6 +197,11 @@ describe('error mapping', () => {
 });
 
 describe.skipIf(!isSet)('positional parameters', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/sql-mssql',
+    target: 'SQL Server 2025 (mcr.microsoft.com/mssql/server:2025-latest)',
+    kind: 'container',
+  });
   beforeAll(() => {
     config.load({ sources: [envSource()] });
   });
@@ -215,6 +226,11 @@ describe.skipIf(!isSet)('positional parameters', () => {
 });
 
 describe.skipIf(!isSet)('streams', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/sql-mssql',
+    target: 'SQL Server 2025 (mcr.microsoft.com/mssql/server:2025-latest)',
+    kind: 'container',
+  });
   beforeAll(() => {
     config.load({ sources: [envSource()] });
   });
@@ -323,6 +339,11 @@ describe('timeouts', () => {
 });
 
 describe.skipIf(!isSet)('MSSQL timeouts and transactions', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/sql-mssql',
+    target: 'SQL Server 2025 (mcr.microsoft.com/mssql/server:2025-latest)',
+    kind: 'container',
+  });
   afterEach(() => {
     sqls.$testReset();
   });

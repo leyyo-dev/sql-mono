@@ -8,6 +8,7 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import { sqls, type SqlBase } from '@leyyo/sql';
 import { migrations, sqlMigrate } from '@leyyo/sql-migrate';
 import { SqlMysql } from '@leyyo/sql-mysql';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs when the keys of a MySQL server are set (`SQL_MYSQL_HOST`, ...; CONTRIBUTING).
 const env = testTool.envOf('SQL_MYSQL');
@@ -29,6 +30,11 @@ async function connection(name: string): Promise<SqlBase> {
 }
 
 describe.skipIf(env['host'] === undefined)('MySQL', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/sql-migrate',
+    target: 'MySQL 8.4 (mysql:8.4)',
+    kind: 'container',
+  });
   afterEach(async () => {
     const db = sqls.find('main');
     await db?.execute(`DROP TABLE IF EXISTS ${TABLE}`);

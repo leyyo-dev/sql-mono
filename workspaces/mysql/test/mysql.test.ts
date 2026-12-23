@@ -36,6 +36,7 @@ import {
 } from '@leyyo/sql-mysql';
 import { mysql } from '@leyyo/sql-mysql/sdk';
 import type { PoolConnection } from 'mysql2/promise';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs against a real server when SQL_MYSQL_HOST is set, with the other SQL_MYSQL_* keys of its
 // config; skipped otherwise.
@@ -48,6 +49,11 @@ const SQL: SqlServerOptions = { host: 'localhost', database: 'x', user: 'x', pas
 const SERVER = testTool.envOf('SQL_MYSQL');
 
 describe.skipIf(!isSet)('MySQL server', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/sql-mysql',
+    target: 'MySQL 8.4 (mysql:8.4)',
+    kind: 'container',
+  });
   beforeAll(() => {
     config.load({ sources: [envSource()] });
   });
@@ -219,6 +225,11 @@ describe('error mapping', () => {
 });
 
 describe.skipIf(!isSet)('stream timeout', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/sql-mysql',
+    target: 'MySQL 8.4 (mysql:8.4)',
+    kind: 'container',
+  });
   beforeAll(() => {
     config.load({ sources: [envSource()] });
   });
@@ -320,6 +331,11 @@ describe('timeouts', () => {
 });
 
 describe.skipIf(!isSet)('MySQL timeouts', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/sql-mysql',
+    target: 'MySQL 8.4 (mysql:8.4)',
+    kind: 'container',
+  });
   afterEach(() => {
     sqls.$testReset();
   });

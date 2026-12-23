@@ -6,6 +6,7 @@ import { kyselies, SqlKysely, SqlKyselyHost, type SqlKyselyType } from '@leyyo/s
 import { SqlMysql } from '@leyyo/sql-mysql';
 import { SqlPostgres } from '@leyyo/sql-postgres';
 import { SqlSqlite } from '@leyyo/sql-sqlite';
+import { vitestKit } from '@leyyo/test/vitest';
 
 /** The table of the tests. */
 interface Database {
@@ -131,6 +132,11 @@ describe('SQLite in a transaction of the leyyo connection', () => {
 describe.skipIf(env['SQL_POSTGRES_HOST'] === undefined)(
   'PostgreSQL in a transaction of the leyyo connection',
   () => {
+    vitestKit.useRealRun({
+      package: '@leyyo/sql-kysely',
+      target: 'PostgreSQL 16 (postgres:16-alpine)',
+      kind: 'container',
+    });
     test('[sql-t426] a transaction of the connection covers the statements of Kysely: committed with it, rolled back with it', async () => {
       const options = server('SQL_POSTGRES');
       const database = SqlPostgres.create().configure(options).attach();
@@ -152,6 +158,11 @@ describe.skipIf(env['SQL_POSTGRES_HOST'] === undefined)(
 describe.skipIf(env['SQL_MYSQL_HOST'] === undefined)(
   'MySQL in a transaction of the leyyo connection',
   () => {
+    vitestKit.useRealRun({
+      package: '@leyyo/sql-kysely',
+      target: 'MySQL 8.4 (mysql:8.4)',
+      kind: 'container',
+    });
     test('[sql-t428] a transaction of the connection covers the statements of Kysely, and a Kysely transaction inside it is a savepoint', async () => {
       const options = server('SQL_MYSQL');
       const database = SqlMysql.create().configure(options).attach();

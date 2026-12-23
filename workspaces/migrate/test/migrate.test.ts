@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import {
   config,
   connections,
+  developerWarnings,
   Injectable,
   OnBootstrap,
   OnReady,
@@ -561,6 +562,67 @@ describe('at start', () => {
       assert.equal(failing.state, 'failed');
     } finally {
       connections.$testReset();
+    }
+  });
+  // The id comes from the sql block reserved for the tests of record-39's warning in every
+  // repository (sql-t457 … sql-t462; the core has t457 … t459, document t461, search t462).
+  test('[sql-t460] a connection attached while the application runs is warned of once, with what did not run and how to run it; one attached during the start, or with nothing to run at start, is not', async () => {
+    @Injectable()
+    class LateSetup {
+      /** Attaches a connection in the last stage the start still serves. */
+      @OnReady()
+      attach(): void {
+        SqlSqlite.create('ready').configure(FILE).attach();
+      }
+    }
+    SqlSqlite.create().configure(FILE).attach();
+    config.$testReset();
+    load({ SQL_MIGRATE_ON_START: 'true', SQL_SEED_ON_START: 'true' });
+    developerWarnings.$testReset();
+    const warn = vi.spyOn(developerWarnings, 'warn');
+    const lifecycle = testTool.lifecycle([SqlSeedHost, LateSetup, SqlMigrateHost, SqlHost]);
+    await lifecycle.start();
+    try {
+      assert.equal(warn.mock.calls.length, 0);
+      const runtime = SqlSqlite.create('runtime').configure(FILE).attach();
+      SqlSqlite.create('reports').configure(FILE).attach();
+      const late = warn.mock.calls.filter((c) => c[0] === 'leyyo.sql.migrate.late-source');
+      assert.deepEqual(
+        late.map((c) => c[2]?.['connection']),
+        ['runtime', 'reports'],
+      );
+      testMatch.like(late[0]?.[2], {
+        connection: 'runtime',
+        driver: 'sqlite',
+        skipped: ['migrations', 'seeds'],
+      });
+      assert.match(
+        String(late[0]?.[2]?.['fix']),
+        /sqlMigrate\.migrate\(\['--sqlite', 'runtime'\]\)/,
+      );
+      // Nothing ran and nothing was opened for it.
+      assert.equal(runtime.isConnected, false);
+    } finally {
+      await lifecycle.stop();
+      connections.$testReset();
+    }
+    // Stopped: the host of the pool ended the watch, the observer with it.
+    SqlSqlite.create('after-stop').configure(FILE).attach();
+    assert.equal(warn.mock.calls.length, 2);
+    // Without steps at start nothing is skipped, so nothing is said.
+    sqls.$testReset();
+    SqlSqlite.create().configure(FILE).attach();
+    config.$testReset();
+    load();
+    const quiet = testTool.lifecycle([SqlSeedHost, SqlMigrateHost, SqlHost]);
+    await quiet.start();
+    try {
+      SqlSqlite.create('runtime').configure(FILE).attach();
+      assert.equal(warn.mock.calls.length, 2);
+    } finally {
+      await quiet.stop();
+      connections.$testReset();
+      developerWarnings.$testReset();
     }
   });
 });

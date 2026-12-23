@@ -11,7 +11,8 @@ import { sqlStartRuns } from './start-runs.ts';
  * after it ran gets the same during the start: one attached inside a later bootstrap hook before
  * the seeds, at the end of bootstrap; one attached inside a ready hook at `verify`, before the
  * application counts as running. One attached while the application runs gets none: the
- * application calls `sqlMigrate.migrate(['--<tech>', name])` itself. A run of `leyyo run` skips
+ * application calls `sqlMigrate.migrate(['--<tech>', name])` itself, and a developer warning says
+ * so once per connection (`leyyo.sql.migrate.late-source`). A run of `leyyo run` skips
  * all of it; the task does its own work. Joins the application when the package is imported.
  */
 @Injectable()
@@ -26,6 +27,7 @@ export class SqlMigrateHost {
     if (tasks.isTask) {
       return;
     }
+    sqlStartRuns.watchLate();
     await sqlStartRuns.migrate();
   }
 
@@ -69,5 +71,7 @@ export class SqlSeedHost {
   @OnVerify({ after: [SqlMigrateHost], timeoutMs: SQL_MAX_TIMER_MS })
   async seedLate(): Promise<void> {
     await sqlStartRuns.seed();
+    // The last pass: a connection attached from here on is warned of, never migrated.
+    sqlStartRuns.finish();
   }
 }

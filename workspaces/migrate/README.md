@@ -231,6 +231,17 @@ step stops the start (sql-t456). A connection attached while the application run
 itself, because no start is left to fail: the application runs them and handles the error,
 `await sqlMigrate.migrate(['--postgres', 'tenant-7'])`, then `sqlMigrate.seed(...)`.
 
+The application is told so, once per connection: a developer warning,
+`leyyo.sql.migrate.late-source`, with the name (`connection`), the `driver`, what the start would
+have run (`skipped`: `migrations`, `seeds`) and the call that runs it as its `fix`. It is logged
+when at least one of `SQL_MIGRATE_ON_START` and `SQL_SEED_ON_START` is on (with both off
+nothing runs at start either), never for one attached during the start, and never in a task.
+Nothing is run, nothing is opened and nothing is counted for it: the pending steps are known only
+from the history, which needs an open connection. An application that attaches connections while it runs
+on purpose (a tenant per connection) and migrates them itself silences the key in its settings
+(the warning settings of `@leyyo/core`). The warning needs `@leyyo/core` 2.0.270 or later, for `observe` of its attach watch (sql-t460; decided
+2026-12-23 by proposal, by the session that works the todo, not by the user yet).
+
 A connection that is not attached, or arguments of another form, are developer errors that list the
 attached connections. Each applied step is logged at `info` with its version, name and duration.
 

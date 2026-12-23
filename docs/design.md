@@ -577,6 +577,20 @@ IMMEDIATE`). Not a general lock API (none is needed elsewhere, 2026-11-15).
     that attaches a layer and uses it in the same hook awaits `item.resolve()` itself; from the next
     stage on it is resolved. No other layer in this repository has the shape: only
     `@leyyo/sql-knex` and `@leyyo/sql-kysely` are built on `SqlLayerPool`.
+- A connection attached while the application runs is warned of (decided 2026-12-23 by proposal, by
+  the session that works the todo, not by the user yet; record-39, its first sub-item; the same in
+  the three migrate hosts). It still gets no steps by itself, as decided before; what changed is
+  that it is no longer silent: `sqlStartRuns.watchLate()` (called by `SqlMigrateHost.migrate`, not
+  in a task) observes the pool's watch (`observe` of `AttachWatch`, `@leyyo/core` 2.0.270:
+  told after `SqlHost` took the connection, cannot refuse or break the attach), and once
+  `SqlSeedHost.seedLate` ran the last pass (`finish()`), an attach logs the developer warning
+  `leyyo.sql.migrate.late-source` (`skipped`, `hint`, `fix`), once per name. Not a warning when
+  neither `SQL_MIGRATE_ON_START` nor `SQL_SEED_ON_START` is on: the check of the history alone
+  (`SQL_MIGRATE_SHOULD_CHECK`, on by default) would make every application that attaches at runtime
+  warn, for a step that only warns itself. No counts of pending steps: they need the history, so an
+  open connection, and the warning opens nothing. `SqlHost`'s `unwatch()` at shutdown ends the
+  observer, so nothing is said after the stop. The floor of `@leyyo/core` in the migrate package is 2.0.270 for it. Test id sql-t460 is of the sql block: one run of ids (sql-t457 …
+  sql-t462) was reserved for the tests of this work in every repository.
 - A connection attached after `SqlMigrateHost.migrate` ran (decided by proposal 2026-12-23, by
   the session that works the todo, not by the user yet; record-39). Before, it got no migrations
   in that start, and when it was attached inside a bootstrap hook it still got its seeds (the seed

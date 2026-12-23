@@ -525,7 +525,10 @@ hook before the ready stage, one attached inside a ready hook before the applica
 - Seeds never run on a connection whose migrations did not.
 - A connection attached while the application runs is migrated by the application itself
   (`sqlMigrate.migrate(['--postgres', name])`): a schema change in a serving process is its
-  decision and its error to handle.
+  decision and its error to handle. It is told once per connection that the steps of
+  the start did not run for it, with the call as the fix (the developer warning
+  `leyyo.sql.migrate.late-source`, 2026-12-23, sql-t460), so a forgotten call is not found in
+  production by a missing table.
 
 **sql-u449** sql-t437, sql-t438, sql-t439, sql-t440, sql-t441, sql-t442, sql-t443, sql-t444, sql-t454, sql-t455, sql-t456
 

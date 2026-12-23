@@ -532,8 +532,10 @@ IMMEDIATE`). Not a general lock API (none is needed elsewhere, 2026-11-15).
 - A connection attached after `SqlHost.connect` ran (decided 2026-12-23, record-39, the agent's
   own decision): the host opens what is attached late, instead of the application declaring
   `before: [SqlHost]` on its hook (which works, and stays allowed). The pool tells the host of
-  every attach through `onAdd` of its spec and `sqlAttachWatch` (`src/attach-watch.ts`, internal;
-  the host watches from the moment it took its list until its shutdown hook). The host registers
+  every attach through the pool's own watch, `sqls.$leyyo.watch` (`createAttachWatch` of
+  `@leyyo/core` 2.0.269; since 2026-12-23 it replaces the package's own copy of the watch, the
+  host's list of late starts and its "still starting" flag, with no change of behaviour; the host
+  watches from the moment it took its list until its shutdown hook). The host registers
   the connection with `connections` in the attach itself, so its first statement opens it
   (`ensureOpen`, one shared open) whichever hook uses it first, and gives it its health check;
   reading its config and `connections.start` (the open of an eager one) run in the background.
@@ -552,7 +554,8 @@ IMMEDIATE`). Not a general lock API (none is needed elsewhere, 2026-11-15).
 - A Kysely or knex instance attached after `SqlKyselyHost` / `SqlKnexHost` resolved the others
   (decided by proposal 2026-12-23, by the session that works the todo, not by the user yet;
   record-39): it resolves as it is attached, the way a late connection is opened. `SqlLayerPool`
-  (`layer.ts`) watches itself through `onAdd` of its data-source pool from `_verify` until
+  (`layer.ts`) watches the watch of its own data-source pool (`_pool.$leyyo.watch` of
+  `@leyyo/core`, since 2026-12-23 instead of `onAdd` and its own late list) from `_verify` until
   `_close`: `_startLate` calls the item's `resolve()` at once; `verifyLate`, called by the hosts'
   `resolveLate` (a hook of `ready` and of `verify`), waits for the late resolves and throws the
   first failure, so a missing driver, `ambiguous-share`, a wrong config or a connection that

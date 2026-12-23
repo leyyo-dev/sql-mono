@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.52 (2026-12-23)
+
+the host uses the core's attach watch (record-39)
+
 ## 2.0.51 (2026-12-23)
 
 a Kysely or knex instance attached late resolves; a source attached in a hook gets its migrations and seeds in that start (record-39)

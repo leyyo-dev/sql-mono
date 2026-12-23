@@ -11,13 +11,14 @@ import {
   OnVerify,
   type HookCall,
 } from '@leyyo/core';
-import { sqlAttachWatch } from './attach-watch.ts';
 import { SqlUnavailableError } from './errors/sql-unavailable.error.ts';
 import { sqls } from './pool.ts';
 import { SQL_TIMEOUT_DEFAULTS } from './timeouts.ts';
 import type { SqlBase } from './base.ts';
 
 const log = logger.named('leyyo.sql.SqlHost');
+/** The watch of the pool (`@leyyo/core`): tells of a late attach and keeps the work it began. */
+const watch = sqls.$leyyo.watch;
 
 // The pool with the methods the package uses itself.
 
@@ -32,11 +33,6 @@ const log = logger.named('leyyo.sql.SqlHost');
  */
 @Injectable()
 export class SqlHost {
-  /** The starts of the connections attached after `connect`, not waited for yet. */
-  private _late: Promise<unknown>[] = [];
-  /** Whether the start still waits for the late ones (`connectLate` at `verify` has not run). */
-  private _isStarting = true;
-
   /**
    * Reads the config of every attached connection (a wrong config stops the start, opened or
    * not), then opens the eager ones (`.configure({ eager: true })`, `SQL_<DRIVER>_EAGER`,
@@ -52,11 +48,8 @@ export class SqlHost {
     sqls.$leyyo.verify();
     const list = sqls.list();
     // From here on a connection joins as it is attached (record-39).
-    this._late = [];
-    this._isStarting = true;
-    sqlAttachWatch.watch((d) => {
-      this._startLate(d);
-    });
+    watch.begin();
+    watch.watch(this._startLate);
     // Read and checked at start, also for a connection that opens later.
     list.forEach((d) => d.$leyyo.options());
     const specs = list.map((d) => this._specOf(d));
@@ -76,28 +69,17 @@ export class SqlHost {
   @OnReady()
   @OnVerify()
   async connectLate(call?: HookCall): Promise<void> {
-    try {
-      while (this._late.length > 0) {
-        const batch = this._late;
-        this._late = [];
-        const failed = (await Promise.allSettled(batch)).find((r) => r.status === 'rejected');
-        if (failed !== undefined) {
-          throw failed.reason;
-        }
-      }
-    } finally {
-      if (call?.stage !== 'ready') {
-        this._isStarting = false;
-      }
-    }
+    // The start ends at `verify` (and on a direct call): a late one logs its failure from then on.
+    await watch.settle(call?.stage !== 'ready');
   }
 
   /**
    * Brings a connection attached after `connect` into the lifecycle: known to `connections` at
    * once, so its first statement opens it; its config read and an eager one opened in the
-   * background, waited for by `connectLate` during the start and logged as an error after it.
+   * background, waited for by `connectLate` during the start and logged as an error after it. A
+   * field, so the same function is watched once however often `connect` runs.
    */
-  private _startLate(database: SqlBase): void {
+  private readonly _startLate = (database: SqlBase): void => {
     const spec = this._specOf(database, false);
     connections.register(spec);
     this._registerChecks([database]);
@@ -105,19 +87,13 @@ export class SqlHost {
       database.$leyyo.options();
       return connections.start(this._specOf(database));
     });
-    if (this._isStarting) {
-      // `connectLate` reads the error; this copy keeps one nobody waits for from being unhandled.
-      starting.catch(() => undefined);
-      this._late.push(starting);
-      return;
-    }
-    starting.catch((e: unknown) => {
+    watch.late(starting, (e) => {
       log.error('A SQL connection attached after the start failed', e, {
         connection: database.name,
         driver: database.tech,
       });
     });
-  }
+  };
 
   /** How `connections` opens a connection, and when (its direction, whether it is eager). */
   private _specOf(database: SqlBase, isEager = database.$leyyo.isEager()): ConnectionSpec {
@@ -152,8 +128,7 @@ export class SqlHost {
             SQL_TIMEOUT_DEFAULTS.closeMs,
             limit === undefined || !(limit.timeoutMs > 0) ? Infinity : limit.timeoutMs,
           );
-    sqlAttachWatch.unwatch();
-    this._late = [];
+    watch.unwatch();
     connections.stop('sql');
     // A close builds nothing: a setup left without .attach() was never started.
     const list = sqls.$leyyo.attached();

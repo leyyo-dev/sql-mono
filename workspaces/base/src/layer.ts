@@ -271,12 +271,6 @@ export class SqlLayerPool<T extends SqlLayerItem> {
   private readonly _spec: SqlLayerSpec;
   /** The items by name: the data-source pool of `@leyyo/core`, with the layer's errors. */
   private readonly _pool: DataSourcePool<T>;
-  /** Whether the host resolved the items attached before it, so one attached now resolves itself. */
-  private _isWatching = false;
-  /** Whether the start still waits for the late ones (`verifyLate` at `verify` has not run). */
-  private _isStarting = true;
-  /** The resolves of the items attached after `verify`, not waited for yet. */
-  private _late: Promise<void>[] = [];
 
   /** Takes the spec of the layer: its names and errors. */
   constructor(spec: SqlLayerSpec) {
@@ -285,10 +279,6 @@ export class SqlLayerPool<T extends SqlLayerItem> {
       errors: {
         notFound: (name, known) => spec.errors.notFound(name, known),
         duplicateName: (item) => spec.errors.duplicateName(item.name),
-      },
-      // One attached after the host resolved the others resolves as it is attached (record-39).
-      onAdd: (item) => {
-        this._startLate(item);
       },
     });
   }
@@ -313,8 +303,8 @@ export class SqlLayerPool<T extends SqlLayerItem> {
 
   /** Only for tests: forgets every item and setup. */
   $testReset(): void {
+    // The pool puts its watch back too: an item attached after it is not resolved.
     this._pool.$testReset();
-    this._unwatch();
   }
 
   /**
@@ -345,9 +335,9 @@ export class SqlLayerPool<T extends SqlLayerItem> {
     this._pool.$leyyo.verify();
     const list = this._pool.list();
     // From here on an item resolves as it is attached (record-39).
-    this._late = [];
-    this._isStarting = true;
-    this._isWatching = true;
+    const watch = this._pool.$leyyo.watch;
+    watch.begin();
+    watch.watch(this._startLate);
     await Promise.all(list.map((i) => i.resolve()));
   }
 
@@ -356,60 +346,32 @@ export class SqlLayerPool<T extends SqlLayerItem> {
    * `isLast` (the `verify` stage) the start ends: a later one logs its failure instead.
    */
   private async _verifyLate(isLast: boolean): Promise<void> {
-    try {
-      while (this._late.length > 0) {
-        const batch = this._late;
-        this._late = [];
-        const failed = (await Promise.allSettled(batch)).find((r) => r.status === 'rejected');
-        if (failed !== undefined) {
-          throw failed.reason;
-        }
-      }
-    } finally {
-      if (isLast) {
-        this._isStarting = false;
-      }
-    }
+    await this._pool.$leyyo.watch.settle(isLast);
   }
 
   /**
    * Opens or shares the connection of an item attached after `_verify`: at once, so a SQL
    * connection attached before it (at any time) is shared; waited for by `verifyLate` during the
-   * start and logged as an error after it.
+   * start and logged as an error after it. The pool's watch (`@leyyo/core`) tells of it and keeps
+   * the resolve; a field, so the same function is watched once however often `_verify` runs.
    */
-  private _startLate(item: T): void {
-    if (!this._isWatching) {
-      return;
-    }
+  private readonly _startLate = (item: T): void => {
     const label = this._spec.label;
-    const resolving = item.resolve();
-    if (this._isStarting) {
-      // `verifyLate` reads the error; this copy keeps one nobody waits for from being unhandled.
-      resolving.catch(() => undefined);
-      this._late.push(resolving);
-      return;
-    }
-    resolving.catch((e: unknown) => {
+    this._pool.$leyyo.watch.late(item.resolve(), (e) => {
       poolLog.error('An item of a layer attached after the start failed to resolve', e, {
         layer: label,
         [label]: item.name,
       });
     });
-  }
-
-  /** Ends the late path: an item attached after the shutdown is not resolved. */
-  private _unwatch(): void {
-    this._isWatching = false;
-    this._isStarting = true;
-    this._late = [];
-  }
+  };
 
   /**
    * Closes the connections the items own; one that fails does not keep the others open, and its
    * error is logged as a warning.
    */
   private async _close(): Promise<void> {
-    this._unwatch();
+    // Ends the late path: an item attached after the shutdown is not resolved.
+    this._pool.$leyyo.watch.unwatch();
     const label = this._spec.label;
     const list = this._pool.$leyyo.attached();
     const results = await Promise.allSettled(list.map((i) => i.close()));

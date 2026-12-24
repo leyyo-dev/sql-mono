@@ -7,7 +7,7 @@ interface InjectKyselyOptions {
 }
 
 const injectKyselyDef = builtin('leyyo.sql.InjectKysely', () =>
-  registry.define<InjectKyselyOptions>({
+  registry.define<InjectKyselyOptions, 'accessor'>({
     fqn: 'leyyo.sql.InjectKysely',
     targets: ['accessor'],
     category: 'di',

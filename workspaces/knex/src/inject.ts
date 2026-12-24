@@ -7,7 +7,7 @@ interface InjectKnexOptions {
 }
 
 const injectKnexDef = builtin('leyyo.sql.InjectKnex', () =>
-  registry.define<InjectKnexOptions>({
+  registry.define<InjectKnexOptions, 'accessor'>({
     fqn: 'leyyo.sql.InjectKnex',
     targets: ['accessor'],
     category: 'di',

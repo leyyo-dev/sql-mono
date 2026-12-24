@@ -9,7 +9,7 @@ interface InjectSqlOptions {
 }
 
 const injectSqlDef = builtin('leyyo.sql.InjectSql', () =>
-  registry.define<InjectSqlOptions>({
+  registry.define<InjectSqlOptions, 'accessor'>({
     fqn: 'leyyo.sql.InjectSql',
     targets: ['accessor'],
     category: 'di',

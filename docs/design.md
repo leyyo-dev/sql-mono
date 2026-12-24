@@ -634,10 +634,10 @@ IMMEDIATE`, with which its transactions start since 2026-12-24: before, the run 
 - A connection attached while the application runs is warned of (decided 2026-12-23 by proposal, by
   the session that works the todo, not by the user yet; record-39, its first sub-item; the same in
   the three migrate hosts). It still gets no steps by itself, as decided before; what changed is
-  that it is no longer silent: `sqlStartRuns.watchLate()` (called by `SqlMigrateHost.migrate`, not
+  that it is no longer silent: the host's `createStartRuns` (`@leyyo/migrate`; from `SqlMigrateHost.migrate`, not
   in a task) observes the pool's watch (`observe` of `AttachWatch`, `@leyyo/core` 2.0.270:
   told after `SqlHost` took the connection, cannot refuse or break the attach), and once
-  `SqlSeedHost.seedLate` ran the last pass (`finish()`), an attach logs the developer warning
+  `SqlMigrateHost.finish` ran the last pass, an attach logs the developer warning
   `leyyo.sql.migrate.late.source` (`skipped`, `hint`, `fix`), once per name. Not a warning when
   neither `SQL_MIGRATE_ON_START` nor `SQL_SEED_ON_START` is on: the check of the history alone
   (`SQL_MIGRATE_SHOULD_CHECK`, on by default) would make every application that attaches at runtime
@@ -649,11 +649,11 @@ IMMEDIATE`, with which its transactions start since 2026-12-24: before, the run 
   the session that works the todo, not by the user yet; record-39). Before, it got no migrations
   in that start, and when it was attached inside a bootstrap hook it still got its seeds (the seed
   hook runs last and reads `sqls.list()`), on a schema that was never migrated. Now
-  `sqlStartRuns` (`workspaces/migrate/src/start-runs.ts`, internal) remembers which connections
+  `createStartRuns` of `@leyyo/migrate` (a copy of its own until 2026-12-24) remembers which connections
   had their pass and runs the rest in the next one, migrations always before seeds:
   `SqlSeedHost.seed` (end of bootstrap) first migrates (or checks) what was attached since, so
   everything attached inside a bootstrap hook is migrated and seeded before the ready stage;
-  `SqlMigrateHost.migrateLate` and `SqlSeedHost.seedLate` (`@OnVerify`) do the same for what a
+  `SqlMigrateHost.finish` (`@OnVerify`) does the same for what a
   ready hook attached, before the application counts as running. A failing step stops the start
   in each of them, as at bootstrap. The host needs no watch: it compares `sqls.list()` with what
   it ran. Chosen over refusing a late connection by a developer error: attaching inside a hook is

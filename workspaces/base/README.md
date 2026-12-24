@@ -515,18 +515,18 @@ driver's config (`SQL_{DRIVER}_EAGER`) and over `.configure(...)`.
 
 The error classes the package defines.
 
-| Error                    | Extends                     | Message                                                                          |
-| ------------------------ | --------------------------- | -------------------------------------------------------------------------------- |
-| `SqlAuthenticationError` | `BaseError`                 | SQL database {{connection}} refused the credentials or a right ({{op}})          |
-| `SqlDatabaseError`       | `BaseError`                 | SQL database {{connection}} failed ({{op}})                                      |
-| `SqlDeadlockError`       | `ConflictError`             | SQL database {{connection}} stopped the statement for a deadlock ({{op}})        |
-| `SqlDuplicateError`      | `ConflictError`             | SQL database {{connection}} rejected the statement: the key is taken ({{op}})    |
-| `SqlIntegrityError`      | `UnprocessableContentError` | SQL database {{connection}} rejected the statement: a constraint failed ({{op}}) |
-| `SqlQueryError`          | `BaseError`                 | SQL database {{connection}} could not run the statement ({{op}})                 |
-| `SqlQuotaError`          | `TooManyRequestsError`      | SQL database {{connection}} refused the statement: a limit was reached ({{op}})  |
-| `SqlRaisedError`         | `BaseError`                 | SQL database {{connection}} raised an error ({{op}})                             |
-| `SqlTimeoutError`        | `GatewayTimeoutError`       | SQL database {{connection}} did not finish the statement in time ({{op}})        |
-| `SqlUnavailableError`    | `ServiceUnavailableError`   | SQL database {{connection}} is unavailable ({{op}})                              |
+| Error                    | Status | Extends                     | Message                                                                          |
+| ------------------------ | ------ | --------------------------- | -------------------------------------------------------------------------------- |
+| `SqlAuthenticationError` | 500    | `BaseError`                 | SQL database {{connection}} refused the credentials or a right ({{op}})          |
+| `SqlDatabaseError`       | 500    | `BaseError`                 | SQL database {{connection}} failed ({{op}})                                      |
+| `SqlDeadlockError`       | 409    | `ConflictError`             | SQL database {{connection}} stopped the statement for a deadlock ({{op}})        |
+| `SqlDuplicateError`      | 409    | `ConflictError`             | SQL database {{connection}} rejected the statement: the key is taken ({{op}})    |
+| `SqlIntegrityError`      | 422    | `UnprocessableContentError` | SQL database {{connection}} rejected the statement: a constraint failed ({{op}}) |
+| `SqlQueryError`          | 500    | `BaseError`                 | SQL database {{connection}} could not run the statement ({{op}})                 |
+| `SqlQuotaError`          | 429    | `TooManyRequestsError`      | SQL database {{connection}} refused the statement: a limit was reached ({{op}})  |
+| `SqlRaisedError`         | 500    | `BaseError`                 | SQL database {{connection}} raised an error ({{op}})                             |
+| `SqlTimeoutError`        | 504    | `GatewayTimeoutError`       | SQL database {{connection}} did not finish the statement in time ({{op}})        |
+| `SqlUnavailableError`    | 503    | `ServiceUnavailableError`   | SQL database {{connection}} is unavailable ({{op}})                              |
 
 Every mapped error carries `connection` (the connection's name), `driver` (`postgres`, `mysql`,
 ...) and `op` in its params; `isAmbiguous: true` when the statement may have been done anyway
@@ -536,32 +536,32 @@ Every mapped error carries `connection` (the connection's name), `driver` (`post
 
 The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
 
-| Code                                | Message                                                                 |
-| ----------------------------------- | ----------------------------------------------------------------------- |
-| `leyyo.core.setup.attached`         | This SQL setup is already attached; create a new one                    |
-| `leyyo.sql.duplicate-name`          | A SQL connection of this name is already attached                       |
-| `leyyo.sql.eager-request`           | The connection opens a client per request and cannot open at start      |
-| `leyyo.sql.invalid-name`            | A SQL connection name is kebab-case                                     |
-| `leyyo.sql.missing-options`         | A SQL setup needs .configure(...) before .attach()                      |
-| `leyyo.sql.not-found`               | No SQL connection of this name                                          |
-| `leyyo.sql.no-transaction-native`   | The driver gives no native client of its open transaction               |
-| `leyyo.sql.not-open`                | The native client exists once the connection is open                    |
-| `leyyo.core.setup.repeated-option`  | .configure() can be called once on a SQL setup                          |
-| `leyyo.sql.savepoint-outside`       | A savepoint was asked for without an open transaction of the connection |
-| `leyyo.sql.transaction-ended`       | A statement ran after the transaction ended                             |
-| `leyyo.sql.transaction-refused`     | A method of propagation never ran inside a transaction                  |
-| `leyyo.sql.transaction-required`    | A method of propagation mandatory ran without a transaction             |
-| `leyyo.sql.transactional-not-async` | @Transactional is on a method that returns no promise                   |
-| `leyyo.sql.unsupported-scope`       | The driver does not run with this connection scope                      |
-| `leyyo.sql.unsupported-transaction` | The database has no such transaction option                             |
-| `leyyo.sql.wrong-class`             | The SQL connection of this name is of another class                     |
+| Code                                | Message                                                                                                                             |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `leyyo.sql.ambiguous-share`         | Several SQL connections have the parameters of this \<label>                                                                        |
+| `leyyo.sql.duplicate-name`          | A SQL connection of this name is already attached                                                                                   |
+| `leyyo.sql.eager-request`           | \<driver> (\<name>) opens a client per request and cannot open at start (\<given>)                                                  |
+| `leyyo.sql.invalid-name`            | A SQL connection name is kebab-case / A \<spec.noun> name is kebab-case                                                             |
+| `leyyo.sql.invalid-options`         | The SQL setting \<option> must be \<expected>                                                                                       |
+| `leyyo.sql.missing-options`         | A SQL setup needs .configure(...) before .attach()                                                                                  |
+| `leyyo.sql.no-transaction-native`   | \<tech> (\<name>) gives no native client of its open transaction                                                                    |
+| `leyyo.sql.not-found`               | No SQL connection of this name                                                                                                      |
+| `leyyo.sql.not-open`                | The native client exists once the connection is open                                                                                |
+| `leyyo.sql.savepoint-outside`       | A savepoint of the SQL connection "\<name>" needs its open transaction                                                              |
+| `leyyo.sql.transaction-ended`       | A statement of the SQL connection "\<name>" came after its savepoint ended / A statement ran after the transaction of \<name> ended |
+| `leyyo.sql.transaction-refused`     | \<where> runs without a transaction of \<database>, and one is open                                                                 |
+| `leyyo.sql.transaction-required`    | \<where> needs an open transaction of \<database>                                                                                   |
+| `leyyo.sql.transactional-not-async` | @Transactional needs a method that returns a promise: \<where>                                                                      |
+| `leyyo.sql.unsupported-scope`       | \<driver> (\<name>) does not run with the connection scope \<scope>                                                                 |
+| `leyyo.sql.unsupported-transaction` | \<tech> (\<name>) has no \<what>                                                                                                    |
+| `leyyo.sql.wrong-class`             | The SQL connection of this name is of another class                                                                                 |
 
 ## Literals
 
-| Literal              | Values                                                                                  |
-| -------------------- | --------------------------------------------------------------------------------------- |
-| `SqlConnectionScope` | `process`, `request`                                                                    |
-| `SqlIsolation`       | `read-uncommitted`, `read-committed`, `repeatable-read`, `serializable`                 |
-| `SqlPropagation`     | `required`, `requires-new`, `supports`, `mandatory`, `never`, `not-supported`, `nested` |
+| Type                 | List                      | Values                                                                                  |
+| -------------------- | ------------------------- | --------------------------------------------------------------------------------------- |
+| `SqlConnectionScope` | `SqlConnectionScopeItems` | `process`, `request`                                                                    |
+| `SqlIsolation`       | `SqlIsolationItems`       | `read-uncommitted`, `read-committed`, `repeatable-read`, `serializable`                 |
+| `SqlPropagation`     | `SqlPropagationItems`     | `required`, `requires-new`, `supports`, `mandatory`, `never`, `not-supported`, `nested` |
 
 <!-- lists:end -->

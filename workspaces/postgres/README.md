@@ -176,10 +176,10 @@ send it `COMMIT` or `ROLLBACK` (the rules are in the README of `@leyyo/sql`).
 | `SQL_POSTGRES_POOL_MIN`                | integer \| undefined | (optional) |        |              |
 | `SQL_POSTGRES_POOL_MAX`                | integer \| undefined | (optional) |        |              |
 | `SQL_POSTGRES_POOL_IDLE_TIMEOUT_MS`    | integer \| undefined | (optional) |        |              |
-| `SQL_POSTGRES_POOL_ACQUIRE_TIMEOUT_MS` | integer              | 10000      |        |              |
-| `SQL_POSTGRES_CONNECT_TIMEOUT_MS`      | integer              | 10000      |        |              |
-| `SQL_POSTGRES_STATEMENT_TIMEOUT_MS`    | integer              | 300000     |        |              |
-| `SQL_POSTGRES_STREAM_IDLE_TIMEOUT_MS`  | integer              | 60000      |        |              |
+| `SQL_POSTGRES_POOL_ACQUIRE_TIMEOUT_MS` | integer              | `10000`    |        |              |
+| `SQL_POSTGRES_CONNECT_TIMEOUT_MS`      | integer              | `10000`    |        |              |
+| `SQL_POSTGRES_STATEMENT_TIMEOUT_MS`    | integer              | `300000`   |        |              |
+| `SQL_POSTGRES_STREAM_IDLE_TIMEOUT_MS`  | integer              | `60000`    |        |              |
 | `SQL_POSTGRES_SSL`                     | boolean \| undefined | (optional) |        |              |
 | `SQL_POSTGRES_INSECURE_REASON`         | text \| undefined    | (optional) |        |              |
 | `SQL_POSTGRES_EAGER`                   | boolean \| undefined | (optional) |        |              |
@@ -194,10 +194,11 @@ The package defines no error classes.
 
 The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
 
-| Code                                       | Message                                                                    |
-| ------------------------------------------ | -------------------------------------------------------------------------- |
-| `leyyo.sql.postgres.named-params`          | PostgreSQL takes positional parameters ($1, $2, ...) as an array           |
-| `leyyo.sql.postgres.connection-string-tls` | The connectionString of .native(...) of the SQL connection sets TLS itself |
+| Code                                       | Message                                                                              |
+| ------------------------------------------ | ------------------------------------------------------------------------------------ |
+| `leyyo.sql.postgres.connection-string-tls` | The connectionString of .native(...) of the SQL connection "\<name>" sets TLS itself |
+| `leyyo.sql.postgres.invalid-channel`       | The channel \<channel> is not a plain lowercase identifier                           |
+| `leyyo.sql.postgres.named-params`          | PostgreSQL takes positional parameters ($1, $2, ...) as an array                     |
 
 ## Literals
 

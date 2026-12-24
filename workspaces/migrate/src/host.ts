@@ -1,7 +1,20 @@
-import { Injectable, OnBootstrap, OnVerify, tasks } from '@leyyo/core';
-import { migrateHooks } from '@leyyo/migrate';
-import { SQL_MAX_TIMER_MS, SqlHost } from '@leyyo/sql';
-import { sqlStartRuns } from './start-runs.ts';
+import { config, developerWarnings, Injectable, OnBootstrap, OnVerify } from '@leyyo/core';
+import { createStartRuns, migrateHooks } from '@leyyo/migrate';
+import { SQL_MAX_TIMER_MS, SqlHost, sqls } from '@leyyo/sql';
+import { sqlArea } from './area.ts';
+import { SqlMigrateConfig, SqlSeedConfig } from './config.ts';
+
+/** The steps of the start, connection by connection; nothing runs in a task. */
+const sqlStartRuns = createStartRuns({
+  area: sqlArea,
+  label: 'SQL connection',
+  watch: sqls.$leyyo.watch,
+  migrate: () => config.get(SqlMigrateConfig),
+  seed: () => config.get(SqlSeedConfig),
+  warn: (message, params) => {
+    developerWarnings.warn('leyyo.sql.migrate.late.source', message, params);
+  },
+});
 
 /**
  * Applies the migrations at bootstrap when `SQL_MIGRATE_ON_START` is on: after `SqlHost` opened the
@@ -23,22 +36,18 @@ export class SqlMigrateHost {
    */
   @OnBootstrap({ after: [SqlHost], timeoutMs: SQL_MAX_TIMER_MS })
   async migrate(): Promise<void> {
-    sqlStartRuns.reset();
-    if (tasks.isTask) {
-      return;
-    }
-    sqlStartRuns.watchLate();
     await sqlStartRuns.migrate();
   }
 
   /**
-   * Applies the pending migrations of the connections attached inside a ready hook (or checks
-   * them), after every ready hook; a failing one stops the start, as at bootstrap.
-   * @throws {BaseError} the errors of `migrate`.
+   * Applies the pending migrations, then the pending seeds, of the connections attached inside a ready
+   * hook, after every ready hook, and ends the steps of the start; a failing one stops the start,
+   * as at bootstrap.
+   * @throws {BaseError} the errors of `migrate` and `seed`.
    */
   @OnVerify({ after: [SqlHost], timeoutMs: SQL_MAX_TIMER_MS })
-  async migrateLate(): Promise<void> {
-    await sqlStartRuns.migrate();
+  async finish(): Promise<void> {
+    await sqlStartRuns.finish();
   }
 }
 
@@ -58,20 +67,6 @@ export class SqlSeedHost {
    */
   @OnBootstrap(migrateHooks.seedHook(() => SqlSeedHost, SQL_MAX_TIMER_MS))
   async seed(): Promise<void> {
-    if (!tasks.isTask) {
-      await sqlStartRuns.seed();
-    }
-  }
-
-  /**
-   * Applies the pending seeds of the connections attached inside a ready hook, after their
-   * migrations; a failing one stops the start.
-   * @throws {BaseError} the errors of `seed`.
-   */
-  @OnVerify({ after: [SqlMigrateHost], timeoutMs: SQL_MAX_TIMER_MS })
-  async seedLate(): Promise<void> {
     await sqlStartRuns.seed();
-    // The last pass: a connection attached from here on is warned of, never migrated.
-    sqlStartRuns.finish();
   }
 }

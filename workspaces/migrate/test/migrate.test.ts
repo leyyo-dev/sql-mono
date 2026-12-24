@@ -559,7 +559,7 @@ describe('at start', () => {
     const failing = testTool.lifecycle([SqlSeedHost, LateSetup, SqlMigrateHost, SqlHost]);
     try {
       const error = (await testTool.rejectionOf(failing.start())) as BaseError;
-      testMatch.like(error.params, { target: 'SqlMigrateHost', member: 'migrateLate' });
+      testMatch.like(error.params, { target: 'SqlMigrateHost', member: 'finish' });
       assert.equal(failing.state, 'failed');
     } finally {
       connections.$testReset();

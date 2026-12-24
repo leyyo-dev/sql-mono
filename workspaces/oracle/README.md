@@ -164,10 +164,10 @@ and never call its `commit`, `rollback` or `close` (the rules are in the README 
 | `SQL_ORACLE_POOL_MIN`                | integer \| undefined | (optional) |        |         |
 | `SQL_ORACLE_POOL_MAX`                | integer \| undefined | (optional) |        |         |
 | `SQL_ORACLE_POOL_IDLE_TIMEOUT_MS`    | integer \| undefined | (optional) |        |         |
-| `SQL_ORACLE_POOL_ACQUIRE_TIMEOUT_MS` | integer              | 10000      |        |         |
-| `SQL_ORACLE_CONNECT_TIMEOUT_MS`      | integer              | 10000      |        |         |
-| `SQL_ORACLE_STATEMENT_TIMEOUT_MS`    | integer              | 300000     |        |         |
-| `SQL_ORACLE_STREAM_IDLE_TIMEOUT_MS`  | integer              | 60000      |        |         |
+| `SQL_ORACLE_POOL_ACQUIRE_TIMEOUT_MS` | integer              | `10000`    |        |         |
+| `SQL_ORACLE_CONNECT_TIMEOUT_MS`      | integer              | `10000`    |        |         |
+| `SQL_ORACLE_STATEMENT_TIMEOUT_MS`    | integer              | `300000`   |        |         |
+| `SQL_ORACLE_STREAM_IDLE_TIMEOUT_MS`  | integer              | `60000`    |        |         |
 | `SQL_ORACLE_SSL`                     | boolean \| undefined | (optional) |        |         |
 | `SQL_ORACLE_INSECURE_REASON`         | text \| undefined    | (optional) |        |         |
 | `SQL_ORACLE_LIB_DIR`                 | text \| undefined    | (optional) |        |         |

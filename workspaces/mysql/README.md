@@ -140,11 +140,11 @@ the README of `@leyyo/sql`.
 | `SQL_MYSQL_POOL_MIN`                | integer \| undefined | (optional) |        |         |
 | `SQL_MYSQL_POOL_MAX`                | integer \| undefined | (optional) |        |         |
 | `SQL_MYSQL_POOL_IDLE_TIMEOUT_MS`    | integer \| undefined | (optional) |        |         |
-| `SQL_MYSQL_POOL_ACQUIRE_TIMEOUT_MS` | integer              | 10000      |        |         |
-| `SQL_MYSQL_CONNECT_TIMEOUT_MS`      | integer              | 10000      |        |         |
-| `SQL_MYSQL_STATEMENT_TIMEOUT_MS`    | integer              | 300000     |        |         |
-| `SQL_MYSQL_STREAM_IDLE_TIMEOUT_MS`  | integer              | 60000      |        |         |
-| `SQL_MYSQL_KILL_TIMEOUT_MS`         | integer              | 5000       |        |         |
+| `SQL_MYSQL_POOL_ACQUIRE_TIMEOUT_MS` | integer              | `10000`    |        |         |
+| `SQL_MYSQL_CONNECT_TIMEOUT_MS`      | integer              | `10000`    |        |         |
+| `SQL_MYSQL_STATEMENT_TIMEOUT_MS`    | integer              | `300000`   |        |         |
+| `SQL_MYSQL_STREAM_IDLE_TIMEOUT_MS`  | integer              | `60000`    |        |         |
+| `SQL_MYSQL_KILL_TIMEOUT_MS`         | integer              | `5000`     |        |         |
 | `SQL_MYSQL_SSL`                     | boolean \| undefined | (optional) |        |         |
 | `SQL_MYSQL_INSECURE_REASON`         | text \| undefined    | (optional) |        |         |
 | `SQL_MYSQL_EAGER`                   | boolean \| undefined | (optional) |        |         |

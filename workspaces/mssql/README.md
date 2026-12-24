@@ -156,11 +156,11 @@ rules are in the README of `@leyyo/sql`).
 | `SQL_MSSQL_POOL_MIN`                | integer \| undefined | (optional) |        |         |
 | `SQL_MSSQL_POOL_MAX`                | integer \| undefined | (optional) |        |         |
 | `SQL_MSSQL_POOL_IDLE_TIMEOUT_MS`    | integer \| undefined | (optional) |        |         |
-| `SQL_MSSQL_POOL_ACQUIRE_TIMEOUT_MS` | integer              | 10000      |        |         |
-| `SQL_MSSQL_CONNECT_TIMEOUT_MS`      | integer              | 10000      |        |         |
-| `SQL_MSSQL_STATEMENT_TIMEOUT_MS`    | integer              | 300000     |        |         |
-| `SQL_MSSQL_STREAM_IDLE_TIMEOUT_MS`  | integer              | 60000      |        |         |
-| `SQL_MSSQL_CANCEL_TIMEOUT_MS`       | integer              | 5000       |        |         |
+| `SQL_MSSQL_POOL_ACQUIRE_TIMEOUT_MS` | integer              | `10000`    |        |         |
+| `SQL_MSSQL_CONNECT_TIMEOUT_MS`      | integer              | `10000`    |        |         |
+| `SQL_MSSQL_STATEMENT_TIMEOUT_MS`    | integer              | `300000`   |        |         |
+| `SQL_MSSQL_STREAM_IDLE_TIMEOUT_MS`  | integer              | `60000`    |        |         |
+| `SQL_MSSQL_CANCEL_TIMEOUT_MS`       | integer              | `5000`     |        |         |
 | `SQL_MSSQL_SSL`                     | boolean \| undefined | (optional) |        |         |
 | `SQL_MSSQL_INSECURE_REASON`         | text \| undefined    | (optional) |        |         |
 | `SQL_MSSQL_EAGER`                   | boolean \| undefined | (optional) |        |         |

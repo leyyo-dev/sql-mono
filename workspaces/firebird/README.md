@@ -199,10 +199,10 @@ call its `commit` or `rollback` (the rules are in the README of `@leyyo/sql`).
 | `SQL_FIREBIRD_POOL_MIN`                | integer \| undefined | (optional) |        |                     |
 | `SQL_FIREBIRD_POOL_MAX`                | integer \| undefined | (optional) |        |                     |
 | `SQL_FIREBIRD_POOL_IDLE_TIMEOUT_MS`    | integer \| undefined | (optional) |        |                     |
-| `SQL_FIREBIRD_POOL_ACQUIRE_TIMEOUT_MS` | integer              | 10000      |        |                     |
-| `SQL_FIREBIRD_CONNECT_TIMEOUT_MS`      | integer              | 10000      |        |                     |
-| `SQL_FIREBIRD_STATEMENT_TIMEOUT_MS`    | integer              | 300000     |        |                     |
-| `SQL_FIREBIRD_STREAM_IDLE_TIMEOUT_MS`  | integer              | 60000      |        |                     |
+| `SQL_FIREBIRD_POOL_ACQUIRE_TIMEOUT_MS` | integer              | `10000`    |        |                     |
+| `SQL_FIREBIRD_CONNECT_TIMEOUT_MS`      | integer              | `10000`    |        |                     |
+| `SQL_FIREBIRD_STATEMENT_TIMEOUT_MS`    | integer              | `300000`   |        |                     |
+| `SQL_FIREBIRD_STREAM_IDLE_TIMEOUT_MS`  | integer              | `60000`    |        |                     |
 | `SQL_FIREBIRD_SSL`                     | boolean \| undefined | (optional) |        |                     |
 | `SQL_FIREBIRD_INSECURE_REASON`         | text \| undefined    | (optional) |        |                     |
 | `SQL_FIREBIRD_EAGER`                   | boolean \| undefined | (optional) |        |                     |

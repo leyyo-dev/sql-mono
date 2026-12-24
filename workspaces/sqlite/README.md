@@ -47,14 +47,15 @@ await cache.execute('SELECT * FROM items WHERE id = ?', [1]);
 await cache.execute('SELECT * FROM items WHERE id = :id', { id: 1 });
 ```
 
-| Key                                 | Field                 |
-| ----------------------------------- | --------------------- |
-| `SQL_SQLITE_FILE`                   | `file`                |
-| `SQL_SQLITE_IS_READ_ONLY`           | `isReadOnly`          |
-| `SQL_SQLITE_ACQUIRE_TIMEOUT_MS`     | `acquireTimeoutMs`    |
-| `SQL_SQLITE_BUSY_TIMEOUT_MS`        | `busyTimeoutMs`       |
-| `SQL_SQLITE_STREAM_IDLE_TIMEOUT_MS` | `streamIdleTimeoutMs` |
-| `SQL_SQLITE_EAGER`                  | `eager`               |
+| Key                                 | Field                  |
+| ----------------------------------- | ---------------------- |
+| `SQL_SQLITE_FILE`                   | `file`                 |
+| `SQL_SQLITE_IS_READ_ONLY`           | `isReadOnly`           |
+| `SQL_SQLITE_ACQUIRE_TIMEOUT_MS`     | `acquireTimeoutMs`     |
+| `SQL_SQLITE_BUSY_TIMEOUT_MS`        | `busyTimeoutMs`        |
+| `SQL_SQLITE_STREAM_IDLE_TIMEOUT_MS` | `streamIdleTimeoutMs`  |
+| `SQL_SQLITE_EAGER`                  | `eager`                |
+| `SQL_SQLITE_SECOND_LIBRARY_REASON`  | `secondLibrary.reason` |
 
 The connection opens on its first statement (or transaction, stream, batch), and the driver loads
 `node:sqlite` then; its config is still checked at start. `eager: true` (`SQL_SQLITE_EAGER`, or
@@ -138,6 +139,20 @@ short: no HTTP call inside.
   or by a knex or a Kysely instance, nor a second connection that reads: outside WAL a commit
   waits for a read-only transaction or a stream open on another connection of the process, freezes
   for the whole `busyTimeoutMs` and fails.
+- **Two libraries of one process.** Prisma and TypeORM (better-sqlite3) and Sequelize (sqlite3) bring
+  a SQLite of their own. Two copies of SQLite in one process do not see each other's file locks, and
+  closing the file in one drops the locks of the other
+  ([How To Corrupt An SQLite Database File](https://www.sqlite.org/howtocorrupt.html), section 2.3):
+  both write at once and the file is damaged, with WAL too. So an instance of `@leyyo/orm-prisma`,
+  `@leyyo/orm-typeorm` or `@leyyo/orm-sequelize` on the file of an attached `SqlSqlite` is refused at
+  the start, and a `SqlSqlite` on the file of an open one when it opens, as is a second ORM with
+  another copy (`leyyo.sql.sqlite.second-library`, sql-t471). Use one library for the file (Drizzle,
+  MikroORM, knex and Kysely run on the connection of `SqlSqlite`), or give one a file or a process of
+  its own. No reason lifts it. When both are `isReadOnly` the file is safe, but a transaction may
+  read half of a change while another process writes; outside development and test one of the two says
+  why that is fine: `secondLibrary: { reason: 'the file is never written' }` or
+  `SQL_SQLITE_SECOND_LIBRARY_REASON` (sql-t472). Not seen: a library the application opens itself, a
+  file attached with `ATTACH`, a hard link, and another worker thread.
 - **WAL.** The driver sets no journal mode; a new file has SQLite's default (`delete`), where a
   commit waits for the readers and they for it. In WAL mode readers do not block the writer nor the
   writer the readers, so only writers wait for each other. The mode stays in the file, so it is set
@@ -151,10 +166,11 @@ short: no HTTP call inside.
 | Key                                 | Type                 | Default    | Secret | Aliases |
 | ----------------------------------- | -------------------- | ---------- | ------ | ------- |
 | `SQL_SQLITE_FILE`                   | text                 | (required) |        |         |
-| `SQL_SQLITE_IS_READ_ONLY`           | boolean              | false      |        |         |
-| `SQL_SQLITE_ACQUIRE_TIMEOUT_MS`     | integer              | 60000      |        |         |
-| `SQL_SQLITE_BUSY_TIMEOUT_MS`        | integer              | 5000       |        |         |
-| `SQL_SQLITE_STREAM_IDLE_TIMEOUT_MS` | integer              | 60000      |        |         |
+| `SQL_SQLITE_IS_READ_ONLY`           | boolean              | `false`    |        |         |
+| `SQL_SQLITE_ACQUIRE_TIMEOUT_MS`     | integer              | `60000`    |        |         |
+| `SQL_SQLITE_BUSY_TIMEOUT_MS`        | integer              | `5000`     |        |         |
+| `SQL_SQLITE_SECOND_LIBRARY_REASON`  | text \| undefined    | (optional) |        |         |
+| `SQL_SQLITE_STREAM_IDLE_TIMEOUT_MS` | integer              | `60000`    |        |         |
 | `SQL_SQLITE_EAGER`                  | boolean \| undefined | (optional) |        |         |
 
 Read only when an instance is configured with the config of the driver (on demand); an instance named other than `main` reads the same keys with its name after the prefix.
@@ -165,7 +181,14 @@ The package defines no error classes.
 
 ## Developer error codes
 
-The package defines no developer error codes.
+The codes of the `DeveloperError`s the package throws: a mistake in the code or its setup, never a runtime failure.
+
+| Code                                        | Message                                                                                                                                         |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `leyyo.sql.sqlite.second-connection`        | \<name> needs the lock of a SQLite file that \<writer>, another connection of this process, is writing                                          |
+| `leyyo.sql.sqlite.second-library`           | A SQLite file would be open with two copies of SQLite in one process: \<holder.owner> (\<holder.library>) and \<other.owner> (\<other.library>) |
+| `leyyo.sql.sqlite.second-library-refused`   | A SQLite file would be read with two copies of SQLite in one process: \<holder.owner> (\<holder.library>) and \<other.owner> (\<other.library>) |
+| `leyyo.sql.sqlite.statement-in-transaction` | A statement of \<name> ran on the connection inside its own transaction                                                                         |
 
 ## Literals
 

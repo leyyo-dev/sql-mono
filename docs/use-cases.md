@@ -140,6 +140,9 @@ attention, Oracle's `callTimeout`, and on MySQL a `KILL QUERY` on a separate con
   2026-12-24), where plain `node:sqlite` fails at once with "database is locked" (sql-t465); so do
   transactions that read before they write, and processes that migrate the file at the same time
   (sql-t466, sql-t467).
+- An ORM that brings its own SQLite (Prisma, TypeORM, Sequelize) on the file of a `SqlSqlite` is
+  refused at the start (2026-12-24): two copies of SQLite in one process ignore each other's locks and
+  damage the file. In NestJS nothing notices (sql-t471, sql-t472).
 
 **sql-u15**
 

@@ -25,6 +25,7 @@ import {
   SqlSqliteConfig,
   type SqlSqliteOptions,
 } from './config/sqlite.config.ts';
+import { sqliteFiles } from './sqlite-files.ts';
 import { sqliteWriters } from './sqlite-writers.ts';
 
 /** A statement that inserts: `INSERT` or `REPLACE`, after comments and white space. */
@@ -78,6 +79,8 @@ interface SqliteAcquisitions {
   /** The real path of the file as SQLite has it (links resolved), none for a database in memory. */
   readonly file: string | undefined;
   readonly isReadOnly: boolean;
+  /** Lets the file go (`sqliteFiles`), once it is closed. */
+  readonly letGo: () => void;
 }
 
 /**
@@ -117,20 +120,34 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
     }
   }
 
+  /**
+   * Opens the file.
+   * @throws {DeveloperError} `leyyo.sql.sqlite.second-library` when another copy of SQLite (the one
+   * of an ORM) has it open in this process, `leyyo.sql.sqlite.second-library-refused` when both only
+   * read it and none says why.
+   */
   protected async open(options: SqlSqliteOptions): Promise<DatabaseSync> {
     // Loaded on the first open: an application whose connection never opens never loads it.
     const { DatabaseSync } = await import('node:sqlite');
-    const native = new DatabaseSync(options.file, {
-      ...this._library,
-      timeout: this._library.timeout ?? options.busyTimeoutMs ?? SQLITE_BUSY_TIMEOUT_MS,
-      readOnly: options.isReadOnly ?? false,
-    });
+    const letGo = sqliteFiles.hold(sqliteFiles.connectionOf(this.name, options));
+    let native: DatabaseSync;
+    try {
+      native = new DatabaseSync(options.file, {
+        ...this._library,
+        timeout: this._library.timeout ?? options.busyTimeoutMs ?? SQLITE_BUSY_TIMEOUT_MS,
+        readOnly: options.isReadOnly ?? false,
+      });
+    } catch (e) {
+      letGo();
+      throw e;
+    }
     this._acquisitions.set(native, {
       tail: Promise.resolve(),
       cancel: new Set(),
       timeoutMs: options.acquireTimeoutMs ?? SQL_TIMEOUT_DEFAULTS.fileAcquireMs,
       file: native.location() ?? undefined,
       isReadOnly: options.isReadOnly ?? false,
+      letGo,
     });
     return native;
   }
@@ -142,6 +159,7 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
       cancel();
     }
     native.close();
+    acquisitions?.letGo();
     if (acquisitions?.file !== undefined) {
       sqliteWriters.end(acquisitions.file, native);
     }

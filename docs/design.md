@@ -306,6 +306,23 @@ Each driver has a mapper from its library's errors to these classes; the origina
   transactions on `native`, on a lease, of knex or Kysely, streams that write, and readers (outside
   WAL a commit waits for a reader of the same process, 5.2 s measured); the README says to use one
   connection per file.
+- Two copies of SQLite in one process on one file (2026-12-24, by proposal, common-2070; not by the
+  user yet) are refused as `leyyo.sql.sqlite.second-library`. Each copy keeps its own list of open
+  files to work around POSIX locks, so it neither sees the locks of the other nor keeps them when it
+  closes the file (section 2.3 of https://www.sqlite.org/howtocorrupt.html). Measured on macOS with
+  `node:sqlite` 3.54.0, better-sqlite3 (3.53.2) and sqlite3 (3.52.0), every pair the same: the second
+  copy got the write lock while the first held it, a read-only open and close of the second let
+  another process write inside the first one's transaction (outside WAL; in WAL the lock did not hold
+  at all), and 60 overlapping rounds of inserts left the file corrupt for 5 of 6 combinations of pair
+  and journal mode, the sixth answering "database disk image is malformed"; `node:sqlite` twice only
+  answered "database is locked". `sqliteFiles` (`src/sqlite-files.ts`, exported for
+  the adapters of leyyo/orm-mono, which already have this driver as their peer, so nothing depends in
+  a new direction) keeps the open files with the copy that opened them, by real path; an attached
+  connection counts before it opens, since it opens on its first statement. No reason lifts the
+  refusal (`prd.12.7`: a setup that corrupts data). Two that only read are the exception: with another
+  process writing, the file stayed whole but 19 to 87 % of the transactions read half of a change, so
+  outside development and test it needs `secondLibrary: { reason }` or
+  `SQL_SQLITE_SECOND_LIBRARY_REASON` (`prd.12`). Linux was not measured.
 - TCP keepalive is on for pg and mysql2 (tedious keeps it on itself). An MSSQL transaction whose
   rollback or commit mssql refuses while a statement of it runs (`EREQINPROG`) cancels the
   statement, waits for it and rolls back again, else closes the connection; it never stays

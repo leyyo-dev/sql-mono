@@ -1,6 +1,7 @@
 {
   "leyyo.sql.sqlite.SqlSqliteConfig": "2.0.0",
   "leyyo.sql.sqlite.SqlSqliteConfig.acquireTimeoutMs": "2.0.0",
+  "leyyo.sql.sqlite.SqlSqliteConfig.busyTimeoutMs": "2.0.0",
   "leyyo.sql.sqlite.SqlSqliteConfig.eager": "2.0.0",
   "leyyo.sql.sqlite.SqlSqliteConfig.file": "2.0.0",
   "leyyo.sql.sqlite.SqlSqliteConfig.isReadOnly": "2.0.0",

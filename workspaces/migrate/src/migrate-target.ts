@@ -101,7 +101,8 @@ const DIALECTS: Readonly<Record<string, SqlMigrateDialect>> = {
     history: `CREATE TABLE IF NOT EXISTS ${TABLE} (kind text NOT NULL, version integer NOT NULL, name text NOT NULL, checksum text, applied_at text NOT NULL, duration_ms integer NOT NULL, PRIMARY KEY (kind, version))`,
     historyFound: `SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = '${TABLE}'`,
     // A write takes the file's write lock at once, as BEGIN IMMEDIATE would; another process
-    // waits for it (its busy timeout).
+    // waits for it (its busy timeout) as long as the history is not there yet; once it is, the
+    // statement before has read the file and SQLite refuses this one at once.
     lock: `DELETE FROM ${TABLE} WHERE 1 = 0`,
     isLockFirst: false,
     isHistoryLocked: false,

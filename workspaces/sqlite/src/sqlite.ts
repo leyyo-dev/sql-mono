@@ -20,7 +20,11 @@ import {
   type SqlTransaction,
   type SqlTransactionOptions,
 } from '@leyyo/sql';
-import { SqlSqliteConfig, type SqlSqliteOptions } from './config/sqlite.config.ts';
+import {
+  SQLITE_BUSY_TIMEOUT_MS,
+  SqlSqliteConfig,
+  type SqlSqliteOptions,
+} from './config/sqlite.config.ts';
 
 /** A statement that inserts: `INSERT` or `REPLACE`, after comments and white space. */
 const INSERT_STATEMENT = /^(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)*(?:insert|replace)\b/i;
@@ -29,7 +33,8 @@ const log = logger.named('leyyo.sql.SqlSqlite');
 
 /**
  * The setup of `SqlSqlite`: `.configure(...)`, `.native(...)` with the options of `node:sqlite`
- * (`timeout`, `enableForeignKeyConstraints`, ...; `readOnly` comes from `isReadOnly`), `.attach()`.
+ * (`enableForeignKeyConstraints`, ...; `readOnly` comes from `isReadOnly`, `timeout` wins over
+ * `busyTimeoutMs`), `.attach()`.
  */
 export class SqlSqliteSetup extends SqlSetup<
   SqlSqlite,
@@ -113,6 +118,7 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
     const { DatabaseSync } = await import('node:sqlite');
     const native = new DatabaseSync(options.file, {
       ...this._library,
+      timeout: this._library.timeout ?? options.busyTimeoutMs ?? SQLITE_BUSY_TIMEOUT_MS,
       readOnly: options.isReadOnly ?? false,
     });
     this._acquisitions.set(native, {

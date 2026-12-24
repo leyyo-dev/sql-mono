@@ -52,6 +52,7 @@ await cache.execute('SELECT * FROM items WHERE id = :id', { id: 1 });
 | `SQL_SQLITE_FILE`                   | `file`                |
 | `SQL_SQLITE_IS_READ_ONLY`           | `isReadOnly`          |
 | `SQL_SQLITE_ACQUIRE_TIMEOUT_MS`     | `acquireTimeoutMs`    |
+| `SQL_SQLITE_BUSY_TIMEOUT_MS`        | `busyTimeoutMs`       |
 | `SQL_SQLITE_STREAM_IDLE_TIMEOUT_MS` | `streamIdleTimeoutMs` |
 | `SQL_SQLITE_EAGER`                  | `eager`               |
 
@@ -97,8 +98,39 @@ runs synchronously on the thread (`node:sqlite`), and no timer can stop it while
 no statement timeout therefore, and nothing to cancel; `node:sqlite` has no way to interrupt a
 running statement (SQLite's `sqlite3_interrupt` is not exposed). A long statement blocks the
 event loop until it ends: bound its work in SQL (`LIMIT`, an index) or run it in a worker thread
-with its own connection. Waiting for the file's lock is bounded by `timeout` of `.native(...)`
-(SQLite's busy timeout).
+with its own connection.
+
+## Several processes on one file
+
+SQLite lets one connection write a file at a time. A statement that finds the file locked by another
+process (or another connection of this one) waits at most `busyTimeoutMs`
+(`SQL_SQLITE_BUSY_TIMEOUT_MS`, SQLite's busy timeout), then fails with `SqlTimeoutError` ("database is
+locked"). The default is 5 s, that of better-sqlite3 and of the SQLite drivers of Python and Go;
+`node:sqlite` itself has 0, so two pods or workers on one file fail each other's writes at once
+(sql-t464, sql-t465). Unlike the other timeouts `0` does not wait forever here: it never waits.
+`timeout` of `.native(...)` wins over it. A database in memory has no such lock.
+
+**The wait blocks the event loop.** `node:sqlite` is synchronous: while a statement waits for the lock
+the process answers no request and no health check and fires no timer, for up to `busyTimeoutMs`. It
+ends as soon as the lock is free, usually after milliseconds, since a small write holds it that long;
+the 5 s are reached only when another process holds it (a long transaction, a migration, a debugger).
+A server that must never freeze that long takes a lower value (`250`) and retries on
+`SqlTimeoutError`, or `0`; a job or a command-line tool may take a higher one. Keep write transactions
+short: no HTTP call inside.
+
+- **Two connections of one process.** While one holds a write transaction open across an `await`, a
+  write of the other blocks the thread the first one needs to commit: it always waits the whole
+  `busyTimeoutMs`, then fails. Use one connection per file in a process; its statements queue without
+  blocking (`acquireTimeoutMs`).
+- **A transaction that reads before it writes.** SQLite does not wait where the wait could be a
+  deadlock: when another connection writes at that moment, the first write after a read in the same
+  transaction may fail at once, whatever the timeout (sql-t466). The driver opens a transaction with a
+  plain `BEGIN`; start it with a write, or run it again on `SqlTimeoutError`.
+- **WAL.** The driver sets no journal mode; a new file has SQLite's default (`delete`), where a
+  commit waits for the readers and they for it. In WAL mode readers do not block the writer nor the
+  writer the readers, so only writers wait for each other. The mode stays in the file, so it is set
+  once, e.g. in a setup step: `await db.execute('PRAGMA journal_mode = WAL')`, outside a
+  transaction. All processes must be on one host: WAL does not work over a network file system.
 
 <!-- lists:start -->
 
@@ -109,6 +141,7 @@ with its own connection. Waiting for the file's lock is bounded by `timeout` of 
 | `SQL_SQLITE_FILE`                   | text                 | (required) |        |         |
 | `SQL_SQLITE_IS_READ_ONLY`           | boolean              | false      |        |         |
 | `SQL_SQLITE_ACQUIRE_TIMEOUT_MS`     | integer              | 60000      |        |         |
+| `SQL_SQLITE_BUSY_TIMEOUT_MS`        | integer              | 5000       |        |         |
 | `SQL_SQLITE_STREAM_IDLE_TIMEOUT_MS` | integer              | 60000      |        |         |
 | `SQL_SQLITE_EAGER`                  | boolean \| undefined | (optional) |        |         |
 

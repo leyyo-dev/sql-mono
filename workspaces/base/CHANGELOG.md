@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.53 (2026-12-24)
+
+SQLite waits 5 s for a lock by default (busyTimeoutMs); the warning of a late source is logged (leyyo.sql.migrate.late.source)
+
 ## 2.0.52 (2026-12-23)
 
 the host uses the core's attach watch (record-39)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.30 (2026-12-24)
+
+SQLite waits 5 s for a lock by default (busyTimeoutMs); the warning of a late source is logged (leyyo.sql.migrate.late.source)
+
 ## 2.0.29 (2026-12-23)
 
 migrate hosts warn once for a source attached after the start (record-39)

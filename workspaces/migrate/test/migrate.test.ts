@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   config,
+  logger,
   connections,
   developerWarnings,
   Injectable,
@@ -586,7 +587,7 @@ describe('at start', () => {
       assert.equal(warn.mock.calls.length, 0);
       const runtime = SqlSqlite.create('runtime').configure(FILE).attach();
       SqlSqlite.create('reports').configure(FILE).attach();
-      const late = warn.mock.calls.filter((c) => c[0] === 'leyyo.sql.migrate.late-source');
+      const late = warn.mock.calls.filter((c) => c[0] === 'leyyo.sql.migrate.late.source');
       assert.deepEqual(
         late.map((c) => c[2]?.['connection']),
         ['runtime', 'reports'],
@@ -621,6 +622,36 @@ describe('at start', () => {
       assert.equal(warn.mock.calls.length, 2);
     } finally {
       await quiet.stop();
+      connections.$testReset();
+      developerWarnings.$testReset();
+    }
+  });
+
+  test('[sql-t463] the warning of a SQL connection attached after the steps is really logged by the core, under a key it takes, and the application runs on', async () => {
+    config.$testReset();
+    config.load({
+      sources: [testTool.source({ DEPLOY_ENV: 'test', SQL_MIGRATE_ON_START: 'true' }, 'env')],
+    });
+    SqlSqlite.create().configure(FILE).attach();
+    developerWarnings.$testReset();
+    const records = logger.$testCapture();
+    const lines = (): typeof records =>
+      records.filter((r) => r.message === 'developer warning' || r.level === 'error');
+    const lifecycle = testTool.lifecycle([SqlSeedHost, SqlMigrateHost, SqlHost]);
+    await lifecycle.start();
+    try {
+      assert.equal(lines().length, 0);
+      SqlSqlite.create('late').configure(FILE).attach();
+      // No spy: the core checked the key and wrote the line (a key it refuses comes out as an error).
+      testMatch.like(lines(), [
+        {
+          level: 'warn',
+          message: 'developer warning',
+          error: { code: 'leyyo.sql.migrate.late.source', params: { connection: 'late' } },
+        },
+      ]);
+    } finally {
+      await lifecycle.stop();
       connections.$testReset();
       developerWarnings.$testReset();
     }

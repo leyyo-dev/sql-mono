@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.33 (2026-12-24)
+
+SQLite waits 5 s for a lock by default (busyTimeoutMs); the warning of a late source is logged (leyyo.sql.migrate.late.source)
+
 ## 2.0.32 (2026-12-20)
 
 sql: activeNative, the client of the open transaction, in the base and the six drivers (sql-418)

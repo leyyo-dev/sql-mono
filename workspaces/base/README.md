@@ -491,6 +491,7 @@ cuts normal work short, each is a field of the driver's options and config, and 
 | `statementTimeoutMs`       | 5 min   | one statement                                                                                       |
 | `streamIdleTimeoutMs`      | 60 s    | a stream whose reader takes no row: it ends, gives its connection back, the next read throws        |
 | `acquireTimeoutMs` (files) | 60 s    | a SQLite statement waiting for the one connection (`SqlFileOptions`)                                |
+| `busyTimeoutMs` (SQLite)   | 5 s     | a SQLite statement waiting for the file's lock, on the thread; `0` never waits (`SqlSqliteOptions`) |
 
 A busy pool is `SqlTimeoutError` (504), never `SqlUnavailableError`: it never marks an optional
 connection down (sql-t87, sql-t252). A driver bounds a wait its library leaves open with `acquireWithin(...)` of

@@ -100,7 +100,9 @@ PROCEDURE | FUNCTION | PACKAGE | TRIGGER | TYPE`) ends at a line of `/`; on Fire
   `LOCK TABLE leyyo_migrations IN EXCLUSIVE MODE`, Firebird (which has neither) a `lock` row of
   the history that is inserted and deleted again without ever being committed, so another pod's
   insert of it waits, SQLite the file's write lock. A pod waits at
-  most the connection's statement timeout (5 min by default). MySQL, Oracle and Firebird hold the lock
+  most the connection's statement timeout (5 min by default); on SQLite at most its busy timeout
+  (`busyTimeoutMs`, 5 s by default), and not at all once the history table exists: the run then
+  fails at once with `SqlTimeoutError` while another process migrates the file. MySQL, Oracle and Firebird hold the lock
   on one connection of the pool while the steps run on the others, so their pool needs at least two
   connections; on Oracle the history rows are committed when the run ends. On Firebird a schema
   statement of a step that meets another schema change in the database (Firebird refuses it at once
@@ -232,7 +234,7 @@ itself, because no start is left to fail: the application runs them and handles 
 `await sqlMigrate.migrate(['--postgres', 'tenant-7'])`, then `sqlMigrate.seed(...)`.
 
 The application is told so, once per connection: a developer warning,
-`leyyo.sql.migrate.late-source`, with the name (`connection`), the `driver`, what the start would
+`leyyo.sql.migrate.late.source`, with the name (`connection`), the `driver`, what the start would
 have run (`skipped`: `migrations`, `seeds`) and the call that runs it as its `fix`. It is logged
 when at least one of `SQL_MIGRATE_ON_START` and `SQL_SEED_ON_START` is on (with both off
 nothing runs at start either), never for one attached during the start, and never in a task.

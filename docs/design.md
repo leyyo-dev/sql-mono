@@ -270,6 +270,18 @@ Each driver has a mapper from its library's errors to these classes; the origina
   never cut normal work short, each configurable (a field with its unit) and `0` turns it off:
   connect 10 s, a free connection of the pool 10 s, a statement 5 min, a stream whose reader takes
   no row 60 s, a SQLite statement waiting for its one connection 60 s (`SQL_TIMEOUT_DEFAULTS`).
+- The busy timeout of a SQLite file (2026-12-24, by proposal, scheduler-375; not by the user yet):
+  `busyTimeoutMs` of `SqlSqliteOptions` (`SQL_SQLITE_BUSY_TIMEOUT_MS`), 5 s by default, passed as
+  `timeout` of `node:sqlite`, whose own default is 0; `timeout` of `.native(...)` wins. 5 s is the
+  default of better-sqlite3 (synchronous too), Python's sqlite3 and go-sqlite3. The wait blocks the
+  event loop, so a lower default was weighed: a lock is normally held for milliseconds (4 processes
+  with 300 inserts each: 1114 of 1200 failed with 0, none with 5 s, the longest wait 373 ms, in WAL
+  mode 71 ms), so a low one only turns the rare long hold into an error sooner, and the README says how
+  to lower it. In this one time setting `0` means "never wait", as in SQLite, not "no limit". It is
+  a field of the driver and not of `SqlFileOptions`: it is SQLite's own. The driver sets no journal
+  mode: WAL is persistent in the file and wrong on a network file system, so it is the application's.
+  Not covered by any timeout: a transaction that reads before it writes (SQLite refuses to wait
+  there), since the driver opens it with a plain `BEGIN`.
   TCP keepalive is on for pg and mysql2 (tedious keeps it on itself). An MSSQL transaction whose
   rollback or commit mssql refuses while a statement of it runs (`EREQINPROG`) cancels the
   statement, waits for it and rolls back again, else closes the connection; it never stays
@@ -584,7 +596,7 @@ IMMEDIATE`). Not a general lock API (none is needed elsewhere, 2026-11-15).
   in a task) observes the pool's watch (`observe` of `AttachWatch`, `@leyyo/core` 2.0.270:
   told after `SqlHost` took the connection, cannot refuse or break the attach), and once
   `SqlSeedHost.seedLate` ran the last pass (`finish()`), an attach logs the developer warning
-  `leyyo.sql.migrate.late-source` (`skipped`, `hint`, `fix`), once per name. Not a warning when
+  `leyyo.sql.migrate.late.source` (`skipped`, `hint`, `fix`), once per name. Not a warning when
   neither `SQL_MIGRATE_ON_START` nor `SQL_SEED_ON_START` is on: the check of the history alone
   (`SQL_MIGRATE_SHOULD_CHECK`, on by default) would make every application that attaches at runtime
   warn, for a step that only warns itself. No counts of pending steps: they need the history, so an

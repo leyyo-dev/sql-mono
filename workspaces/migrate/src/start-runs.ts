@@ -20,7 +20,7 @@ export interface SqlStartRuns {
   /**
    * Asks the pool to tell of every connection attached from now on (`observe` of its watch): one
    * attached once the start ended (`finish`) gets no steps, and is warned of once
-   * (`leyyo.sql.migrate.late-source`). `SqlHost` ends it as it stops.
+   * (`leyyo.sql.migrate.late.source`). `SqlHost` ends it as it stops.
    */
   watchLate(): void;
   /** The last pass of the start ran: a connection attached from now on gets no steps. */
@@ -84,7 +84,7 @@ class SqlStartRunsImpl implements SqlStartRuns {
       return;
     }
     developerWarnings.warn(
-      'leyyo.sql.migrate.late-source',
+      'leyyo.sql.migrate.late.source',
       `The SQL connection ${database.name} (${database.tech}) was attached after the start: its ${skipped.join(' and ')} did not run`,
       {
         connection: database.name,

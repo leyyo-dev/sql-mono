@@ -5,6 +5,7 @@ import {
   ConfigLoadError,
   ConflictError,
   DeveloperError,
+  errorTexts,
   Injectable,
   UnprocessableContentError,
   Logger,
@@ -13,11 +14,14 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import { retryTool } from '@leyyo/util-retry';
 import {
   InjectSql,
+  SqlAuthenticationError,
   SqlDuplicateError,
   SqlIntegrityError,
   SqlDatabaseError,
   SqlDeadlockError,
   SqlHost,
+  SqlQueryError,
+  SqlQuotaError,
   SqlRaisedError,
   SqlTimeoutError,
   SqlUnavailableError,
@@ -263,6 +267,46 @@ describe('execute and errors', () => {
     assert.ok(broken instanceof UnprocessableContentError);
     assert.ok(!(broken instanceof ConflictError));
     testMatch.like(broken.params, { constraint: 'fk_owner' });
+  });
+
+  test('[sql-t475] a taken key answers a caller with no connection, constraint, table or column, while the service reads them all', () => {
+    const db = FakeDatabase.create().configure(FILE).attach();
+    const taken = db.mapError(fakeLibraryError('duplicate', 'duplicate key', 'uq_name'), 'insert');
+    assert.ok(taken instanceof SqlDuplicateError);
+    testMatch.like(taken.params, { connection: 'main', driver: 'fake', constraint: 'uq_name' });
+    assert.ok(taken.message.includes('main'));
+    const json = taken.toPublicJSON();
+    assert.deepEqual(json.params, { op: 'insert' });
+    assert.equal(json.message, 'SQL database rejected the statement: the key is taken (insert)');
+    assert.equal(errorTexts.localize(taken), json.message);
+  });
+
+  test('[sql-t476] every error class of the package keeps the same params out of an answer', () => {
+    const params = {
+      connection: 'main',
+      driver: 'fake',
+      database: 'shop',
+      constraint: 'uq_name',
+      table: 'users',
+      fields: ['email'],
+      op: 'execute',
+    };
+    for (const cls of [
+      SqlAuthenticationError,
+      SqlDatabaseError,
+      SqlDeadlockError,
+      SqlDuplicateError,
+      SqlIntegrityError,
+      SqlQueryError,
+      SqlQuotaError,
+      SqlRaisedError,
+      SqlTimeoutError,
+      SqlUnavailableError,
+    ]) {
+      const error = new cls(params);
+      assert.deepEqual(error.toPublicJSON().params, { op: 'execute' }, cls.name);
+      assert.equal(error.params['table'], 'users', cls.name);
+    }
   });
 });
 

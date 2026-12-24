@@ -1,5 +1,6 @@
 import { ErrorDef, UnprocessableContentError } from '@leyyo/core';
 import { FQN } from '../namespace.ts';
+import { SQL_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
  * A foreign key, check or not-null constraint failed: the data breaks a rule of the schema (422).
@@ -7,5 +8,6 @@ import { FQN } from '../namespace.ts';
  */
 @ErrorDef(FQN, {
   message: 'SQL database {{connection}} rejected the statement: a constraint failed ({{op}})',
+  internalParams: SQL_INTERNAL_PARAMS,
 })
 export class SqlIntegrityError extends UnprocessableContentError {}

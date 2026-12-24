@@ -1,5 +1,6 @@
 import { ErrorDef, GatewayTimeoutError } from '@leyyo/core';
 import { FQN } from '../namespace.ts';
+import { SQL_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
  * One statement did not finish in time: the statement timeout, a lock it waited for too long, a
@@ -9,5 +10,6 @@ import { FQN } from '../namespace.ts';
  */
 @ErrorDef(FQN, {
   message: 'SQL database {{connection}} did not finish the statement in time ({{op}})',
+  internalParams: SQL_INTERNAL_PARAMS,
 })
 export class SqlTimeoutError extends GatewayTimeoutError {}

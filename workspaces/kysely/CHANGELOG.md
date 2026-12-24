@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.35 (2026-12-24)
+
+SQLite transactions start as writers (BEGIN IMMEDIATE), so a second process that migrates or writes after a read waits; a second connection of the same process fails at once with its cause (common-2070)
+
 ## 2.0.34 (2026-12-23)
 
 a Kysely or knex instance attached late resolves; a source attached in a hook gets its migrations and seeds in that start (record-39)

@@ -99,10 +99,12 @@ PROCEDURE | FUNCTION | PACKAGE | TRIGGER | TYPE`) ends at a line of `/`; on Fire
   `pg_advisory_xact_lock`, SQL Server `sp_getapplock`, MySQL `GET_LOCK` (per database), Oracle
   `LOCK TABLE leyyo_migrations IN EXCLUSIVE MODE`, Firebird (which has neither) a `lock` row of
   the history that is inserted and deleted again without ever being committed, so another pod's
-  insert of it waits, SQLite the file's write lock. A pod waits at
+  insert of it waits, SQLite the file's write lock, which the run's transaction takes when it starts
+  (sql-t467). A pod waits at
   most the connection's statement timeout (5 min by default); on SQLite at most its busy timeout
-  (`busyTimeoutMs`, 5 s by default), and not at all once the history table exists: the run then
-  fails at once with `SqlTimeoutError` while another process migrates the file. MySQL, Oracle and Firebird hold the lock
+  (`busyTimeoutMs`, 5 s by default), blocking its event loop, then the run fails with
+  `SqlTimeoutError`: raise it (`SQL_SQLITE_BUSY_TIMEOUT_MS`) where the steps of a file that several
+  processes migrate take longer together. MySQL, Oracle and Firebird hold the lock
   on one connection of the pool while the steps run on the others, so their pool needs at least two
   connections; on Oracle the history rows are committed when the run ends. On Firebird a schema
   statement of a step that meets another schema change in the database (Firebird refuses it at once

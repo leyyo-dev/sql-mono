@@ -280,9 +280,33 @@ Each driver has a mapper from its library's errors to these classes; the origina
   to lower it. In this one time setting `0` means "never wait", as in SQLite, not "no limit". It is
   a field of the driver and not of `SqlFileOptions`: it is SQLite's own. The driver sets no journal
   mode: WAL is persistent in the file and wrong on a network file system, so it is the application's.
-  Not covered by any timeout: a transaction that reads before it writes (SQLite refuses to wait
-  there), since the driver opens it with a plain `BEGIN`.
-  TCP keepalive is on for pg and mysql2 (tedious keeps it on itself). An MSSQL transaction whose
+- A SQLite transaction starts with `BEGIN IMMEDIATE` (2026-12-24, by proposal, common-2070; not by
+  the user yet), a read-only one, or one of a read-only connection, with a plain `BEGIN`. SQLite never
+  waits for the write lock after a read of the same transaction (another writer may have changed what
+  it read), so with a plain `BEGIN` a read-then-write transaction failed at once while another process
+  wrote, whatever `busyTimeoutMs`: 3 processes with 10 such transactions each lost 18 of 30, now none
+  (sql-t466). The cost: transactions that only read and do not say so run one after another across
+  processes; in one process they already did, on the one connection. An option for the mode was
+  weighed and left out: `isReadOnly` says what the caller knows, and a deferred transaction that
+  may write is the one that fails. Rails 8.0 starts them the same way (the adapter's
+  `default_transaction_mode` is `:immediate`); Django keeps SQLite's default and advises `transaction_mode: IMMEDIATE` for
+  transactions that should wait; better-sqlite3's default is a plain `BEGIN`, with
+  `.immediate(...)` per transaction. Savepoints are not affected. The knex and Kysely instances on
+  SQLite start theirs the same way (`readOnly` of knex, the access mode of Kysely; sql-t469,
+  sql-t470).
+- Two connections of one process on one SQLite file (2026-12-24, by proposal, common-2070): while one
+  held a write transaction across an `await`, a write of the other froze the process for the whole
+  busy timeout (5.2 to 5.4 s measured, no timer fired) and failed, since `node:sqlite` waits on the
+  thread the first one needs. `sqliteWriters` (`src/sqlite-writers.ts`) keeps the open write
+  transactions of the driver by the real path of the file (`DatabaseSync.location()`); while another
+  connection holds one, a statement runs with a busy timeout of 0, so SQLite itself says whether it
+  needs the lock (a read goes on), and a refused one is the developer error
+  `leyyo.sql.sqlite.second-connection` naming both connections (2 ms, sql-t468). Waiting without
+  blocking was weighed and left out: it is what one connection's queue does already. Not known to it:
+  transactions on `native`, on a lease, of knex or Kysely, streams that write, and readers (outside
+  WAL a commit waits for a reader of the same process, 5.2 s measured); the README says to use one
+  connection per file.
+- TCP keepalive is on for pg and mysql2 (tedious keeps it on itself). An MSSQL transaction whose
   rollback or commit mssql refuses while a statement of it runs (`EREQINPROG`) cancels the
   statement, waits for it and rolls back again, else closes the connection; it never stays
   checked out.
@@ -304,7 +328,7 @@ Each driver has a mapper from its library's errors to these classes; the origina
   caller and nothing can interrupt it (`node:sqlite` has no interrupt). knex and Kysely run on the
   same pools and connections, so they get the same behaviour.
 - The time and size settings are range-checked (2026-11-16, `sqlLimits` of `@leyyo/sql`): a time
-  (`*Ms`, also in `pool`) is a whole number of milliseconds from 0 (no limit) to 2147483647, the
+  (`*Ms`, also in `pool`) is a whole number of milliseconds from 0 (no limit; never wait for `busyTimeoutMs`) to 2147483647, the
   longest timer of Node.js (a longer one, `Infinity` or `NaN` fires at once); a size (`*Bytes`) and
   `pool.min` / `pool.max` whole numbers from 0, `min` at most `max`. Options in code are refused at
   `.attach()`, a config section at its load (`validate`), both with `leyyo.sql.invalid-options`.
@@ -477,7 +501,8 @@ top of the connections (`workspaces/migrate`), never inside a driver.
 - **One pod.** When several pods start together, one runs the steps and the others wait: the
   database's own lock, held while the steps run (PostgreSQL advisory lock, MySQL `GET_LOCK`,
   SQL Server `sp_getapplock`, Oracle a table lock on `leyyo_migrations`, SQLite `BEGIN
-IMMEDIATE`). Not a general lock API (none is needed elsewhere, 2026-11-15).
+IMMEDIATE`, with which its transactions start since 2026-12-24: before, the run read the history
+  before it took the lock, so 3 of 4 processes failed at once when it existed, sql-t467). Not a general lock API (none is needed elsewhere, 2026-11-15).
 - **Running.** `leyyo run sql.migrate` and its shortcut `leyyo migrate`, which select
   connections by driver type and name: `leyyo migrate --mysql reports` (the MySQL connection
   `reports`), `leyyo migrate --mysql` (its connection `main`, the default name), `leyyo migrate`

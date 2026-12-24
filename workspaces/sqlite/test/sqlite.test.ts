@@ -359,7 +359,7 @@ describe('SQLite', () => {
     await db.close();
   });
 
-  test('[sql-t342] every isolation level runs as serializable: a plain BEGIN, never refused', async () => {
+  test('[sql-t342] every isolation level runs as serializable: BEGIN IMMEDIATE, never refused; a read-only transaction is a plain BEGIN', async () => {
     const db = SqlSqlite.create().configure({ file: ':memory:' }).attach();
     await db.connect();
     await db.execute('CREATE TABLE t (id INTEGER PRIMARY KEY)');
@@ -375,6 +375,7 @@ describe('SQLite', () => {
         isolation,
       });
     }
+    await db.transaction((tx) => tx.execute('SELECT id FROM t'), { isReadOnly: true });
     testMatch.same((await db.execute('SELECT id FROM t ORDER BY id')).rows, [
       { id: 0 },
       { id: 1 },
@@ -383,7 +384,7 @@ describe('SQLite', () => {
     ]);
     testMatch.same(
       exec.mock.calls.map((c) => c[0]).filter((sql) => sql.startsWith('BEGIN')),
-      ['BEGIN', 'BEGIN', 'BEGIN', 'BEGIN'],
+      [...levels.map(() => 'BEGIN IMMEDIATE'), 'BEGIN'],
     );
     exec.mockRestore();
     await db.close();

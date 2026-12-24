@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.31 (2026-12-24)
+
+SQLite transactions start as writers (BEGIN IMMEDIATE), so a second process that migrates or writes after a read waits; a second connection of the same process fails at once with its cause (common-2070)
+
 ## 2.0.30 (2026-12-24)
 
 SQLite waits 5 s for a lock by default (busyTimeoutMs); the warning of a late source is logged (leyyo.sql.migrate.late.source)

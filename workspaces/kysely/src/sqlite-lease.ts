@@ -2,11 +2,11 @@ import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { SqlUnavailableError } from '@leyyo/sql';
 import type { SqlSqlite } from '@leyyo/sql-sqlite';
 import {
+  CompiledQuery,
   SqliteAdapter,
   SqliteDriver,
   SqliteIntrospector,
   SqliteQueryCompiler,
-  type CompiledQuery,
   type DatabaseConnection,
   type DatabaseIntrospector,
   type Dialect,
@@ -15,6 +15,7 @@ import {
   type Kysely,
   type QueryCompiler,
   type QueryResult,
+  type TransactionSettings,
 } from 'kysely';
 
 /**
@@ -56,7 +57,7 @@ export class SqliteLeaseDialect implements Dialect {
 /**
  * Kysely's SQLite driver whose connection is a lease of the leyyo connection: taken when Kysely
  * acquires it (a statement, or a whole transaction) and given back when Kysely releases it. The
- * statements of transactions and savepoints are Kysely's own.
+ * statements of savepoints, commits and rollbacks are Kysely's own.
  */
 class SqliteLeaseDriver extends SqliteDriver {
   private readonly _database: SqlSqlite;
@@ -88,6 +89,18 @@ class SqliteLeaseDriver extends SqliteDriver {
     const connection = new SqliteLeaseConnection(lease.native);
     this._releases.set(connection, lease.release);
     return connection;
+  }
+
+  /**
+   * Starts as the transactions of `@leyyo/sql-sqlite`: with the write lock unless the access mode
+   * is `read only`, so a write after a read never fails at once for another writer.
+   */
+  override async beginTransaction(
+    connection: DatabaseConnection,
+    settings?: TransactionSettings,
+  ): Promise<void> {
+    const isWriter = settings?.accessMode !== 'read only';
+    await connection.executeQuery(CompiledQuery.raw(isWriter ? 'begin immediate' : 'begin'));
   }
 
   // Kysely's own driver takes no connection; the one given here is the lease to give back.

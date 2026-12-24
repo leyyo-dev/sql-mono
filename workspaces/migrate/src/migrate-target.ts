@@ -37,8 +37,11 @@ interface SqlMigrateDialect {
    * given: a select of a missing table would fail (and fill the server's log at every start).
    */
   readonly historyFound?: string;
-  /** Takes the lock; it waits while another process holds it. Unused with `isLockStore`. */
-  readonly lock: string;
+  /**
+   * Takes the lock; it waits while another process holds it. None with `isLockStore`, and where
+   * the transaction the steps run in is the lock from its start (SQLite).
+   */
+  readonly lock?: string;
   /** Whether the lock statement's answer says the lock was taken. */
   readonly isLocked?: (row: Readonly<Record<string, unknown>> | undefined) => boolean;
   /** Gives the lock back before the transaction that holds it ends (a lock of the session). */
@@ -100,11 +103,10 @@ const DIALECTS: Readonly<Record<string, SqlMigrateDialect>> = {
     isTransactional: true,
     history: `CREATE TABLE IF NOT EXISTS ${TABLE} (kind text NOT NULL, version integer NOT NULL, name text NOT NULL, checksum text, applied_at text NOT NULL, duration_ms integer NOT NULL, PRIMARY KEY (kind, version))`,
     historyFound: `SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = '${TABLE}'`,
-    // A write takes the file's write lock at once, as BEGIN IMMEDIATE would; another process
-    // waits for it (its busy timeout) as long as the history is not there yet; once it is, the
-    // statement before has read the file and SQLite refuses this one at once.
-    lock: `DELETE FROM ${TABLE} WHERE 1 = 0`,
-    isLockFirst: false,
+    // No lock statement: a transaction of `@leyyo/sql-sqlite` starts with BEGIN IMMEDIATE, which
+    // takes the file's write lock and waits for it (`busyTimeoutMs`). So the history is read and
+    // created under the lock; a statement that took it later, after a read, would never wait.
+    isLockFirst: true,
     isHistoryLocked: false,
     savepoint: SAVEPOINT,
     insert: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)`,
@@ -172,7 +174,6 @@ const DIALECTS: Readonly<Record<string, SqlMigrateDialect>> = {
     isTransactional: false,
     history: `CREATE TABLE IF NOT EXISTS ${TABLE} (kind STRING(16) NOT NULL, version INT64 NOT NULL, name STRING(255) NOT NULL, checksum STRING(64), applied_at TIMESTAMP NOT NULL, duration_ms INT64 NOT NULL) PRIMARY KEY (kind, version)`,
     historyCount: `SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = '' AND table_name = '${TABLE}'`,
-    lock: '',
     isLockFirst: false,
     isHistoryLocked: false,
     insert: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES (@kind, @version, @name, @checksum, @appliedAt, @durationMs)`,
@@ -404,8 +405,11 @@ export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
     );
   }
 
-  /** Takes the lock on `executor`. */
+  /** Takes the lock on `executor`, where its transaction does not hold it already. */
   private async _lock(executor: SqlExecutor): Promise<void> {
+    if (this._dialect.lock === undefined) {
+      return;
+    }
     const answer = await executor.execute(this._dialect.lock);
     if (this._dialect.isLocked !== undefined && !this._dialect.isLocked(answer.rows[0])) {
       throw new SqlTimeoutError({ connection: this.name, driver: this.tech, op: 'migrate-lock' });

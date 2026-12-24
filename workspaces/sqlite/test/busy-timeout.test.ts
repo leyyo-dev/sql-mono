@@ -30,9 +30,14 @@ async function busyTimeoutOf(db: SqlSqlite): Promise<unknown> {
 }
 
 /** Starts writers of the file, each a process of its own, ready to write. */
-async function writers(count: number, busyTimeoutMs = ''): Promise<ChildProcess[]> {
+async function writers(
+  count: number,
+  busyTimeoutMs = '',
+  rounds = 1,
+  work = 'insert',
+): Promise<ChildProcess[]> {
   const children = Array.from({ length: count }, () =>
-    fork(WRITER, [file, '1', busyTimeoutMs], {
+    fork(WRITER, [file, String(rounds), busyTimeoutMs, work], {
       // The sources of the packages, as the tests themselves; the built ones with `--mode dist`.
       execArgv: [
         '--import',
@@ -108,7 +113,11 @@ describe('the busy timeout of a file', () => {
     assert.equal(await configured('short'), 70);
     assert.throws(
       () => SqlSqlite.create('bad').configure({ file, busyTimeoutMs: -1 }).attach(),
-      testMatch.error({ code: 'leyyo.sql.invalid-options' }),
+      testMatch.error({
+        code: 'leyyo.sql.invalid-options',
+        message:
+          'The SQL setting busyTimeoutMs must be a whole number of milliseconds from 0 (never wait) to 2147483647',
+      }),
     );
     // The refused setup would be reported again as one that was never attached.
     sqls.$testReset();
@@ -154,31 +163,73 @@ describe('the busy timeout of a file', () => {
     }
   }, 30_000);
 
-  test('[sql-t466] the driver leaves the journal mode; a transaction that read before it writes fails at once whatever the timeout, and with WAL a reader never waits for a writer', async () => {
+  test('[sql-t466] the driver leaves the journal mode; a transaction takes the write lock when it starts, so processes that read before they write wait for each other and lose no update', async () => {
+    const db = SqlSqlite.create().configure({ file }).attach();
+    await db.connect();
+    testMatch.same((await db.execute('PRAGMA journal_mode')).rows, [{ journal_mode: 'delete' }]);
+    await db.execute('CREATE TABLE counter (n INTEGER NOT NULL)');
+    await db.execute('INSERT INTO counter (n) VALUES (0)');
+    for (const [index, mode] of ['delete', 'wal'].entries()) {
+      await db.execute(`PRAGMA journal_mode = ${mode}`);
+      // A long wait: what is checked is that nobody fails at once, not who is served in time.
+      const reports = await Promise.all(await write(await writers(3, '20000', 10, 'count')));
+      testMatch.same(
+        reports.map((r) => [r.written, r.locked]),
+        [
+          [10, 0],
+          [10, 0],
+          [10, 0],
+        ],
+      );
+      testMatch.same((await db.execute('SELECT n FROM counter')).rows, [{ n: 30 * (index + 1) }]);
+    }
+  }, 60_000);
+
+  test('[sql-t468] while a connection of the process writes the file, a write of another one fails at once and names it instead of freezing the process; reads and read-only transactions run beside it', async () => {
     const db = SqlSqlite.create().configure({ file }).attach();
     const other = SqlSqlite.create('other').configure({ file }).attach();
+    const reader = SqlSqlite.create('reader').configure({ file, isReadOnly: true }).attach();
     await db.connect();
-    await other.connect();
-    testMatch.same((await db.execute('PRAGMA journal_mode')).rows, [{ journal_mode: 'delete' }]);
-    await db.execute('CREATE TABLE jobs (id INTEGER PRIMARY KEY, pid INTEGER NOT NULL)');
     await db.execute('PRAGMA journal_mode = WAL');
-
-    // Another connection holds the write lock.
-    other.native.exec('BEGIN IMMEDIATE');
-    other.native.exec('INSERT INTO jobs (pid) VALUES (1)');
+    await db.execute('CREATE TABLE jobs (id INTEGER PRIMARY KEY)');
+    await other.connect();
+    await reader.connect();
+    await other.execute('PRAGMA busy_timeout = 4000');
+    const read = (from: SqlSqlite): Promise<number> =>
+      from.transaction(async (tx) => (await tx.execute('SELECT id FROM jobs')).rows.length, {
+        isReadOnly: true,
+      });
     const startedAt = performance.now();
-    // The reader sees the state before the open transaction and does not wait.
-    testMatch.same((await db.execute('SELECT id FROM jobs')).rows, []);
-    // SQLite never waits where the wait could be a deadlock: the read is part of the transaction.
-    const upgrade = await testTool.rejectionOf(
-      db.transaction(async (tx) => {
-        await tx.execute('SELECT id FROM jobs');
-        await tx.execute('INSERT INTO jobs (pid) VALUES (2)');
-      }),
-    );
-    assert.ok(upgrade instanceof SqlTimeoutError);
+
+    await db.transaction(async (tx) => {
+      await tx.execute('INSERT INTO jobs (id) VALUES (1)');
+      const named = testMatch.error({
+        code: 'leyyo.sql.sqlite.second-connection',
+        params: { connection: 'other', writer: 'main' },
+      });
+      await assert.rejects(other.execute('INSERT INTO jobs (id) VALUES (2)'), named);
+      await assert.rejects(
+        other.transaction((t) => t.execute('SELECT id FROM jobs')),
+        named,
+      );
+      // The state before the open transaction.
+      assert.equal((await other.execute('SELECT id FROM jobs')).rows.length, 0);
+      assert.equal(await read(other), 0);
+      // A connection that only reads never takes the lock, whatever its transactions say.
+      assert.equal(
+        await reader.transaction(async (t) => (await t.execute('SELECT 1')).rows.length),
+        1,
+      );
+    });
     assert.ok(performance.now() - startedAt < 2500);
-    other.native.exec('COMMIT');
-    testMatch.same((await db.execute('SELECT pid FROM jobs')).rows, [{ pid: 1 }]);
+
+    // The transaction ended: the file is free, and the connection waits as before.
+    await other.execute('INSERT INTO jobs (id) VALUES (2)');
+    assert.equal(await read(other), 2);
+    testMatch.same((await other.execute('PRAGMA busy_timeout')).rows, [{ timeout: 4000 }]);
+    // One that is rolled back frees it too.
+    await assert.rejects(db.transaction(() => Promise.reject(new SqlTimeoutError('stop'))));
+    await other.execute('INSERT INTO jobs (id) VALUES (3)');
+    assert.equal(await read(reader), 3);
   });
 });

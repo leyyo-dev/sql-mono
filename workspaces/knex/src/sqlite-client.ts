@@ -13,9 +13,37 @@ interface KnexQueryObject {
 
 // The better-sqlite3 client of knex: its dialect, compilers and transactions are SQLite's. The
 // package has no exports map, so its own module is required by path.
-const BetterSqlite3Client = createRequire(import.meta.url)(
+const requireDialect = createRequire(import.meta.url);
+const BetterSqlite3Client = requireDialect(
   'knex/lib/dialects/better-sqlite3',
 ) as typeof Knex.Client;
+
+/** What is used here of the transaction of knex's SQLite dialects. */
+type KnexSqliteTransactionClass = new (...args: readonly unknown[]) => {
+  /** `readOnly` of knex's transaction config. */
+  readonly readOnly?: boolean;
+  query(connection: unknown, sql: string, status?: number, value?: unknown): Promise<unknown>;
+};
+const SqliteTransaction = requireDialect(
+  'knex/lib/dialects/sqlite3/execution/sqlite-transaction',
+) as KnexSqliteTransactionClass;
+
+/**
+ * knex's SQLite transaction, started as those of `@leyyo/sql-sqlite`: with the write lock
+ * (`BEGIN IMMEDIATE`) unless it is `readOnly`, so a write after a read never fails at once for
+ * another writer.
+ */
+class ImmediateTransaction extends SqliteTransaction {
+  override query(
+    connection: unknown,
+    sql: string,
+    status?: number,
+    value?: unknown,
+  ): Promise<unknown> {
+    const isWriter = sql === 'BEGIN;' && this.readOnly !== true;
+    return super.query(connection, isWriter ? 'BEGIN IMMEDIATE;' : sql, status, value);
+  }
+}
 
 /**
  * The knex client of `node:sqlite`, on the database of a `SqlSqlite` connection: knex's SQLite
@@ -32,6 +60,16 @@ export class SqlKnexSqliteClient extends BetterSqlite3Client {
   /** Nothing to load: `node:sqlite` is built in and the connection lends the database. */
   _driver(): object {
     return {};
+  }
+
+  /** A transaction that starts with the write lock, unless it is `readOnly`. */
+  override transaction(container: unknown, config: unknown, outerTx: unknown): Knex.Transaction {
+    return new ImmediateTransaction(
+      this,
+      container,
+      config,
+      outerTx,
+    ) as unknown as Knex.Transaction;
   }
 
   /**

@@ -137,7 +137,9 @@ attention, Oracle's `callTimeout`, and on MySQL a `KILL QUERY` on a separate con
 - knex and Kysely over the same pools behave the same.
 - Time and size settings are range-checked at `.attach()` (`leyyo.sql.invalid-options`).
 - Several processes on one SQLite file wait for each other's writes (`busyTimeoutMs`, 5 s,
-  2026-12-24), where plain `node:sqlite` fails at once with "database is locked" (sql-t465).
+  2026-12-24), where plain `node:sqlite` fails at once with "database is locked" (sql-t465); so do
+  transactions that read before they write, and processes that migrate the file at the same time
+  (sql-t466, sql-t467).
 
 **sql-u15**
 
@@ -203,7 +205,8 @@ class TransferService {
   `never`, `not-supported`, with `isolation`, `isReadOnly` and `retries` of `transaction(...)`.
 - Work that goes on after the transaction ended runs outside it, never in a closed one.
 - On SQLite, a statement that would wait for its own transaction forever is a developer error
-  instead of a hang.
+  instead of a hang; so is a write that would wait for a transaction of another connection of the
+  same process, which used to freeze it for 5 s (sql-t468).
 - Built on `defineMethodInterceptor` of `@leyyo/core`, like `@Retryable` and `@CircuitBreaker`.
 
 **sql-u17**

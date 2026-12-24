@@ -25,6 +25,7 @@ import {
   SqlSqliteConfig,
   type SqlSqliteOptions,
 } from './config/sqlite.config.ts';
+import { sqliteWriters } from './sqlite-writers.ts';
 
 /** A statement that inserts: `INSERT` or `REPLACE`, after comments and white space. */
 const INSERT_STATEMENT = /^(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)*(?:insert|replace)\b/i;
@@ -74,6 +75,9 @@ interface SqliteAcquisitions {
   tail: Promise<void>;
   readonly cancel: Set<() => void>;
   readonly timeoutMs: number;
+  /** The real path of the file as SQLite has it (links resolved), none for a database in memory. */
+  readonly file: string | undefined;
+  readonly isReadOnly: boolean;
 }
 
 /**
@@ -125,6 +129,8 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
       tail: Promise.resolve(),
       cancel: new Set(),
       timeoutMs: options.acquireTimeoutMs ?? SQL_TIMEOUT_DEFAULTS.fileAcquireMs,
+      file: native.location() ?? undefined,
+      isReadOnly: options.isReadOnly ?? false,
     });
     return native;
   }
@@ -136,6 +142,9 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
       cancel();
     }
     native.close();
+    if (acquisitions?.file !== undefined) {
+      sqliteWriters.end(acquisitions.file, native);
+    }
     return Promise.resolve();
   }
 
@@ -146,7 +155,7 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
   ): Promise<SqlResult<R>> {
     const release = await this._acquire(native);
     try {
-      return this._now<R>(native, sql, params);
+      return this._unlocked(native, 'execute', () => this._now<R>(native, sql, params));
     } finally {
       release();
     }
@@ -174,10 +183,15 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
   }
 
   /**
-   * Runs `work` in a transaction that holds the connection; see `SqlBase.transaction`.
+   * Runs `work` in a transaction that holds the connection; see `SqlBase.transaction`. It takes the
+   * write lock of the file when it starts (`BEGIN IMMEDIATE`), waiting for it at most
+   * `busyTimeoutMs`, so no statement of the work can fail for a lock later. Say `isReadOnly: true`
+   * for one that only reads: it takes no write lock and runs beside a writer.
    * @throws {DeveloperError} `leyyo.sql.sqlite.statement-in-transaction` when the work runs a
    * statement, a stream, a lease or a transaction of the connection itself instead of `tx`: it
    * would wait for the transaction, which waits for it.
+   * @throws {DeveloperError} `leyyo.sql.sqlite.second-connection` while another connection of this
+   * process writes the file.
    */
   override async transaction<T>(
     work: (tx: SqlTransaction) => Promise<T>,
@@ -208,6 +222,8 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
   /**
    * A transaction that holds the connection until it ends. SQLite always runs serializable, the
    * strongest level, whatever the options ask; a read-only one turns `query_only` on for its time.
+   * Any other takes the write lock at once: SQLite refuses to wait for it after a read of the same
+   * transaction (another writer may have changed what it read), whatever the busy timeout.
    */
   protected override async begin(
     native: DatabaseSync,
@@ -215,8 +231,12 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
   ): Promise<SqlNativeTransaction> {
     const release = await this._acquire(native);
     const held = this._transactions.getStore();
+    const { file, isReadOnly = false } = this._acquisitions.get(native) ?? {};
+    const isWriter = !isReadOnly && options.isReadOnly !== true;
     try {
-      native.exec('BEGIN');
+      this._unlocked(native, 'transaction', () => {
+        native.exec(isWriter ? 'BEGIN IMMEDIATE' : 'BEGIN');
+      });
       if (options.isReadOnly === true) {
         native.exec('PRAGMA query_only = ON');
       }
@@ -227,6 +247,9 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
     if (held !== undefined) {
       held.isHeld = true;
     }
+    if (isWriter && file !== undefined) {
+      sqliteWriters.start(file, native, this.name);
+    }
     let isEnded = false;
     // Gives the connection back once: after the commit, or after the rollback.
     const finish = (): void => {
@@ -234,6 +257,9 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
         return;
       }
       isEnded = true;
+      if (file !== undefined) {
+        sqliteWriters.end(file, native);
+      }
       try {
         if (options.isReadOnly === true) {
           native.exec('PRAGMA query_only = OFF');
@@ -382,6 +408,45 @@ export class SqlSqlite extends SqlBase<DatabaseSync, SqlSqliteOptions> {
       clearTimeout(timer);
     }
     return release;
+  }
+
+  /**
+   * Runs `work`, which may need a lock of the file. While another connection of this process holds
+   * the write lock, SQLite would wait on the thread that connection needs to end its transaction:
+   * the process would freeze for the whole busy timeout and fail then. So the work does not wait
+   * there; a read that needs no lock still runs.
+   * @throws {DeveloperError} `leyyo.sql.sqlite.second-connection` when the work needs that lock.
+   */
+  private _unlocked<T>(native: DatabaseSync, op: string, work: () => T): T {
+    const file = this._acquisitions.get(native)?.file;
+    const writer = file === undefined ? undefined : sqliteWriters.otherOf(file, native);
+    if (writer === undefined) {
+      return work();
+    }
+    // Asked, not taken from the options: a `PRAGMA busy_timeout` of the application may have set it.
+    const timeout = Number(native.prepare('PRAGMA busy_timeout').get()?.['timeout'] ?? 0);
+    native.exec('PRAGMA busy_timeout = 0');
+    try {
+      return work();
+    } catch (e) {
+      if (this.errorClassOf(e) !== SqlTimeoutError) {
+        throw e;
+      }
+      throw new DeveloperError(
+        'leyyo.sql.sqlite.second-connection',
+        `${this.name} needs the lock of a SQLite file that ${writer}, another connection of this process, is writing`,
+        {
+          connection: this.name,
+          driver: this.tech,
+          op,
+          writer,
+          hint: 'SQLite waits for a lock on the thread, and the transaction that holds it needs the thread to end: waiting would freeze the process for busyTimeoutMs and fail then.',
+          fix: `Use one connection per file in a process (its statements queue without blocking): run this on ${writer}. A transaction that only reads takes no write lock with { isReadOnly: true }.`,
+        },
+      );
+    } finally {
+      native.exec(`PRAGMA busy_timeout = ${String(timeout)}`);
+    }
   }
 
   /** One statement, now. */

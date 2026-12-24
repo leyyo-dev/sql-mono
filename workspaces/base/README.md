@@ -171,6 +171,7 @@ await db.batch('INSERT INTO tags (id, name) VALUES ($1, $2)', tags.map((t) => [t
   `read-committed`, `repeatable-read`, `serializable`) and `isReadOnly` are the database's own;
   one it has not is a developer error (`leyyo.sql.unsupported-transaction`: SQL Server has no
   read-only transaction). Oracle runs the next stronger level it has, SQLite always serializable (sql-t341, sql-t342).
+  On SQLite a transaction takes the file's write lock when it starts, a read-only one takes none (sql-t466).
   `retries` runs the whole work again after a `SqlDeadlockError` (a deadlock, a serialization
   failure), waiting 50, 100, 200... ms (at most 1 s, each spread by ±20 %, through `retryTool` of
   `@leyyo/util-retry`); the work then does nothing but its statements. Without it the work runs

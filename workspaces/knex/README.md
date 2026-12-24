@@ -94,7 +94,9 @@ class UserService {
   connections of the mssql pool, one per query or transaction (knex loads `tedious`, the one mssql
   installs). On SQLite it runs on the `node:sqlite` database through a knex client of its own and
   holds it like the connection's own transactions do (`SqlSqlite.lease()`), so the connection's
-  statements wait for a knex transaction and never run inside it (sql-t125); `useNullAsDefault` is on.
+  statements wait for a knex transaction and never run inside it (sql-t125); a knex transaction takes
+  the file's write lock when it starts, as the connection's own do, unless it says `readOnly: true`
+  (sql-t469); `useNullAsDefault` is on.
   Streams on PostgreSQL need `pg-query-stream`, which knex loads and this package does not
   install. On Oracle a `.stream()` without options gets `{}` and gives its rows as objects, as
   queries do: oracledb 6 refuses `undefined` options, and knex never ended such a stream nor gave

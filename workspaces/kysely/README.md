@@ -106,7 +106,9 @@ class UserService {
   connection in the driver's queue (`SqlSqlite.lease()`), so the statements of other code on the
   same connection wait for a Kysely transaction instead of running inside it, and the other way
   round; a statement of the connection itself (`database.execute`) inside the work of a Kysely
-  transaction waits forever, so run it on the transaction. Destroying the Kysely instance never ends that pool or closes that database (sql-t139, sql-t144).
+  transaction waits forever, so run it on the transaction. A Kysely transaction takes the file's
+  write lock when it starts, as the connection's own do, unless its access mode is `read only`
+  (sql-t470). Destroying the Kysely instance never ends that pool or closes that database (sql-t139, sql-t144).
   Errors are Kysely's and the library's; `kx.database.mapError(e)` maps them to the error classes
   of `@leyyo/sql`.
 - **`@Transactional`.** A transaction of the leyyo connection (`@Transactional` of `@leyyo/sql`,

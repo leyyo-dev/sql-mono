@@ -118,14 +118,26 @@ A server that must never freeze that long takes a lower value (`250`) and retrie
 `SqlTimeoutError`, or `0`; a job or a command-line tool may take a higher one. Keep write transactions
 short: no HTTP call inside.
 
-- **Two connections of one process.** While one holds a write transaction open across an `await`, a
-  write of the other blocks the thread the first one needs to commit: it always waits the whole
-  `busyTimeoutMs`, then fails. Use one connection per file in a process; its statements queue without
-  blocking (`acquireTimeoutMs`).
-- **A transaction that reads before it writes.** SQLite does not wait where the wait could be a
-  deadlock: when another connection writes at that moment, the first write after a read in the same
-  transaction may fail at once, whatever the timeout (sql-t466). The driver opens a transaction with a
-  plain `BEGIN`; start it with a write, or run it again on `SqlTimeoutError`.
+- **A transaction takes the write lock when it starts** (`BEGIN IMMEDIATE`), waiting for it at most
+  `busyTimeoutMs`. SQLite's own default (a plain `BEGIN`) takes it at the first write, and refuses to
+  wait there when the transaction has read before: such a write fails at once while another process
+  writes, whatever the timeout. So processes that read before they write wait for each other and
+  lose no update (sql-t466). The price: transactions of several processes run one after another,
+  also those that only read.
+- **Say `isReadOnly: true` for a transaction that only reads**
+  (`transaction(work, { isReadOnly: true })`, `@Transactional({ isReadOnly: true })`): it takes no
+  write lock, runs beside others that read, and with WAL beside a writer (sql-t468). So does every transaction of a connection with
+  `isReadOnly`. A write inside it is refused.
+- **Two connections of one process.** Use one connection per file in a process; its statements queue
+  without blocking (`acquireTimeoutMs`). With two, a write of one while the other holds a transaction
+  open across an `await` could never succeed: waiting blocks the thread that transaction needs to
+  commit. The driver knows the write transactions it opened, so the statement (or the start of a
+  transaction) that needs the lock fails at once with the developer error
+  `leyyo.sql.sqlite.second-connection`, which names the other connection, instead of freezing the
+  process for `busyTimeoutMs` (sql-t468). It does not know a transaction opened on `native`, on a lease
+  or by a knex or a Kysely instance, nor a second connection that reads: outside WAL a commit
+  waits for a read-only transaction or a stream open on another connection of the process, freezes
+  for the whole `busyTimeoutMs` and fails.
 - **WAL.** The driver sets no journal mode; a new file has SQLite's default (`delete`), where a
   commit waits for the readers and they for it. In WAL mode readers do not block the writer nor the
   writer the readers, so only writers wait for each other. The mode stays in the file, so it is set

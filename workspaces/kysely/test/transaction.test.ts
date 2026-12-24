@@ -1,5 +1,9 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { testMatch } from '@leyyo/core/testing';
 import { sqls, type SqlBase, type SqlServerOptions } from '@leyyo/sql';
 import { kyselies, SqlKysely, SqlKyselyHost, type SqlKyselyType } from '@leyyo/sql-kysely';
@@ -126,6 +130,52 @@ describe('SQLite in a transaction of the leyyo connection', () => {
     const item = await shared(database, 'sqlite', options);
     await nests(database, item);
     await database.close();
+  });
+
+  test('[sql-t470] a Kysely transaction takes the write lock of the file when it starts, so a write after a read cannot fail for another writer; a read-only one takes none', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'leyyo-kysely-lock-'));
+    const options = { file: join(dir, 'app.db'), busyTimeoutMs: 0 };
+    const database = SqlSqlite.create().configure(options).attach();
+    const item = await shared(database, 'sqlite', options);
+    // Another process, as far as SQLite is concerned; it never waits.
+    const outside = new DatabaseSync(options.file);
+    // Readers do not hold up a writer there, so only a write lock refuses its write.
+    outside.exec('PRAGMA journal_mode = WAL');
+    const write = (id: number): void => {
+      outside.prepare("INSERT INTO kysely_tx_note (id, title) VALUES (?, 'outside')").run(id);
+    };
+    try {
+      await item.native.transaction().execute(async (trx) => {
+        await trx.selectFrom('kysely_tx_note').select('id').execute();
+        assert.throws(() => {
+          write(1);
+        }, /database is locked/);
+        await trx.insertInto('kysely_tx_note').values({ id: 2, title: 'kysely' }).execute();
+      });
+      await item.native
+        .transaction()
+        .setAccessMode('read only')
+        .execute((trx) => {
+          write(3);
+          return trx.selectFrom('kysely_tx_note').select('id').execute();
+        });
+      // A start that finds the lock taken rejects, runs nothing and gives the connection back.
+      outside.exec('BEGIN IMMEDIATE');
+      await assert.rejects(
+        item.native
+          .transaction()
+          .execute((trx) =>
+            trx.insertInto('kysely_tx_note').values({ id: 4, title: 'kysely' }).execute(),
+          ),
+        /database is locked/,
+      );
+      outside.exec('COMMIT');
+      testMatch.same(await idsOf(database), [2, 3]);
+    } finally {
+      outside.close();
+      await database.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

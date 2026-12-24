@@ -9,11 +9,15 @@ export const SQL_MAX_TIMER_MS = 2_147_483_647;
 /** Counts of a pool: how many connections it keeps at least and at most. */
 const COUNTS = ['min', 'max'];
 
+/** The times whose `0` is not "no limit": SQLite's busy timeout, where `0` fails at once. */
+const NEVER_WAITS: ReadonlySet<string> = new Set(['busyTimeoutMs']);
+
 /** The range checks of the time and size settings of a connection. */
 export interface SqlLimits {
   /**
    * Checks the time and size settings of options or of a config section, on the top level and in
-   * `pool`: a time is a whole number of milliseconds from 0 (no limit) to `SQL_MAX_TIMER_MS`, a
+   * `pool`: a time is a whole number of milliseconds from 0 (no limit; for SQLite's `busyTimeoutMs`: never
+   * wait) to `SQL_MAX_TIMER_MS`, a
    * size or a count of the pool a whole number from 0, and `pool.min` at most `pool.max`. Missing
    * values are not checked. The config sections pass it as their `validate`, so a wrong value
    * fails the load.
@@ -58,7 +62,7 @@ class SqlLimitsImpl implements SqlLimits {
           throw this._invalid(
             `${prefix}${key}`,
             value,
-            `a whole number of milliseconds from 0 (no limit) to ${String(SQL_MAX_TIMER_MS)}`,
+            `a whole number of milliseconds from 0 (${NEVER_WAITS.has(key) ? 'never wait' : 'no limit'}) to ${String(SQL_MAX_TIMER_MS)}`,
           );
         }
       } else if (key.endsWith('Bytes')) {
@@ -81,7 +85,7 @@ class SqlLimitsImpl implements SqlLimits {
       {
         option,
         value,
-        hint: `Time limits are whole milliseconds up to ${String(SQL_MAX_TIMER_MS)} (the longest timer of Node.js; a longer one, Infinity or NaN fires at once and fails every call), 0 turns a limit off; sizes and pool counts are whole numbers from 0.`,
+        hint: `Time limits are whole milliseconds up to ${String(SQL_MAX_TIMER_MS)} (the longest timer of Node.js; a longer one, Infinity or NaN fires at once and fails every call), 0 turns a limit off (busyTimeoutMs of SQLite: 0 never waits); sizes and pool counts are whole numbers from 0.`,
         fix: `Give ${option} as ${expected} in the options or in its key of the config (e.g. SQL_POSTGRES_STATEMENT_TIMEOUT_MS=300000), or leave it out for its default.`,
       },
     );

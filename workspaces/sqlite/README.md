@@ -152,7 +152,8 @@ short: no HTTP call inside.
   read half of a change while another process writes; outside development and test one of the two says
   why that is fine: `secondLibrary: { reason: 'the file is never written' }` or
   `SQL_SQLITE_SECOND_LIBRARY_REASON` (sql-t472). Not seen: a library the application opens itself, a
-  file attached with `ATTACH`, a hard link, and another worker thread.
+  file attached with `ATTACH`, a hard link, and another worker thread. The damage was measured on
+  macOS, not on Linux; the refusal is the same on both.
 - **WAL.** The driver sets no journal mode; a new file has SQLite's default (`delete`), where a
   commit waits for the readers and they for it. In WAL mode readers do not block the writer nor the
   writer the readers, so only writers wait for each other. The mode stays in the file, so it is set

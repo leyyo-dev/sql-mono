@@ -497,6 +497,53 @@ describe('at start', () => {
     }
   });
 
+  test('[sql-t473] an optional connection that is down at start stops nothing: the others are migrated, its own steps run when it is back, migrations before seeds; a required one that is down stops the start', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+      connections.$testReset();
+    });
+    // SQLite makes the file, not its folder: a missing folder is a database that is down.
+    const folder = join(appDir, 'reports-disk');
+    const file = join(folder, 'reports.db');
+    write('migrations/sqlite/main/V1__a.sql', 'CREATE TABLE a (id integer);');
+    write('migrations/sqlite/reports/V1__r.sql', 'CREATE TABLE r (id integer);');
+    write('seeds/sqlite/reports/test/S1__r.sql', 'INSERT INTO r VALUES (1);');
+    config.$testReset();
+    load({
+      SQL_MIGRATE_ON_START: 'true',
+      SQL_SEED_ON_START: 'true',
+      CONNECTIONS_START_TRIES: '1',
+    });
+    SqlSqlite.create('reports').configure({ file }).optional().attach();
+    SqlSqlite.create().configure(FILE).attach();
+    const lifecycle = testTool.lifecycle([SqlSeedHost, SqlMigrateHost, SqlHost]);
+    await lifecycle.start();
+    try {
+      testMatch.same(await tablesOf(sqls.get()), ['a']);
+      assert.equal(connections.find('sql', 'reports')?.isUp, false);
+      mkdirSync(folder);
+      for (let at = 0; at < 200; at++) {
+        await vi.advanceTimersByTimeAsync(1000);
+        const reports = connections.find('sql', 'reports');
+        if (reports?.isUp === true && !reports.isRestoring) {
+          break;
+        }
+      }
+      testMatch.same((await sqls.get('reports').execute('SELECT id FROM r')).rows, [{ id: 1 }]);
+    } finally {
+      await lifecycle.stop();
+      connections.$testReset();
+    }
+    sqls.$testReset();
+    SqlSqlite.create('reports')
+      .configure({ file: join(appDir, 'no-disk', 'reports.db') })
+      .attach();
+    const required = testTool.lifecycle([SqlSeedHost, SqlMigrateHost, SqlHost]);
+    await testTool.rejectionOf(required.start());
+    assert.equal(required.state, 'failed');
+  });
+
   test('[sql-t456] a connection attached after the migrate host ran gets its steps in the same start: in a bootstrap hook before the ready stage, in a ready hook at verify, migrations before seeds; a failing one stops the start', async () => {
     const seen: Record<string, unknown> = {};
     const steps = { isFailing: false };

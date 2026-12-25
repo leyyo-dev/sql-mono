@@ -134,6 +134,58 @@ describe.skipIf(!isSet)('Oracle long texts', () => {
     target: 'Oracle Database 23ai Free (gvenzl/oracle-free:23-slim)',
     kind: 'container',
   });
+  test('[sql-t483] a statement that waits for a locked row ends at statementTimeoutMs, alone and in a transaction', async () => {
+    const database = SqlOracle.create('locked')
+      .configure({
+        ...(SERVER['connectString'] === undefined
+          ? {
+              host: SERVER['host'] ?? 'localhost',
+              ...(SERVER['port'] === undefined ? {} : { port: Number(SERVER['port']) }),
+              database: SERVER['database'] ?? '',
+            }
+          : { connectString: SERVER['connectString'] }),
+        ...(SERVER['libDir'] === undefined ? {} : { libDir: SERVER['libDir'] }),
+        user: SERVER['user'] ?? '',
+        password: SERVER['password'],
+        statementTimeoutMs: 1000,
+      })
+      .attach();
+    await database.connect();
+    const table = `locked_${String(process.pid)}`;
+    const locking = `SELECT id FROM ${table} FOR UPDATE`;
+    try {
+      await database.execute(`CREATE TABLE ${table} (id NUMBER PRIMARY KEY)`);
+      await database.execute(`INSERT INTO ${table} (id) VALUES (1)`);
+      const locked = Promise.withResolvers<undefined>();
+      const release = Promise.withResolvers<undefined>();
+      const holder = database.transaction(async () => {
+        await database.execute(locking);
+        locked.resolve(undefined);
+        await release.promise;
+      });
+      await locked.promise;
+      const startedAt = performance.now();
+      const errors = await Promise.all([
+        testTool.rejectionOf(database.execute(locking)),
+        testTool.rejectionOf(database.transaction(() => database.execute(locking))),
+      ]);
+      const tookMs = performance.now() - startedAt;
+      release.resolve(undefined);
+      await holder;
+      for (const error of errors) {
+        assert.ok(error instanceof SqlTimeoutError, String(error));
+      }
+      assert.ok(tookMs < 5000, String(tookMs));
+      // The pool goes on once the lock is free.
+      const { rows } = await database.execute(locking);
+      assert.equal(rows.length, 1);
+    } finally {
+      await database.execute(`DROP TABLE ${table} PURGE`).catch(() => undefined);
+      await database.close();
+      sqls.$testReset();
+    }
+  }, 60_000);
+
   test('[sql-t324] a string longer than a VARCHAR2 bind is written as a CLOB, by position and by name', async () => {
     config.load({ sources: [envSource()] });
     const database = SqlOracle.create('long-text').configure(config.get(SqlOracleConfig)).attach();

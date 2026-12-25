@@ -110,7 +110,7 @@ interface SqlServerOptions {
   database: string;
   user: string;
   password?: string; // missing for a server without authentication
-  pool?: { min?: number; max?: number; idleTimeoutMs?: number; acquireTimeoutMs?: number }; // acquire: 10 s
+  pool?: { min?: number; max?: number; idleTimeoutMs?: number; acquireTimeoutMs?: number }; // acquire: 15 s
   connectTimeoutMs?: number; // 10 s
   statementTimeoutMs?: number; // 5 min
   streamIdleTimeoutMs?: number; // 60 s
@@ -329,12 +329,16 @@ Each driver has a mapper from its library's errors to these classes; the origina
   checked out.
 - A MySQL statement past its timeout (2026-11-16): mysql2 only gives up on it, the statement keeps
   running on the server. Its connection is destroyed (never given back to the pool), and
-  `SqlMysql.killQuery(threadId)` sends `KILL QUERY` on a connection opened for it (the pool may be
+  `SqlMysql.killQuery(threadId)` sends `KILL CONNECTION` on a connection opened for it (the pool may be
   full), within `killTimeoutMs` (`SQL_MYSQL_KILL_TIMEOUT_MS`, 5 s by default, a tuning field;
   `0` sets no limit) for the connect and again for the statement. The caller never waits for it: it
   gets its `SqlTimeoutError` at once, and a kill that fails is only logged as a warning (a thread
   that already ended is no failure). knex and Kysely over the MySQL pool call it the same way, and
   so do the drivers built on `SqlMysql` (TiDB).
+  Whose thread it is (2026-12-25): the connect attribute `leyyo_pool`, compared on the connection of
+  the kill. Tried and dropped: the statement's time (MySQL starts it again at every step of a
+  procedure), the client's port (NAT, Docker), `@@server_uuid` asked per connection (one more
+  statement without a limit before the first one; it ends ProxySQL's multiplexing).
 - A statement past its timeout in the other drivers (2026-11-16), checked live: PostgreSQL's limit
   is the session's `statement_timeout`, so the server cancels the statement itself (no client
   timer; a cursor's `FETCH` has the same limit). MSSQL's `requestTimeout` makes tedious cancel the
@@ -354,7 +358,7 @@ Each driver has a mapper from its library's errors to these classes; the origina
 - The mappers know the codes of PostgreSQL, MySQL, MSSQL, Oracle and Firebird.
 - A busy server is never `SqlUnavailableError` (2026-11-15, dsr.10.1): PostgreSQL's class `53` and
   MySQL's `1040`, `1203` and `1226` are `SqlQuotaError`; MySQL's `1317` (a statement interrupted
-  with `KILL QUERY`) is `SqlTimeoutError`.
+  with a kill) is `SqlTimeoutError`.
 - Oracle is mapped by its `ORA` numbers and by the `NJS` codes of oracledb (2026-11-15): oracledb
   rewrites the `DPI` codes of its thick client before the caller sees them (`DPI-1067` to `NJS-123`,
   `DPI-1080` to `NJS-500`, `DPI-1010` to `NJS-003`), so only the `NJS` codes are mapped: `NJS-123`

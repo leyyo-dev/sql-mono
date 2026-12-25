@@ -105,7 +105,7 @@ is logged.
 
 Timeouts (2026-11-15) are generous ceilings that only stop waiting forever; they never cut normal
 work short, and `0` turns each off (sql-t197, sql-t199). A connection opens within `connectTimeoutMs` (10 s, mysql2's
-`connectTimeout`); a caller waits for a free connection at most `pool.acquireTimeoutMs` (10 s;
+`connectTimeout`); a caller waits for a free connection at most `pool.acquireTimeoutMs` (15 s;
 mysql2's pool has no such timeout and would queue forever, so the driver bounds the wait, and a
 connection that comes after it gave up goes back at once), then `SqlTimeoutError` (504; a busy
 pool never marks the connection down); a statement runs at most `statementTimeoutMs` (5 min, the
@@ -115,11 +115,31 @@ pool never marks the connection down); a statement runs at most `statementTimeou
 
 A statement past `statementTimeoutMs` would keep running on the server, since mysql2 only gives up
 on it: its connection is destroyed, never given back to the pool, and the statement is stopped with
-`KILL QUERY` from a connection opened for it (`killQuery(threadId)`, within `killTimeoutMs`, 5 s
+`KILL CONNECTION` from a connection opened for it (`killQuery(threadId)`, within `killTimeoutMs`, 5 s
 by default (`SQL_MYSQL_KILL_TIMEOUT_DEFAULT_MS`), for the connect and again for the statement; `0`
-sets no limit; the caller gets its `SqlTimeoutError` at once and never waits for it; sql-t205, sql-t208). A kill that fails is logged as a warning. The
+sets no limit; the caller gets its `SqlTimeoutError` at once and never waits for it; sql-t205, sql-t208). A kill that fails is logged as a warning.
+
+**Behaviour change (2026-12-25):** `killQuery` looks at the thread first: ids are counted per
+server, and after a failover or behind a balancer the new connection may reach another server,
+where the id is somebody else's. Every connection of a pool therefore tells the server whose it is
+when it logs in (the connect attribute `leyyo_pool`, no statement more), and only a thread of the
+same pool is stopped (sql-t494, sql-t495, sql-t499, sql-t500). Where the server keeps no attributes
+(performance schema off, the default of MariaDB and of small managed servers), or the two connections
+reach it from different addresses, the thread must have
+run its statement for as long, so a procedure of many short steps runs on there. Behind a proxy that
+gives ids of its own nothing is stopped. The whole connection is ended, no longer only its statement
+(`KILL QUERY`), which ended just the current step of a stored procedure. A statement that was not
+stopped is logged as a warning. The
 user needs the right to kill its own threads, which every MySQL user has (`PROCESS` or
 `CONNECTION_ADMIN` only for the threads of others).
+
+**Behaviour change (2026-12-25):** a deadlock (error 1213) rolls back the whole transaction on the
+server. Work that catches the `SqlDeadlockError` and goes on gets it again from every later
+statement and from the commit (sql-t503); before, those statements were committed one by one, without
+the ones before the deadlock. A lock wait that timed out (1205) undoes only its own statement.
+knex, Kysely and the ORMs that join the transaction take part. A statement you run yourself on
+`activeNative()` does not: after a 1213 there, throw it out of the work (or call
+`noteDeadlock(connection, e)` with mysql2's callback connection).
 
 <!-- lists:start -->
 
@@ -140,7 +160,7 @@ the README of `@leyyo/sql`.
 | `SQL_MYSQL_POOL_MIN`                | integer \| undefined | (optional) |        |         |
 | `SQL_MYSQL_POOL_MAX`                | integer \| undefined | (optional) |        |         |
 | `SQL_MYSQL_POOL_IDLE_TIMEOUT_MS`    | integer \| undefined | (optional) |        |         |
-| `SQL_MYSQL_POOL_ACQUIRE_TIMEOUT_MS` | integer              | `10000`    |        |         |
+| `SQL_MYSQL_POOL_ACQUIRE_TIMEOUT_MS` | integer              | `15000`    |        |         |
 | `SQL_MYSQL_CONNECT_TIMEOUT_MS`      | integer              | `10000`    |        |         |
 | `SQL_MYSQL_STATEMENT_TIMEOUT_MS`    | integer              | `300000`   |        |         |
 | `SQL_MYSQL_STREAM_IDLE_TIMEOUT_MS`  | integer              | `60000`    |        |         |

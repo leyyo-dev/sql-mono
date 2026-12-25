@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.34 (2026-12-25)
+
+sql: deadlocks, time limits and closing connections hold in every driver
+
 ## 2.0.33 (2026-12-24)
 
 sql-migrate: an optional connection that is down at start stops nothing, its steps run on its return (sql-t473)

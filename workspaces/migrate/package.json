@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/sql-migrate",
-  "version": "2.0.33",
+  "version": "2.0.34",
   "description": "Versioned migrations and seeds of the SQL connections of the Leyyo SQL base",
   "keywords": [
     "leyyo",
@@ -61,7 +61,7 @@
     "@leyyo/core": "^2.0.270",
     "@leyyo/lock": "^2.0.4",
     "@leyyo/migrate": "^2.0.32",
-    "@leyyo/sql": "^2.0.8",
+    "@leyyo/sql": "^2.0.58",
     "@leyyo/util-retry": "^2.0.1"
   },
   "devDependencies": {
@@ -71,6 +71,7 @@
     "@leyyo/sql": "*",
     "@leyyo/sql-firebird": "*",
     "@leyyo/sql-mysql": "*",
+    "@leyyo/sql-oracle": "*",
     "@leyyo/sql-postgres": "*",
     "@leyyo/sql-sqlite": "*",
     "@leyyo/util-retry": "^2.0.1"

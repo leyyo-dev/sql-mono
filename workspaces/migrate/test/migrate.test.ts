@@ -339,8 +339,8 @@ describe('tasks', () => {
     write('migrations/sqlite/main/V1__a.sql', 'CREATE TABLE a (id integer);');
     write('migrations/sqlite/reports/V1__b.sql', 'CREATE TABLE b (id integer);');
     write('seeds/sqlite/reports/test/S1__b.sql', 'INSERT INTO b VALUES (1);');
-    await tasks.find('sql.migrate')?.run([]);
-    await tasks.find('sql.seed')?.run([]);
+    await tasks.find('sql.migrate')?.run([], new AbortController().signal);
+    await tasks.find('sql.seed')?.run([], new AbortController().signal);
     testMatch.same(await tablesOf(main), ['a']);
     testMatch.same((await reports.execute('SELECT id FROM b')).rows, [{ id: 1 }]);
     testMatch.same(
@@ -354,10 +354,10 @@ describe('tasks', () => {
     const reports = await sqlite('reports');
     write('migrations/sqlite/main/V1__a.sql', 'CREATE TABLE a (id integer);');
     write('migrations/sqlite/reports/V1__b.sql', 'CREATE TABLE b (id integer);');
-    await tasks.find('sql.migrate')?.run(['--sqlite', 'reports']);
+    await tasks.find('sql.migrate')?.run(['--sqlite', 'reports'], new AbortController().signal);
     testMatch.same(await tablesOf(main), []);
     testMatch.same(await tablesOf(reports), ['b']);
-    await tasks.find('sql.migrate')?.run(['--sqlite']);
+    await tasks.find('sql.migrate')?.run(['--sqlite'], new AbortController().signal);
     testMatch.same(await tablesOf(main), ['a']);
   });
 

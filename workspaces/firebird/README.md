@@ -141,7 +141,7 @@ Firebird has no TLS. Its wire encryption (`WireCrypt`, ChaCha or Arc4) is keyed 
 Timeouts are generous ceilings that only stop waiting forever; they never cut normal work short,
 and `0` turns each off (sql-t402). A connection opens within `connectTimeoutMs` (10 s,
 node-firebird's `connectTimeout`); a caller waits for a free connection at most
-`pool.acquireTimeoutMs` (10 s, `queueTimeoutMillis`; node-firebird waits forever by default), then
+`pool.acquireTimeoutMs` (15 s, `queueTimeoutMillis`; node-firebird waits forever by default), then
 `SqlTimeoutError` (504, `FIREBIRD_QUEUE_TIMEOUT`; a busy pool never marks the connection down); a
 statement runs at most `statementTimeoutMs` (5 min), a timeout Firebird itself keeps: it cancels
 the statement (`Statement level timeout expired`, `SqlTimeoutError`) and the connection serves
@@ -199,7 +199,7 @@ call its `commit` or `rollback` (the rules are in the README of `@leyyo/sql`).
 | `SQL_FIREBIRD_POOL_MIN`                | integer \| undefined | (optional) |        |                     |
 | `SQL_FIREBIRD_POOL_MAX`                | integer \| undefined | (optional) |        |                     |
 | `SQL_FIREBIRD_POOL_IDLE_TIMEOUT_MS`    | integer \| undefined | (optional) |        |                     |
-| `SQL_FIREBIRD_POOL_ACQUIRE_TIMEOUT_MS` | integer              | `10000`    |        |                     |
+| `SQL_FIREBIRD_POOL_ACQUIRE_TIMEOUT_MS` | integer              | `15000`    |        |                     |
 | `SQL_FIREBIRD_CONNECT_TIMEOUT_MS`      | integer              | `10000`    |        |                     |
 | `SQL_FIREBIRD_STATEMENT_TIMEOUT_MS`    | integer              | `300000`   |        |                     |
 | `SQL_FIREBIRD_STREAM_IDLE_TIMEOUT_MS`  | integer              | `60000`    |        |                     |

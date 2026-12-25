@@ -1,11 +1,11 @@
-import { afterEach, beforeEach, describe, test } from 'vitest';
+import { afterEach, beforeEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { config, packageAssets } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { sqls, type SqlBase } from '@leyyo/sql';
+import { SqlDeadlockError, sqls, type SqlBase } from '@leyyo/sql';
 import { migrations, sqlMigrate } from '@leyyo/sql-migrate';
 import { SqlFirebird } from '@leyyo/sql-firebird';
 import { vitestKit } from '@leyyo/test/vitest';
@@ -92,6 +92,25 @@ describe.skipIf(env['host'] === undefined)('Firebird', () => {
       rows.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k.toLowerCase(), v]))),
       [{ kind: 'migration', version: 1, name: 'create' }],
     );
+  });
+
+  test('[sql-t493] a lock that conflicts with the other run is taken again before any step', async () => {
+    const a = await connection('pod-a');
+    await drop(a, TABLE);
+    await drop(a, 'leyyo_migrations');
+    migrations.define({
+      connection: 'pod-a',
+      version: 1,
+      name: 'create',
+      up: async (d) => {
+        await d.execute(`CREATE TABLE ${TABLE} (pod varchar(16) NOT NULL)`);
+      },
+    });
+    const transaction = vi.spyOn(a, 'transaction');
+    transaction.mockRejectedValueOnce(new SqlDeadlockError({ connection: 'pod-a' }));
+    const report = await sqlMigrate.migrate(['--firebird', 'pod-a']);
+    assert.equal(report[0]?.applied.length, 1);
+    assert.ok(transaction.mock.calls.length > 1);
   });
 
   test('[sql-t408] a SQL file with a trigger and its declarations runs, and a second run finds it applied', async () => {

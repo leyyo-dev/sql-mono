@@ -124,6 +124,8 @@ const GDS_CODES: Readonly<Record<number, SqlErrorClass>> = {
   335545096: SqlDeadlockError,
   335544345: SqlDeadlockError,
   335544510: SqlDeadlockError,
+  // RELNOTDEF (`STALE_SCHEMA`): the next try gets another connection
+  335544395: SqlDeadlockError,
   // EXCEPT, EXCEPT2: an EXCEPTION raised by PSQL
   335544517: SqlRaisedError,
   335544848: SqlRaisedError,
@@ -177,6 +179,12 @@ const AMBIGUOUS_GDS_CODES: ReadonlySet<number> = new Set([
   335544726, 335544727, 335544721, 335544648, 335544741, 335544856, 335545130, 335545131, 335545132,
   335545133,
 ]);
+
+/**
+ * RELNOTDEF ("table id 7529 is not defined"): the connection keeps what it read of a table while
+ * another transaction made it, and says so for good; only a new connection reads it anew.
+ */
+const STALE_SCHEMA = 335544395;
 
 /** The codes of node-firebird's pool. */
 const CODES: Readonly<Record<string, SqlErrorClass>> = {
@@ -354,7 +362,11 @@ export class SqlFirebird extends SqlBase<ConnectionPool, SqlFirebirdOptions> {
         this._discard(db);
         throw e;
       }
-      db.detach();
+      if (this._isStale(e)) {
+        this._discard(db);
+      } else {
+        db.detach();
+      }
       throw e;
     }
     db.detach();
@@ -396,23 +408,38 @@ export class SqlFirebird extends SqlBase<ConnectionPool, SqlFirebirdOptions> {
       throw e;
     }
     let isReleased = false;
+    let isStale = false;
     const release = (isBroken = false): void => {
       if (!isReleased) {
         isReleased = true;
-        if (isBroken) {
+        if (isBroken || isStale) {
           this._discard(db);
         } else {
           db.detach();
         }
       }
     };
+    const watched = async <T>(work: Promise<T>): Promise<T> => {
+      try {
+        return await work;
+      } catch (e) {
+        isStale ||= this._isStale(e);
+        throw e;
+      }
+    };
     return {
       native: tx,
-      run: (sql, params) => this._query(tx, sql, params),
-      stream: (sql, params) => this._rows(tx, sql, params, { isStalled: false }),
-      batch: (sql, paramSets) => this._batch(tx, sql, paramSets),
+      run: (sql, params) => watched(this._query(tx, sql, params)),
+      stream: (sql, params) =>
+        this._rows(tx, sql, params, {
+          isStalled: false,
+          set isStale(value: boolean) {
+            isStale ||= value;
+          },
+        }),
+      batch: (sql, paramSets) => watched(this._batch(tx, sql, paramSets)),
       commit: async () => {
-        await tx.commitAsync();
+        await watched(tx.commitAsync());
         release();
       },
       rollback: async () => {
@@ -440,11 +467,11 @@ export class SqlFirebird extends SqlBase<ConnectionPool, SqlFirebirdOptions> {
   ): AsyncGenerator<R> {
     const db = await native.getAsync();
     // Written by `_rows` when the statement was not released in time.
-    const cleanup = { isStalled: false };
+    const cleanup = { isStalled: false, isStale: false };
     try {
       yield* this._rows<R>(db, sql, params, cleanup);
     } finally {
-      if (cleanup.isStalled) {
+      if (cleanup.isStalled || cleanup.isStale) {
         this._discard(db);
       } else {
         // Waits for the statement node-firebird still runs (the release of a broken-off cursor).
@@ -463,7 +490,7 @@ export class SqlFirebird extends SqlBase<ConnectionPool, SqlFirebirdOptions> {
     target: Database | Transaction,
     sql: string,
     params: SqlParams | undefined,
-    cleanup: { isStalled: boolean },
+    cleanup: { isStalled: boolean; isStale: boolean },
   ): AsyncGenerator<R> {
     const stream: Readable = target.queryStream(sql, this._paramsOf(params), {
       ...this._queryOptionsOf(params),
@@ -475,6 +502,7 @@ export class SqlFirebird extends SqlBase<ConnectionPool, SqlFirebirdOptions> {
       }
     } catch (e) {
       hasFailed = true;
+      cleanup.isStale = this._isStale(e);
       throw e;
     } finally {
       const closed = finished(stream, { cleanup: true });
@@ -581,8 +609,13 @@ export class SqlFirebird extends SqlBase<ConnectionPool, SqlFirebirdOptions> {
     };
   }
 
+  /** Whether the connection knows an outdated schema and is no use any more (`STALE_SCHEMA`). */
+  private _isStale(e: unknown): boolean {
+    return this.fieldOf(e, 'gdscode') === STALE_SCHEMA;
+  }
+
   /**
-   * Drops a connection instead of giving it back: its rollback failed, or it stalled. node-firebird
+   * Drops a connection instead of giving it back: its rollback failed, it stalled or it is stale. node-firebird
    * has no public way to discard a pooled connection, so its socket is destroyed and it is marked
    * unpooled; the pool forgets it at its detach and opens another one on demand.
    */

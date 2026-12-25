@@ -11,6 +11,7 @@ import {
   SqlSetup,
   SqlTimeoutError,
   SqlUnavailableError,
+  SQL_MAX_TIMER_MS,
   SQL_TIMEOUT_DEFAULTS,
   type SqlErrorClass,
   type SqlIsolation,
@@ -202,6 +203,9 @@ const USER_NUMS = { first: 20000, last: 20999 };
 /** The longest string oracledb binds as a `VARCHAR2`; a longer one goes as a `CLOB`. */
 const MAX_VARCHAR_BIND_BYTES = 32_767;
 
+/** How long a call may take to break off after its `callTimeout`. */
+const BREAK_GRACE_MS = 1000;
+
 /**
  * Codes of oracledb (`NJS-xxx`) for a statement that ran out of time or a connection that broke,
  * timed out or was refused. oracledb rewrites the codes of its thick client before they reach the
@@ -247,6 +251,8 @@ const KEY_COLUMNS = /violated on table (\S+) columns \(([^)]+)\)/;
  */
 export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
   private readonly _library: SqlOracleNative;
+  /** The connections whose call outlived its time; nothing more is asked of them. */
+  private readonly _stalled = new WeakSet<Connection>();
   private _timeoutMs: number | undefined;
 
   /** The setup of an Oracle database. */
@@ -415,7 +421,11 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
     try {
       result = await this._statement<R>(connection, sql, params, true);
     } catch (e) {
-      await connection.close().catch(() => undefined);
+      if (this._stalled.has(connection)) {
+        this._drop(connection);
+      } else {
+        await connection.close().catch(() => undefined);
+      }
       throw e;
     }
     await this._release(connection, 'run');
@@ -471,10 +481,14 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
               : undefined
             : `ISOLATION LEVEL ${ISOLATION[options.isolation]}`;
       if (mode !== undefined) {
-        await connection.execute(`SET TRANSACTION ${mode}`);
+        await this._within(connection, connection.execute(`SET TRANSACTION ${mode}`));
       }
     } catch (e) {
-      await connection.close().catch(() => undefined);
+      if (this._stalled.has(connection)) {
+        this._drop(connection);
+      } else {
+        await connection.close().catch(() => undefined);
+      }
       throw e;
     }
     return {
@@ -484,18 +498,28 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
       stream: (sql, params) => this._rows(connection, sql, params, { isStalled: false }),
       batch: async (sql, paramSets) =>
         (
-          await connection.executeMany(sql, paramSets as BindParameters[], {
-            autoCommit: false,
-          })
+          await this._within(
+            connection,
+            connection.executeMany(sql, paramSets as BindParameters[], { autoCommit: false }),
+          )
         ).rowsAffected ?? 0,
       commit: async () => {
-        await connection.commit();
+        await this._within(connection, connection.commit());
         await this._release(connection, 'commit');
       },
       rollback: async () => {
+        if (this._stalled.has(connection)) {
+          // The session still runs a call: Oracle rolls back when it ends and the session is gone.
+          this._drop(connection);
+          return;
+        }
         try {
-          await connection.rollback();
+          await this._within(connection, connection.rollback());
         } catch (e) {
+          if (this._stalled.has(connection)) {
+            this._drop(connection);
+            throw e;
+          }
           // A connection whose rollback failed is not given to another caller: the pool drops it.
           await connection.close({ drop: true }).catch(() => undefined);
           throw e;
@@ -588,6 +612,38 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
     }
   }
 
+  /**
+   * A call within the statement timeout and a second. oracledb asks the server to break the call at
+   * `callTimeout` and then waits for its answer, which a server that waits for a locked row gives
+   * only once it has the lock (measured on 23ai, thin mode): the caller would wait with it.
+   */
+  private async _within<T>(connection: Connection, work: Promise<T>): Promise<T> {
+    if (
+      this._timeoutMs === undefined ||
+      this._timeoutMs === 0 ||
+      (await this.settlesWithin(work, Math.min(this._timeoutMs + BREAK_GRACE_MS, SQL_MAX_TIMER_MS)))
+    ) {
+      return work;
+    }
+    work.catch(() => undefined);
+    this._stalled.add(connection);
+    throw new SqlTimeoutError({
+      connection: this.name,
+      driver: this.tech,
+      timeoutMs: this._timeoutMs,
+    });
+  }
+
+  /** Gives a stalled connection up; it leaves the pool once the server answers its call. */
+  private _drop(connection: Connection): void {
+    connection.close({ drop: true }).catch((e: unknown) => {
+      log.warn('A stalled Oracle connection could not be dropped', e, {
+        connection: this.name,
+        driver: this.tech,
+      });
+    });
+  }
+
   /** A connection of the pool, with the statement timeout. */
   private async _connectionOf(native: Pool): Promise<Connection> {
     const connection = await native.getConnection();
@@ -605,10 +661,13 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
     autoCommit: boolean,
   ): Promise<SqlResult<R>> {
     const oracledb = await oracleLibrary.load();
-    const result = await connection.execute<R>(sql, this._binds(oracledb, params), {
-      outFormat: oracledb.OUT_FORMAT_OBJECT,
-      autoCommit,
-    });
+    const result = await this._within(
+      connection,
+      connection.execute<R>(sql, this._binds(oracledb, params), {
+        outFormat: oracledb.OUT_FORMAT_OBJECT,
+        autoCommit,
+      }),
+    );
     if (result.rows !== undefined) {
       return { rows: result.rows, affected: 0 };
     }

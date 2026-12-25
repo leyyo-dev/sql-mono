@@ -137,7 +137,7 @@ export class SqlPoolConfig implements SqlPoolOptions {
   idleTimeoutMs: number | undefined;
   /** How long a caller waits for a free connection; `0` waits as long as it takes. */
   @Field('leyyo.core.Integer')
-  acquireTimeoutMs = 10000;
+  acquireTimeoutMs = 15000;
 }
 
 /** Creates a connection from where its settings come from, its name and `.native(...)`. */

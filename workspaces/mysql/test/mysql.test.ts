@@ -451,6 +451,7 @@ describe('statements past the timeout', () => {
   class FakeConnection {
     static nextThreadId = 100;
     readonly threadId = FakeConnection.nextThreadId++;
+    readonly statements: string[] = [];
     isReleased = false;
     isDestroyed = false;
     private _isBusy = false;
@@ -459,6 +460,10 @@ describe('statements past the timeout', () => {
       const sql = typeof options === 'string' ? options : options.sql;
       if (this._isBusy) {
         return new Promise(() => undefined);
+      }
+      this.statements.push(sql);
+      if (sql === 'DEADLOCK') {
+        return Promise.reject(Object.assign(new Error('Deadlock found'), { errno: 1213 }));
       }
       if (sql.startsWith('SELECT SLEEP')) {
         this._isBusy = true;
@@ -488,6 +493,9 @@ describe('statements past the timeout', () => {
     }
   }
 
+  /** What the driver does with each new connection of the pool. */
+  const onConnection: { listener?: (connection: unknown) => void } = {};
+
   /** A fake mysql2 pool that gives a new connection on every acquire. */
   const fakePool = (): { pool: unknown; connections: FakeConnection[] } => {
     const connections: FakeConnection[] = [];
@@ -503,6 +511,9 @@ describe('statements past the timeout', () => {
         return Promise.resolve(connection);
       },
       end: () => Promise.resolve(),
+      on: (_event: string, listener: (connection: unknown) => void) => {
+        onConnection.listener = listener;
+      },
     };
     return { pool, connections };
   };
@@ -513,6 +524,7 @@ describe('statements past the timeout', () => {
    */
   class FakeKiller extends EventEmitter {
     readonly statements: { readonly sql: string; readonly timeout?: number }[] = [];
+    readonly threadId = 5000;
     isDestroyed = false;
 
     constructor(
@@ -522,7 +534,23 @@ describe('statements past the timeout', () => {
       super();
     }
 
-    query(options: { readonly sql: string; readonly timeout?: number }): Promise<unknown> {
+    query(
+      options: { readonly sql: string; readonly timeout?: number },
+      values?: unknown,
+    ): Promise<unknown> {
+      if (options.sql.startsWith('SELECT p.ID')) {
+        const [id] = values as [number];
+        const { leyyo_pool: pool } = this.config['connectAttributes'] as { leyyo_pool: string };
+        const own = {
+          id: this.threadId,
+          asker: this.threadId,
+          user: 'x',
+          host: '10.0.0.1:50',
+          command: 'Query',
+          pool,
+        };
+        return Promise.try(() => [killing.rowsOf?.(own, id) ?? [own, { ...own, id }], []]);
+      }
       this.statements.push(options);
       return this._error === undefined ? Promise.resolve([[], []]) : Promise.reject(this._error);
     }
@@ -534,7 +562,11 @@ describe('statements past the timeout', () => {
 
   /** The connections `killQuery` opened, and the error their statement fails with. */
   const killers: FakeKiller[] = [];
-  const killing: { error?: Error } = {};
+  const killing: {
+    error?: Error;
+    /** The rows of the look at the threads: the asker's and the one with the id. */
+    rowsOf?: (own: Record<string, unknown>, id: number) => Record<string, unknown>[];
+  } = {};
 
   /** A connection over the fake pool; `killQuery` gets `FakeKiller`s. */
   const open = async (
@@ -566,6 +598,7 @@ describe('statements past the timeout', () => {
     sqls.$testReset();
     killers.length = 0;
     delete killing.error;
+    delete killing.rowsOf;
   });
 
   test('[sql-t205] a statement that timed out ends its connection; it never goes back to the pool', async () => {
@@ -591,6 +624,25 @@ describe('statements past the timeout', () => {
     assert.equal(stuck.isReleased, false);
   });
 
+  test('[sql-t503] a deadlock ends the transaction: what follows is refused with it, and nothing is committed', async () => {
+    const { db, connections } = await open();
+    await assert.rejects(
+      db.transaction(async (tx) => {
+        await tx.execute('INSERT 1');
+        await assert.rejects(tx.execute('DEADLOCK'), SqlDeadlockError);
+        await assert.rejects(tx.execute('INSERT 2'), SqlDeadlockError);
+      }),
+      SqlDeadlockError,
+    );
+    testMatch.same(connections[0]?.statements, [
+      'START TRANSACTION',
+      'INSERT 1',
+      'DEADLOCK',
+      'ROLLBACK',
+    ]);
+    assert.equal(connections[0]?.isReleased, true);
+  });
+
   test('[sql-t207] another error gives the connection back to the pool', async () => {
     const { db, connections } = await open();
     vi.spyOn(FakeConnection.prototype, 'query').mockRejectedValueOnce(
@@ -609,7 +661,7 @@ describe('statements past the timeout', () => {
     assert.equal(killers.length, 1);
     const [killer] = killers;
     testMatch.same(killer?.statements, [
-      { sql: `KILL QUERY ${String(stuck?.threadId)}`, timeout: 5000 },
+      { sql: `KILL CONNECTION ${String(stuck?.threadId)}`, timeout: 5000 },
     ]);
     testMatch.like(killer?.config, { host: 'localhost', database: 'x', connectTimeout: 5000 });
     assert.equal(killer?.isDestroyed, true);
@@ -625,7 +677,7 @@ describe('statements past the timeout', () => {
     );
     await testTool.settle(10);
     testMatch.same(killers[0]?.statements, [
-      { sql: `KILL QUERY ${String(connections[0]?.threadId)}`, timeout: 5000 },
+      { sql: `KILL CONNECTION ${String(connections[0]?.threadId)}`, timeout: 5000 },
     ]);
   });
 
@@ -653,6 +705,135 @@ describe('statements past the timeout', () => {
     assert.equal(warn.mock.calls.length, 0);
   });
 
+  test('[sql-t494] a thread that does not run that statement is left alone: the id is of another server', async () => {
+    const { db } = await open();
+    killing.rowsOf = (own) => [own];
+    await db.killQuery(7);
+    assert.equal(killers.length, 1);
+    testMatch.same(killers[0]?.statements, []);
+    assert.equal(killers[0]?.isDestroyed, true);
+  });
+
+  test('[sql-t498] on TiDB the kill goes out without a look: its list shows the threads of one server only', async () => {
+    const { db } = await open();
+    Object.defineProperty(db, 'tech', { value: 'tidb' });
+    killing.rowsOf = () => [];
+    await db.killQuery(7);
+    testMatch.same(killers[0]?.statements, [{ sql: 'KILL QUERY 7', timeout: 5000 }]);
+  });
+
+  test('[sql-t506] a kill that connects late asks for the time that passed too', async () => {
+    const { db } = await open();
+    for (const [seconds, isStopped] of [
+      [3, false],
+      [8, true],
+    ] as const) {
+      const start = performance.now();
+      const now = vi.spyOn(performance, 'now').mockReturnValueOnce(start);
+      now.mockReturnValue(start + 5000);
+      killing.rowsOf = (own, id) => [
+        { ...own, pool: null },
+        { ...own, id, pool: null, seconds },
+      ];
+      await db.killQuery(7, 3500);
+      now.mockRestore();
+      assert.equal(killers.at(-1)?.statements.length, isStopped ? 1 : 0, String(seconds));
+    }
+  });
+
+  test('[sql-t500] only a thread of this pool is stopped; without attributes, one that ran for as long', async () => {
+    const { db } = await open();
+    const cases: [string, boolean, (own: Record<string, unknown>, id: number) => object[]][] = [
+      ['ours', true, (own, id) => [own, { ...own, id }]],
+      ['ours, as texts', true, (own, id) => [own, { ...own, id: String(id) }]],
+      ['ours, idle', false, (own, id) => [own, { ...own, id, command: 'Sleep' }]],
+      ['of another pool', false, (own, id) => [own, { ...own, id, pool: 'other', seconds: 99 }]],
+      ['of no pool', false, (own, id) => [own, { ...own, id, pool: null, seconds: 99 }]],
+      [
+        'from another address, long enough',
+        true,
+        (own, id) => [own, { ...own, id, pool: null, host: '10.0.0.2:51', seconds: 3 }],
+      ],
+      [
+        'from another address, too short',
+        false,
+        (own, id) => [own, { ...own, id, pool: null, host: '10.0.0.2:51', seconds: 2 }],
+      ],
+      ['gone', false, (own) => [own]],
+      [
+        'behind a proxy',
+        false,
+        (own, id) => [
+          { ...own, id: 1, asker: 1 },
+          { ...own, id, asker: 1 },
+        ],
+      ],
+      [
+        'no attributes, long enough',
+        true,
+        (own, id) => [
+          { ...own, pool: null },
+          { ...own, id, pool: null, seconds: 3 },
+        ],
+      ],
+      [
+        'no attributes, too short',
+        false,
+        (own, id) => [
+          { ...own, pool: null },
+          { ...own, id, pool: null, seconds: 2 },
+        ],
+      ],
+      [
+        'no attributes, another user',
+        false,
+        (own, id) => [
+          { ...own, pool: null },
+          { ...own, id, pool: null, seconds: 9, user: 'y' },
+        ],
+      ],
+    ];
+    for (const [name, isStopped, rowsOf] of cases) {
+      killing.rowsOf = rowsOf as NonNullable<typeof killing.rowsOf>;
+      await db.killQuery(7, 3500);
+      assert.equal(killers.at(-1)?.statements.length, isStopped ? 1 : 0, name);
+    }
+    // A server that refuses the view of the attributes is asked without it.
+    for (const [errno, isStopped] of [
+      [1142, true],
+      [1064, false],
+    ] as const) {
+      let looks = 0;
+      killing.rowsOf = (own, id) => {
+        looks += 1;
+        if (looks === 1) {
+          throw Object.assign(new Error('refused'), { errno });
+        }
+        return [
+          { ...own, pool: null },
+          { ...own, id, pool: null, seconds: 3 },
+        ];
+      };
+      await db.killQuery(7, 3500);
+      assert.equal(killers.at(-1)?.statements.length, isStopped ? 1 : 0, String(errno));
+    }
+    // Two open connections had the id at once, on two servers: nobody knows whose it is.
+    delete killing.rowsOf;
+    const opened = (): EventEmitter => {
+      const stream = new EventEmitter();
+      onConnection.listener?.({ threadId: 7, stream });
+      return stream;
+    };
+    opened().emit('close');
+    const second = opened();
+    await db.killQuery(7, 3500);
+    assert.equal(killers.at(-1)?.statements.length, 1);
+    opened();
+    second.emit('close');
+    await db.killQuery(7, 3500);
+    assert.equal(killers.at(-1)?.statements.length, 0);
+  });
+
   test('[sql-t211] an id that is no thread, or a connection never opened, runs no kill', async () => {
     const { db } = await open();
     await db.killQuery(0);
@@ -662,16 +843,16 @@ describe('statements past the timeout', () => {
     assert.equal(killers.length, 0);
   });
 
-  test('[sql-t212] killTimeoutMs bounds the connect and the KILL QUERY; 0 sets no limit', async () => {
+  test('[sql-t212] killTimeoutMs bounds the connect and the KILL CONNECTION; 0 sets no limit', async () => {
     const { db } = await open({ killTimeoutMs: 1234 });
     await db.killQuery(7);
     testMatch.like(killers[0]?.config, { connectTimeout: 1234 });
-    testMatch.same(killers[0]?.statements, [{ sql: 'KILL QUERY 7', timeout: 1234 }]);
+    testMatch.same(killers[0]?.statements, [{ sql: 'KILL CONNECTION 7', timeout: 1234 }]);
     sqls.$testReset();
     const { db: unbounded } = await open({ killTimeoutMs: 0 });
     await unbounded.killQuery(8);
     testMatch.like(killers[1]?.config, { connectTimeout: 0 });
-    testMatch.same(killers[1]?.statements, [{ sql: 'KILL QUERY 8' }]);
+    testMatch.same(killers[1]?.statements, [{ sql: 'KILL CONNECTION 8' }]);
   });
 
   test('[sql-t213] the connection a kill opens listens to its errors, so a socket that breaks never ends the process', async () => {
@@ -731,4 +912,108 @@ describe('settings out of range', () => {
     });
     assert.throws(() => config.get(SqlMysqlConfig));
   });
+});
+
+// Read before a config load of the tests above takes the secrets out of the environment.
+const server = testTool.envOf('SQL_MYSQL');
+
+describe.skipIf(server['host'] === undefined)('killQuery on a server', () => {
+  afterEach(() => {
+    sqls.$testReset();
+  });
+
+  const sqlOf = async (name: string, statementTimeoutMs?: number): Promise<SqlMysql> => {
+    const db = SqlMysql.create(name)
+      .configure({
+        host: server['host'] ?? '',
+        user: server['user'] ?? '',
+        password: server['password'] ?? '',
+        database: server['database'] ?? '',
+        ...(server['port'] === undefined ? {} : { port: Number(server['port']) }),
+        ...(statementTimeoutMs === undefined ? {} : { statementTimeoutMs }),
+      })
+      .attach();
+    await db.connect();
+    return db;
+  };
+
+  test('[sql-t501] attributes and row options of the native options change nothing', async () => {
+    const db = SqlMysql.create('native')
+      .configure({
+        host: server['host'] ?? '',
+        user: server['user'] ?? '',
+        password: server['password'] ?? '',
+        database: server['database'] ?? '',
+        ...(server['port'] === undefined ? {} : { port: Number(server['port']) }),
+      })
+      .native({
+        nestTables: true,
+        typeCast: false,
+        connectAttributes: { leyyo_pool: 'mine', long: 'x'.repeat(600) },
+      })
+      .attach();
+    await db.connect();
+    const held = await db.native.getConnection();
+    const running = held.query('SELECT SLEEP(20) AS s').then(
+      () => 'ended',
+      () => 'ended',
+    );
+    await testTool.settle(300);
+    await db.killQuery(held.threadId, 60_000);
+    assert.equal(await running, 'ended');
+    held.destroy();
+    await db.close();
+  }, 15_000);
+  const open = (statementTimeoutMs?: number): Promise<SqlMysql> =>
+    sqlOf('kill', statementTimeoutMs);
+
+  test('[sql-t495] it stops a statement of its own pool, whatever its time, and none of another', async () => {
+    const db = await open();
+    const other = await sqlOf('other');
+    const held = await db.native.getConnection();
+    const running = held.query('SELECT SLEEP(20) AS s').then(
+      ([rows]) => (rows as { s: number }[])[0]?.s,
+      () => 1,
+    );
+    await testTool.settle(300);
+    await other.killQuery(held.threadId, 0);
+    const still = await Promise.race([running, testTool.settle(300).then(() => 'running')]);
+    assert.equal(still, 'running');
+    // However short it ran by the server's clock.
+    await db.killQuery(held.threadId, 60_000);
+    // Its connection is ended, or SLEEP answers 1.
+    assert.equal(await running, 1);
+    held.destroy();
+    await db.close();
+    await other.close();
+  }, 30_000);
+
+  test('[sql-t499] a stored procedure of many short steps is stopped too', async () => {
+    const name = `leyyo_kill_${String(process.pid)}`;
+    const setup = await open();
+    await setup.execute(
+      `CREATE PROCEDURE ${name}() BEGIN DECLARE i INT DEFAULT 0; WHILE i < 40 DO DO SLEEP(0.6); SET i = i + 1; END WHILE; END`,
+    );
+    sqls.$testReset();
+    const db = await open(2000);
+    try {
+      await assert.rejects(db.execute(`CALL ${name}()`), SqlTimeoutError);
+      const isRunning = async (): Promise<boolean> => {
+        const { rows } = await setup.execute(
+          "SELECT ID FROM information_schema.PROCESSLIST WHERE INFO LIKE 'DO SLEEP(0.6)%' OR INFO LIKE ?",
+          [`CALL ${name}%`],
+        );
+        return rows.length > 0;
+      };
+      const startedAt = Date.now();
+      while ((await isRunning()) && Date.now() - startedAt < 5000) {
+        await testTool.settle(50);
+      }
+      assert.equal(await isRunning(), false);
+    } finally {
+      await setup.execute(`DROP PROCEDURE IF EXISTS ${name}`);
+      await db.close();
+      await setup.close();
+    }
+  }, 30_000);
 });

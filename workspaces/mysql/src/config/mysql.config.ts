@@ -15,7 +15,7 @@ export const SQL_MYSQL_CONFIG = 'leyyo.sql.mysql.SqlMysqlConfig';
 
 /**
  * How long stopping a timed-out statement on the server may take by default
- * (`killTimeoutMs`): 5 s for the connect of its own connection and 5 s for its `KILL QUERY`.
+ * (`killTimeoutMs`): 5 s for the connect of its own connection and 5 s for its kill.
  */
 export const SQL_MYSQL_KILL_TIMEOUT_DEFAULT_MS = 5_000;
 
@@ -23,7 +23,7 @@ export const SQL_MYSQL_KILL_TIMEOUT_DEFAULT_MS = 5_000;
 export type SqlMysqlOptions = SqlServerOptions & {
   /**
    * How long stopping a timed-out statement on the server (`killQuery`) may take, for the connect
-   * of its own connection and for its `KILL QUERY` each; `SQL_MYSQL_KILL_TIMEOUT_DEFAULT_MS` (5 s)
+   * of its own connection and for its kill each; `SQL_MYSQL_KILL_TIMEOUT_DEFAULT_MS` (5 s)
    * when missing, `0` waits as long as they take.
    */
   readonly killTimeoutMs?: number | undefined;

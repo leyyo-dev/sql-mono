@@ -265,7 +265,7 @@ describe('timeouts', () => {
     config.$testReset();
   });
 
-  test('[sql-t177] the config gives generous defaults: connect and acquire 10 s, statements 5 min, an idle stream 60 s', () => {
+  test('[sql-t177] the config gives generous defaults: connect 10 s, acquire 15 s, statements 5 min, an idle stream 60 s', () => {
     config.load({
       sources: [
         testTool.source(

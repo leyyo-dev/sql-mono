@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import type { Duplex } from 'node:stream';
 import type { SqlBase } from '@leyyo/sql';
 import type { Knex } from 'knex';
 
@@ -17,7 +18,11 @@ interface KnexMysqlConnection {
 
 /** `killQuery` of a MySQL connection (`SqlMysql` and the drivers built on it). */
 interface MysqlKiller {
-  killQuery(threadId: number): Promise<void>;
+  killQuery(threadId: number, ranMs?: number): Promise<void>;
+  /** The deadlock that ended the open transaction on the connection. */
+  deadlockOf(connection: object): Error | undefined;
+  /** Tells the open transaction on the connection of an error. */
+  noteDeadlock(connection: object, error: unknown): void;
 }
 
 /** A connection of oracledb as knex holds it. */
@@ -88,6 +93,12 @@ function mysqlClientOf(database: SqlBase): typeof Knex.Client {
     }
 
     override async _query(connection: object, obj: KnexQueryObject): Promise<KnexQueryObject> {
+      // A deadlock rolled the transaction this knex joined back: a later statement would be
+      // committed on its own.
+      const deadlock = killer.deadlockOf?.(connection);
+      if (deadlock !== undefined) {
+        throw deadlock;
+      }
       if (statementMs > 0) {
         // `.options({ timeout })` of a query wins.
         obj.options = { timeout: statementMs, ...obj.options };
@@ -95,6 +106,7 @@ function mysqlClientOf(database: SqlBase): typeof Knex.Client {
       try {
         return await super._query(connection, obj);
       } catch (e) {
+        killer.noteDeadlock?.(connection, e);
         if (typeof e === 'object' && e !== null && 'code' in e && e.code === STATEMENT_TIMEOUT) {
           // mysql2 only rejects: the statement still runs and every later command of the
           // connection (the next query, a ROLLBACK) would wait behind it. Ended here, the later
@@ -105,11 +117,30 @@ function mysqlClientOf(database: SqlBase): typeof Knex.Client {
           held.__knex__disposed = e;
           held.destroy();
           if (threadId !== undefined && typeof killer.killQuery === 'function') {
-            void killer.killQuery(threadId);
+            const { timeout } = obj.options as { timeout?: number };
+            void killer.killQuery(threadId, timeout);
           }
         }
         throw e;
       }
+    }
+
+    override _stream(
+      connection: object,
+      obj: KnexQueryObject,
+      stream: object,
+      options: unknown,
+    ): Promise<void> {
+      const rows = stream as Duplex;
+      const deadlock = killer.deadlockOf?.(connection);
+      if (deadlock !== undefined) {
+        rows.destroy(deadlock);
+        return Promise.reject(deadlock);
+      }
+      rows.once('error', (e: unknown) => {
+        killer.noteDeadlock?.(connection, e);
+      });
+      return super._stream(connection, obj, stream, options);
     }
   }
   return SqlKnexMysqlClient as unknown as typeof Knex.Client;

@@ -1,11 +1,11 @@
-import { afterEach, describe, test } from 'vitest';
+import { afterEach, describe, onTestFinished, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { config, packageAssets } from '@leyyo/core';
+import { dirname, join } from 'node:path';
+import { config, Logger, packageAssets } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { sqls, type SqlBase } from '@leyyo/sql';
+import { sqls, SqlUnavailableError, type SqlBase } from '@leyyo/sql';
 import { migrations, sqlMigrate } from '@leyyo/sql-migrate';
 import { SqlMysql } from '@leyyo/sql-mysql';
 import { vitestKit } from '@leyyo/test/vitest';
@@ -88,5 +88,88 @@ describe.skipIf(env['host'] === undefined)('MySQL', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test('[sql-t480] a step that stops halfway keeps its mark, the next run warns, and a finished one leaves none', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'leyyo-migrate-'));
+    packageAssets.useAppDir(dir);
+    onTestFinished(() => {
+      rmSync(dir, { recursive: true, force: true });
+    });
+    config.load({ sources: [testTool.source({ DEPLOY_ENV: 'test' }, 'env')] });
+    const db = await connection('main');
+    await db.execute(`DROP TABLE IF EXISTS ${TABLE}`);
+    await db.execute('DROP TABLE IF EXISTS leyyo_migrations');
+    const warn = vi.fn();
+    const error = vi.fn();
+    const levels = Logger.prototype as unknown as Record<'warn' | 'error', unknown>;
+    vi.spyOn(levels, 'warn', 'get').mockReturnValue(warn);
+    vi.spyOn(levels, 'error', 'get').mockReturnValue(error);
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+    const has = (log: typeof warn, text: string): boolean =>
+      log.mock.calls.some((c) => String(c[0]).includes(text));
+    const file = join(dir, 'migrations/mysql/main/V001__create.sql');
+    mkdirSync(dirname(file), { recursive: true });
+    const kinds = async (): Promise<unknown[]> =>
+      (await db.execute('SELECT kind FROM leyyo_migrations')).rows.map((r) => r['kind']);
+    // The first statement fails: nothing is applied, so nothing is marked.
+    writeFileSync(file, `ALTER TABLE ${TABLE} ADD a int; ALTER TABLE ${TABLE} ADD b int;`);
+    await assert.rejects(sqlMigrate.migrate());
+    testMatch.same(await kinds(), []);
+    // The second one fails: the first stays.
+    writeFileSync(file, `CREATE TABLE ${TABLE} (a int); ALTER TABLE ${TABLE} ADD a int;`);
+    await assert.rejects(sqlMigrate.migrate());
+    testMatch.same(await kinds(), ['migration-open']);
+    assert.ok(has(error, 'stopped halfway'));
+    // The history of the check has no such row.
+    testMatch.same(
+      (await sqlMigrate.check()).map((c) => c.unknown),
+      [[]],
+    );
+    await db.execute(`DROP TABLE ${TABLE}`);
+    writeFileSync(file, `CREATE TABLE ${TABLE} (a int); ALTER TABLE ${TABLE} ADD b int;`);
+    await sqlMigrate.migrate();
+    assert.ok(has(warn, 'cut short before'));
+    testMatch.same(await kinds(), ['migration']);
+  });
+
+  test('[sql-t481] no step begins once the connection of the lock is gone', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'leyyo-migrate-'));
+    packageAssets.useAppDir(dir);
+    onTestFinished(() => {
+      rmSync(dir, { recursive: true, force: true });
+    });
+    config.load({ sources: [testTool.source({ DEPLOY_ENV: 'test' }, 'env')] });
+    const db = await connection('main');
+    await db.execute('DROP TABLE IF EXISTS leyyo_migrations');
+    const ran: number[] = [];
+    migrations.define({
+      connection: 'main',
+      version: 1,
+      name: 'cut',
+      up: async (d) => {
+        ran.push(1);
+        const { rows } = await d.execute(
+          "SELECT IS_USED_LOCK(CONCAT('leyyo_migrations.', DATABASE())) AS id",
+        );
+        await d.execute(`KILL ${String(Number(rows[0]?.['id']))}`);
+      },
+    });
+    migrations.define({
+      connection: 'main',
+      version: 2,
+      name: 'after',
+      up: () => {
+        ran.push(2);
+        return Promise.resolve();
+      },
+    });
+    await assert.rejects(sqlMigrate.migrate(), SqlUnavailableError);
+    testMatch.same(ran, [1]);
+    // The step that ran is recorded; the next run goes on from there.
+    await sqlMigrate.migrate();
+    testMatch.same(ran, [1, 2]);
   });
 });

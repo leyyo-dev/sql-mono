@@ -1,3 +1,5 @@
+import { errorMonitor, type EventEmitter } from 'node:events';
+import { Readable } from 'node:stream';
 import { promisify } from 'node:util';
 import {
   SqlLayerTypeRegistry,
@@ -123,7 +125,11 @@ const STATEMENT_TIMEOUT = 'PROTOCOL_SEQUENCE_TIMEOUT';
 
 /** `killQuery` of a MySQL connection (`SqlMysql` and the drivers built on it). */
 interface MysqlKiller {
-  killQuery(threadId: number): Promise<void>;
+  killQuery(threadId: number, ranMs?: number): Promise<void>;
+  /** The deadlock that ended the open transaction on the connection. */
+  deadlockOf(connection: object): Error | undefined;
+  /** Tells the open transaction on the connection of an error. */
+  noteDeadlock(connection: object, error: unknown): void;
 }
 
 /** A raw query of mysql2 as `MysqlPoolConnection` calls it, with the options form. */
@@ -180,17 +186,40 @@ class SqlKyselyMysqlConnection implements MysqlPoolConnection {
     parameters: unknown,
     callback?: (error: unknown, result: MysqlQueryResult) => void,
   ): ReturnType<MysqlPoolConnection['query']> {
-    if (callback === undefined || this._timeoutMs <= 0) {
-      return this._raw.query(sql, parameters, callback);
+    // A deadlock rolled the transaction this Kysely joined back: a later statement would be
+    // committed on its own.
+    const deadlock = this._killer.deadlockOf?.(this._raw);
+    if (callback === undefined) {
+      // Kysely streams the command.
+      if (deadlock !== undefined) {
+        const stream = (): Readable =>
+          new Readable({
+            read(): void {
+              this.destroy(deadlock);
+            },
+          });
+        return { stream };
+      }
+      const command = this._raw.query(sql, parameters);
+      (command as unknown as EventEmitter).once(errorMonitor, (error: unknown) => {
+        this._killer.noteDeadlock?.(this._raw, error);
+      });
+      return command;
+    }
+    if (deadlock !== undefined) {
+      callback(deadlock, undefined as unknown as MysqlQueryResult);
+      return undefined as unknown as ReturnType<MysqlPoolConnection['query']>;
     }
     const query = this._raw.query.bind(this._raw) as unknown as MysqlQuery;
-    return query({ sql, timeout: this._timeoutMs }, parameters, (error, result) => {
+    const options = this._timeoutMs > 0 ? { sql, timeout: this._timeoutMs } : { sql };
+    return query(options, parameters, (error, result) => {
+      this._killer.noteDeadlock?.(this._raw, error);
       if (typeof error === 'object' && error !== null && 'code' in error) {
         if (error.code === STATEMENT_TIMEOUT) {
           const threadId = this._raw.threadId;
           this._raw.destroy();
           if (typeof this._killer.killQuery === 'function') {
-            void this._killer.killQuery(threadId);
+            void this._killer.killQuery(threadId, this._timeoutMs);
           }
         }
       }

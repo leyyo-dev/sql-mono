@@ -129,7 +129,7 @@ production.
 **What Leyyo offers.** Generous default ceilings on every driver (`SQL_TIMEOUT_DEFAULTS`: connect
 10 s, a free connection 10 s, a statement 5 min, an idle stream 60 s), each configurable. Past its
 timeout a statement is stopped on the server too: PostgreSQL's `statement_timeout`, SQL Server's
-attention, Oracle's `callTimeout`, and on MySQL a `KILL QUERY` on a separate connection.
+attention, Oracle's `callTimeout`, and on MySQL a `KILL CONNECTION` on a separate connection.
 
 **What it brings.**
 

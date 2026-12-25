@@ -50,6 +50,24 @@ describe('hooks', () => {
     testMatch.same(sent[0]?.data, opened[0]);
   });
 
+  test('[sql-t490] a connection opened while the old one still closes has its own opened and closed', async () => {
+    let opened = 0;
+    let closed = 0;
+    sqls.hook({ opened: () => void (opened += 1), closed: () => void (closed += 1) });
+    const db = FakeDatabase.create('reports').configure(FILE).attach();
+    await db.connect();
+    const gate = Promise.withResolvers<undefined>();
+    db.shutGate = gate.promise;
+    const closing = db.close();
+    await db.connect();
+    gate.resolve(undefined);
+    await closing;
+    assert.equal(db.isConnected, true);
+    await db.close();
+    await testTool.settle();
+    testMatch.same([opened, closed], [2, 2]);
+  });
+
   test('[sql-t92] a config names its section; a driver without a config emits too', async () => {
     config.load({ sources: [testTool.source({ SQLT_FAKE_FILE: 'a.db' }, 'env')] });
     const opened: SourceOpened[] = [];

@@ -23,6 +23,7 @@ import {
 } from '@leyyo/sql';
 import type { Notification, Pool, PoolClient, PoolConfig } from 'pg';
 import { SqlPostgresConfig, type SqlPostgresOptions } from './config/postgres.config.ts';
+import { sessionLimits } from './session-limits.ts';
 
 /** The parameters of a pg connection string that set TLS, read by pg over the `ssl` option. */
 const STRING_TLS_KEYS: readonly string[] = [
@@ -78,6 +79,14 @@ const CODE_CLASSES: Readonly<Record<string, SqlErrorClass>> = {
   '42': SqlQueryError,
 };
 
+/** When TCP keepalive first asks an idle peer (10 s); the system's own default is 2 hours. */
+const KEEP_ALIVE_DELAY_MS = 10_000;
+/** How long past `statement_timeout` the client waits for the server to end the statement itself. */
+const SILENT_SERVER_MS = 10_000;
+/** The longest time a Node.js timer takes. */
+const LONGEST_TIMER_MS = 2_147_483_647;
+/** pg's error for a statement past its `query_timeout`. */
+const SILENT_MESSAGE = 'Query read timeout';
 /** The message of pg-pool when no client of the pool got free in time. */
 const POOL_TIMEOUT_MESSAGE = /timeout exceeded when trying to connect/i;
 
@@ -138,6 +147,8 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
   /** The stops of the listeners that hold a client, ended before the pool (`shut`). */
   private readonly _listeners = new Set<() => Promise<void>>();
   private _acquireTimeoutMs: number = SQL_TIMEOUT_DEFAULTS.acquireMs;
+  /** The driver's own wait for a silent server; `undefined` when it has none, or `.native` set it. */
+  private _silentAfterMs: number | undefined = SQL_TIMEOUT_DEFAULTS.statementMs + SILENT_SERVER_MS;
 
   /** The setup of a PostgreSQL database. */
   static create(name?: string): SqlPostgresSetup {
@@ -203,22 +214,39 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
       client = undefined;
       pending?.release(true);
     };
-    signal?.addEventListener('abort', discard, { once: true });
-    try {
-      client = await pool.connect();
-      signal?.throwIfAborted();
-      await client.query('SELECT 1');
-      signal?.throwIfAborted();
-      client.release();
-    } catch (e) {
+    const canceled = Promise.withResolvers<never>();
+    const onAbort = (): void => {
+      canceled.reject(
+        new SqlUnavailableError({ connection: this.name, driver: this.tech, op: 'connect' }),
+      );
       discard();
-      await pool.end().catch(() => undefined);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    try {
+      // A client that comes after the abort is destroyed by the probe itself.
+      const probe = (async () => {
+        client = await pool.connect();
+        signal?.throwIfAborted();
+        await client.query('SELECT 1');
+        signal?.throwIfAborted();
+        client.release();
+        client = undefined;
+      })().catch((e: unknown) => {
+        discard();
+        throw e;
+      });
+      await Promise.race([probe, canceled.promise]);
+    } catch (e) {
+      const ending = pool.end().catch(() => undefined);
+      if (signal?.aborted !== true) {
+        await ending;
+      }
       if (signal?.aborted) {
         throw new SqlUnavailableError({ connection: this.name, driver: this.tech, op: 'connect' });
       }
       throw e;
     } finally {
-      signal?.removeEventListener('abort', discard);
+      signal?.removeEventListener('abort', onAbort);
     }
     return pool;
   }
@@ -379,9 +407,25 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
    * @throws {SqlTimeoutError} when no client got free in time.
    */
   private _clientOf(native: Pool): Promise<PoolClient> {
-    return this.acquireWithin(native.connect(), this._acquireTimeoutMs, (client) => {
+    const connecting = native.connect().catch((e: unknown) => {
+      if (e instanceof Error && POOL_TIMEOUT_MESSAGE.test(e.message)) {
+        // pg's own end of the wait: no statement was sent, so the error speaks of the pool.
+        throw new SqlTimeoutError(`SQL database ${this.name} had no free connection in time`, {
+          connection: this.name,
+          driver: this.tech,
+          op: 'acquire',
+        });
+      }
+      throw e;
+    });
+    return this.acquireWithin(connecting, this._acquireTimeoutMs, (client) => {
       client.release();
     });
+  }
+
+  /** Whether the server did not answer a statement in time (`query_timeout`): its client is lost. */
+  private _isSilent(e: unknown): boolean {
+    return e instanceof Error && e.message === SILENT_MESSAGE;
   }
 
   protected override async begin(
@@ -395,26 +439,53 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
       client.release(e instanceof Error ? e : true);
       throw e;
     }
+    sessionLimits.beginTransaction(client);
     let isReleased = false;
+    let isCommitted = false;
     const release = (e?: unknown): void => {
       if (!isReleased) {
         isReleased = true;
+        sessionLimits.endTransaction(client, isCommitted);
         client.release(e === undefined ? undefined : e instanceof Error ? e : true);
       }
     };
     return {
       native: client,
-      run: (sql, params) => this._query(client, sql, params),
-      stream: (sql, params) => this._cursor(client, sql, params),
+      run: async (sql, params) => {
+        try {
+          return await this._query(client, sql, params);
+        } catch (e) {
+          if (this._isSilent(e)) {
+            // A ROLLBACK would wait behind the statement: the client goes with its socket, and the
+            // server rolls back when it finds the connection gone.
+            release(e);
+          }
+          throw e;
+        }
+      },
+      stream: (sql, params) => this._cursor(client, sql, params, release),
       commit: async () => {
-        const answer = await client.query('COMMIT');
+        // Deferred constraints are checked here: it may take as long as the session allows.
+        const limit = this._raisedLimitOf(sessionLimits.of(client));
+        const answer = await (
+          limit === undefined ? client.query('COMMIT') : client.query({ text: 'COMMIT', ...limit })
+        ).catch((e: unknown) => {
+          if (this._isSilent(e)) {
+            release(e);
+          }
+          throw e;
+        });
         if (answer.command === 'ROLLBACK') {
           // An aborted transaction (a statement of it failed) answers COMMIT with ROLLBACK.
           throw this._rolledBack();
         }
+        isCommitted = true;
         release();
       },
       rollback: async () => {
+        if (isReleased) {
+          return;
+        }
         try {
           await client.query('ROLLBACK');
           release();
@@ -440,16 +511,20 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
     this._assertPositional(params);
     const client = await this._clientOf(native);
     let isEnded = false;
+    let isCommitted = false;
     try {
       await client.query('BEGIN');
+      sessionLimits.beginTransaction(client);
       // COMMIT closes the cursor; a broken-off stream's ROLLBACK does.
-      yield* this._cursor<R>(client, sql, params, false);
+      yield* this._cursor<R>(client, sql, params);
       const answer = await client.query('COMMIT');
       isEnded = true;
       if (answer.command === 'ROLLBACK') {
         throw this._rolledBack();
       }
+      isCommitted = true;
     } finally {
+      sessionLimits.endTransaction(client, isCommitted);
       if (isEnded) {
         client.release();
       } else {
@@ -489,28 +564,44 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
   }
 
   /**
-   * The rows of a statement through a cursor of the transaction the client is in.
+   * The rows of a statement through a cursor of the transaction the client is in. With `release`
+   * the transaction goes on after it: the cursor is closed, and a client whose server stopped
+   * answering is let go, as `run` does; a CLOSE or ROLLBACK would wait behind the lost statement.
    * @yields {R} Each row.
    */
   private async *_cursor<R>(
     client: PoolClient,
     sql: string,
     params?: SqlParams,
-    closeOnExit = true,
+    release?: (e: unknown) => void,
   ): AsyncGenerator<R> {
     const name = `leyyo_cursor_${String(++this._cursors)}`;
-    await this._query(client, `DECLARE ${name} NO SCROLL CURSOR FOR ${sql}`, params);
+    const server = { isSilent: false };
+    const watched = async <T>(work: Promise<T>): Promise<T> => {
+      try {
+        return await work;
+      } catch (e) {
+        if (this._isSilent(e)) {
+          server.isSilent = true;
+          release?.(e);
+        }
+        throw e;
+      }
+    };
+    await watched(this._query(client, `DECLARE ${name} NO SCROLL CURSOR FOR ${sql}`, params));
     try {
       for (;;) {
-        const { rows } = await client.query(`FETCH ${String(CURSOR_ROWS)} FROM ${name}`);
+        const { rows } = await watched(
+          this._query(client, `FETCH ${String(CURSOR_ROWS)} FROM ${name}`),
+        );
         yield* rows as R[];
         if (rows.length < CURSOR_ROWS) {
           return;
         }
       }
     } finally {
-      if (closeOnExit) {
-        await client.query(`CLOSE ${name}`).catch(() => undefined);
+      if (release !== undefined && !server.isSilent) {
+        await watched(client.query(`CLOSE ${name}`)).catch(() => undefined);
       }
     }
   }
@@ -535,11 +626,40 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
     params?: SqlParams,
   ): Promise<SqlResult<R>> {
     this._assertPositional(params);
-    const result = await (params === undefined
-      ? target.query(sql)
-      : target.query(sql, [...params]));
+    // The pool gives any of its clients: a setting is known only for a client that is held.
+    const held = 'release' in target ? target : undefined;
+    const limit =
+      held === undefined
+        ? undefined
+        : this._raisedLimitOf(sessionLimits.isLiftedIn(sql) ? Infinity : sessionLimits.of(held));
+    const result = await (limit !== undefined
+      ? target.query({
+          text: sql,
+          ...(params === undefined ? {} : { values: [...params] }),
+          ...limit,
+        })
+      : params === undefined
+        ? target.query(sql)
+        : target.query(sql, [...params]));
+    if (held !== undefined) {
+      sessionLimits.note(held, sql);
+    }
     const isRead = result.command === 'SELECT';
     return { rows: result.rows as R[], affected: isRead ? 0 : (result.rowCount ?? 0) };
+  }
+
+  /**
+   * The wait for a silent server (`query_timeout`) of a client whose session set a longer
+   * `statement_timeout` than the connection has; `undefined` when the connection's own fits.
+   */
+  private _raisedLimitOf(
+    limit: number | undefined,
+  ): { readonly query_timeout: number } | undefined {
+    if (limit === undefined || this._silentAfterMs === undefined) {
+      return undefined;
+    }
+    const waitMs = Math.min(limit + SILENT_SERVER_MS, LONGEST_TIMER_MS);
+    return waitMs <= this._silentAfterMs ? undefined : { query_timeout: waitMs };
   }
 
   private _assertPositional(
@@ -567,8 +687,8 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
     if (this.isNetworkCode(code)) {
       return SqlUnavailableError;
     }
-    if (e instanceof Error && POOL_TIMEOUT_MESSAGE.test(e.message)) {
-      // the pool is busy, not the server down
+    if (e instanceof Error && (POOL_TIMEOUT_MESSAGE.test(e.message) || this._isSilent(e))) {
+      // the pool is busy, not the server down; or the server did not answer a statement
       return SqlTimeoutError;
     }
     if (e instanceof Error && CONNECTION_MESSAGES.some((i) => i.test(e.message))) {
@@ -773,9 +893,18 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
     // The defaults go under `.native(...)`, which may set them itself.
     const defaults: PoolConfig = {
       keepAlive: true,
+      keepAliveInitialDelayMillis: KEEP_ALIVE_DELAY_MS,
       connectionTimeoutMillis: SQL_TIMEOUT_DEFAULTS.connectMs,
       statement_timeout: SQL_TIMEOUT_DEFAULTS.statementMs,
     };
-    return { ...defaults, ...own, ...leyyo };
+    const all: PoolConfig = { ...defaults, ...own, ...leyyo };
+    // The server ends a statement at `statement_timeout`; one that fell silent (a frozen host, a
+    // network that drops packets) ends nothing, and the client would wait and stay taken.
+    const limit = Number(all.statement_timeout);
+    this._silentAfterMs =
+      limit > 0 && own.query_timeout === undefined
+        ? Math.min(limit + SILENT_SERVER_MS, LONGEST_TIMER_MS)
+        : undefined;
+    return this._silentAfterMs === undefined ? all : { ...all, query_timeout: this._silentAfterMs };
   }
 }

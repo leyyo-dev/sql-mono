@@ -1,4 +1,4 @@
-import { DeveloperError } from '@leyyo/core';
+import { DeveloperError, logger } from '@leyyo/core';
 import {
   SqlDeadlockError,
   SqlTimeoutError,
@@ -17,6 +17,8 @@ import {
   type MigrateTarget,
 } from '@leyyo/migrate';
 import { retryTool } from '@leyyo/util-retry';
+
+const log = logger.named('leyyo.sql.SqlMigrateTarget');
 
 /** The history table on every connection. */
 const TABLE = 'leyyo_migrations';
@@ -48,8 +50,15 @@ interface SqlMigrateDialect {
   readonly unlock?: string;
   /** Whether the lock is taken before the history is created (else after). */
   readonly isLockFirst: boolean;
-  /** Whether the history is written through the transaction that holds the lock. */
-  readonly isHistoryLocked: boolean;
+  /** Creates the table of the lock when it is missing, for a database that can only lock a table. */
+  readonly lockTable?: { readonly create: string; readonly count: string };
+  /**
+   * The lock an earlier version of this package held, taken and given back once the lock is held: a
+   * pod of that version that still runs is waited for, and its rows are read then.
+   */
+  readonly previousLock?: string;
+  /** A statement that shows the connection of the lock is alive (`SELECT 1` when left out). */
+  readonly probe?: string;
   /** The savepoint statements of a step in a transactional database. */
   readonly savepoint?: {
     readonly save: string;
@@ -71,6 +80,10 @@ interface SqlMigrateDialect {
   readonly isLockStore?: boolean;
 }
 
+/** The end of the kind of a history row that says a step began and is not recorded yet. */
+const OPEN = '-open';
+const HALF_FIX =
+  'Undo by hand the statements that were applied, then run the migrations again. Keep one schema statement per step on this database.';
 /** The tries again of the history's create after it conflicted with a schema change at the same time. */
 const CREATE_RETRIES = 4;
 const COLUMNS = 'kind, version, name, checksum, applied_at, duration_ms';
@@ -95,7 +108,6 @@ const DIALECTS: Readonly<Record<string, SqlMigrateDialect>> = {
     // A lock of the transaction, given back when it ends.
     lock: `SELECT pg_advisory_xact_lock(hashtext('${TABLE}'))`,
     isLockFirst: true,
-    isHistoryLocked: false,
     savepoint: SAVEPOINT,
     insert: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6)`,
   },
@@ -107,7 +119,6 @@ const DIALECTS: Readonly<Record<string, SqlMigrateDialect>> = {
     // takes the file's write lock and waits for it (`busyTimeoutMs`). So the history is read and
     // created under the lock; a statement that took it later, after a read, would never wait.
     isLockFirst: true,
-    isHistoryLocked: false,
     savepoint: SAVEPOINT,
     insert: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)`,
     timeOf: (date) => date.toISOString(),
@@ -119,7 +130,6 @@ const DIALECTS: Readonly<Record<string, SqlMigrateDialect>> = {
     lock: `DECLARE @result int; EXEC @result = sp_getapplock @Resource = N'${TABLE}', @LockMode = N'Exclusive', @LockOwner = N'Transaction', @LockTimeout = -1; SELECT @result AS result`,
     isLocked: (row) => resultOf('result')(row) >= 0,
     isLockFirst: true,
-    isHistoryLocked: false,
     savepoint: { save: 'SAVE TRANSACTION leyyo_step', rollback: 'ROLLBACK TRANSACTION leyyo_step' },
     insert: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES (@p0, @p1, @p2, @p3, @p4, @p5)`,
   },
@@ -132,7 +142,6 @@ const DIALECTS: Readonly<Record<string, SqlMigrateDialect>> = {
     isLocked: (row) => resultOf('result')(row) === 1,
     unlock: `SELECT RELEASE_LOCK(CONCAT('${TABLE}.', DATABASE()))`,
     isLockFirst: true,
-    isHistoryLocked: false,
     insert: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)`,
   },
   cockroachdb: {
@@ -145,7 +154,6 @@ const DIALECTS: Readonly<Record<string, SqlMigrateDialect>> = {
     // advisory locks are of the cluster, not of a database.
     lock: `SELECT pg_advisory_xact_lock(fnv64a(current_database() || '.${TABLE}')::INT8)`,
     isLockFirst: true,
-    isHistoryLocked: false,
     insert: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6)`,
   },
   yugabytedb: {
@@ -155,7 +163,6 @@ const DIALECTS: Readonly<Record<string, SqlMigrateDialect>> = {
     historyFound: `SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = '${TABLE}'`,
     lock: `SELECT pg_advisory_xact_lock(hashtext('${TABLE}'))`,
     isLockFirst: true,
-    isHistoryLocked: false,
     insert: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6)`,
   },
   tidb: {
@@ -167,7 +174,6 @@ const DIALECTS: Readonly<Record<string, SqlMigrateDialect>> = {
     isLocked: (row) => resultOf('result')(row) === 1,
     unlock: `SELECT RELEASE_LOCK(CONCAT('${TABLE}.', DATABASE()))`,
     isLockFirst: true,
-    isHistoryLocked: false,
     insert: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)`,
   },
   spanner: {
@@ -175,7 +181,6 @@ const DIALECTS: Readonly<Record<string, SqlMigrateDialect>> = {
     history: `CREATE TABLE IF NOT EXISTS ${TABLE} (kind STRING(16) NOT NULL, version INT64 NOT NULL, name STRING(255) NOT NULL, checksum STRING(64), applied_at TIMESTAMP NOT NULL, duration_ms INT64 NOT NULL) PRIMARY KEY (kind, version)`,
     historyCount: `SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = '' AND table_name = '${TABLE}'`,
     isLockFirst: false,
-    isHistoryLocked: false,
     insert: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES (@kind, @version, @name, @checksum, @appliedAt, @durationMs)`,
     bind: ([kind, version, name, checksum, appliedAt, durationMs]) => ({
       kind,
@@ -191,11 +196,17 @@ const DIALECTS: Readonly<Record<string, SqlMigrateDialect>> = {
     isTransactional: false,
     history: `CREATE TABLE ${TABLE} (kind varchar2(16) NOT NULL, version number(19) NOT NULL, name varchar2(255) NOT NULL, checksum char(64), applied_at timestamp with time zone NOT NULL, duration_ms number(10) NOT NULL, CONSTRAINT pk_${TABLE} PRIMARY KEY (kind, version))`,
     historyCount: `SELECT COUNT(*) AS n FROM user_tables WHERE table_name = UPPER('${TABLE}')`,
-    // The lock is on the history itself, so the history exists first, and it is written
-    // through the transaction that holds the lock (EXCLUSIVE mode keeps others from writing).
-    lock: `LOCK TABLE ${TABLE} IN EXCLUSIVE MODE`,
+    // A table of its own: a step's DDL commits by itself, so its history row must be committed with
+    // it, from another connection than the one that holds the lock. The lock on the history would
+    // allow only its holder to write it, and a process that died took the rows of its steps along.
+    lockTable: {
+      create: `CREATE TABLE ${TABLE}_lock (id number(1))`,
+      count: `SELECT COUNT(*) AS n FROM user_tables WHERE table_name = UPPER('${TABLE}_lock')`,
+    },
+    lock: `LOCK TABLE ${TABLE}_lock IN EXCLUSIVE MODE`,
+    previousLock: `LOCK TABLE ${TABLE} IN EXCLUSIVE MODE`,
+    probe: 'SELECT 1 FROM dual',
     isLockFirst: false,
-    isHistoryLocked: true,
     insert: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES (:1, :2, :3, :4, :5, :6)`,
   },
   firebird: {
@@ -211,11 +222,19 @@ const DIALECTS: Readonly<Record<string, SqlMigrateDialect>> = {
     // only, so the steps never see it.
     lock: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES ('lock', 0, 'lock', NULL, CURRENT_TIMESTAMP, 0)`,
     unlock: `DELETE FROM ${TABLE} WHERE kind = 'lock' AND version = 0`,
+    probe: 'SELECT 1 FROM RDB$DATABASE',
     isLockFirst: false,
-    isHistoryLocked: false,
     insert: `INSERT INTO ${TABLE} (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)`,
   },
 };
+
+/** The mark of a step that began (`_begin`). */
+interface OpenStep {
+  readonly kind: string;
+  readonly version: number;
+  /** Whether an earlier run left it. */
+  readonly isAgain: boolean;
+}
 
 /** A transaction held open by code outside it, until `end`. */
 interface HeldTransaction {
@@ -332,12 +351,32 @@ export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
     if (!dialect.isLockFirst) {
       await this._ensureHistory();
     }
-    const held = await this._hold();
+    if (dialect.lockTable !== undefined) {
+      await this._ensureTable(dialect.lockTable.create, dialect.lockTable.count);
+    }
+    // No step ran yet, so a conflict with the other run's changes to the tables is tried again.
+    const held = await retryTool.run(() => this._hold(), {
+      times: CREATE_RETRIES,
+      isRetryable: (e) => e instanceof SqlDeadlockError,
+    });
     try {
       if (dialect.isLockFirst) {
         await this._ensureHistory();
       }
-      return await work(this._session(dialect.isHistoryLocked ? held.tx : db));
+      const { previousLock } = dialect;
+      if (previousLock !== undefined) {
+        await db.transaction((tx) => tx.execute(previousLock));
+      }
+      const session = this._session(db);
+      return await work({
+        applied: () => session.applied(),
+        apply: async (step) => {
+          // The connection of the lock is idle while a step runs and may be cut meanwhile; another
+          // process holds the lock then, so no step begins without it.
+          await held.tx.execute(dialect.probe ?? 'SELECT 1');
+          return session.apply(step);
+        },
+      });
     } finally {
       await held.end(dialect.unlock);
     }
@@ -463,7 +502,8 @@ export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
         }
         try {
           const started = performance.now();
-          await this._run(step);
+          const mark = await this._begin(step);
+          await this._run(step, mark);
           const durationMs = Math.round(performance.now() - started);
           const appliedAt = new Date();
           const values = [
@@ -478,6 +518,9 @@ export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
             dialect.insert,
             dialect.bind === undefined ? values : dialect.bind(values),
           );
+          if (mark !== undefined) {
+            await db.execute(this._unmark(mark));
+          }
           if (savepoint?.release !== undefined) {
             await db.execute(savepoint.release);
           }
@@ -497,26 +540,102 @@ export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
   /** The rows of the history, read on `executor`. */
   private async _read(executor: SqlExecutor): Promise<readonly MigrateHistoryRow[]> {
     const { rows } = await executor.execute(`SELECT kind, version, name, checksum FROM ${TABLE}`);
-    return rows.map((r) => {
-      const row = lowered(r);
-      const checksum = row['checksum'];
-      return {
-        kind: String(row['kind']) as MigrateKind,
-        version: Number(row['version']),
-        name: String(row['name']),
-        checksum: typeof checksum === 'string' ? checksum.trim() : null,
-      };
-    });
+    return rows
+      .filter((r) => !String(lowered(r)['kind']).trim().endsWith(OPEN))
+      .map((r) => {
+        const row = lowered(r);
+        const checksum = row['checksum'];
+        return {
+          kind: String(row['kind']) as MigrateKind,
+          version: Number(row['version']),
+          name: String(row['name']),
+          checksum: typeof checksum === 'string' ? checksum.trim() : null,
+        };
+      });
   }
 
-  /** Runs the statements of a SQL step one by one, or the work of a step in code. */
-  private async _run(step: MigrateStep<SqlBase>): Promise<void> {
+  /**
+   * Marks a step of several statements as begun, on a database that commits each of them on its own:
+   * a row of the history of the kind `<kind>-open`, deleted once the step is recorded. A mark that is
+   * there already is of a run that was cut short, and says why the step may fail now.
+   */
+  private async _begin(step: MigrateStep<SqlBase>): Promise<OpenStep | undefined> {
+    const dialect = this._dialect;
+    const statements = step.text === undefined ? [] : sqlSplitter.split(step.text, this.tech);
+    if (dialect.isTransactional || step.run !== undefined || statements.length < 2) {
+      return undefined;
+    }
+    const kind = `${step.kind}${OPEN}`;
+    const { version } = step;
+    const { rows } = await this._db.execute(
+      `SELECT version FROM ${TABLE} WHERE kind = '${kind}' AND version = ${String(version)}`,
+    );
+    const isAgain = rows.length > 0;
+    if (isAgain) {
+      log.warn('a step of several statements was cut short before; it runs again from its start', {
+        connection: this.name,
+        driver: this.tech,
+        kind: step.kind,
+        version,
+        name: step.name,
+        hint: 'This database commits each schema statement on its own, so the first statements of the step may be applied already and fail now as existing.',
+        fix: HALF_FIX,
+      });
+    } else {
+      const at = new Date();
+      const values = [
+        kind,
+        version,
+        step.name,
+        step.checksum ?? null,
+        dialect.timeOf === undefined ? at : dialect.timeOf(at),
+        0,
+      ];
+      await this._db.execute(
+        dialect.insert,
+        dialect.bind === undefined ? values : dialect.bind(values),
+      );
+    }
+    return { kind, version, isAgain };
+  }
+
+  /** The statement that deletes the mark of a step; its kind and version are the code's own. */
+  private _unmark(mark: OpenStep): string {
+    return `DELETE FROM ${TABLE} WHERE kind = '${mark.kind}' AND version = ${String(mark.version)}`;
+  }
+
+  /**
+   * Runs the statements of a SQL step one by one, or the work of a step in code. A failure says
+   * which statement it was and, on a database without transactional DDL, that those before it stay.
+   */
+  private async _run(step: MigrateStep<SqlBase>, mark: OpenStep | undefined): Promise<void> {
     if (step.run !== undefined) {
       await step.run(this._db);
       return;
     }
-    for (const statement of sqlSplitter.split(step.text ?? '', this.tech)) {
-      await this._db.execute(statement);
+    const statements = sqlSplitter.split(step.text ?? '', this.tech);
+    for (const [index, statement] of statements.entries()) {
+      try {
+        await this._db.execute(statement);
+      } catch (e) {
+        if (mark !== undefined && index === 0 && !mark.isAgain) {
+          // Nothing of the step is applied: it is as if it never began.
+          await this._db.execute(this._unmark(mark)).catch(() => undefined);
+        } else if (mark !== undefined) {
+          log.error('a step stopped halfway; its statements before the failed one stay applied', {
+            connection: this.name,
+            driver: this.tech,
+            kind: step.kind,
+            version: mark.version,
+            name: step.name,
+            statement: index + 1,
+            statements: statements.length,
+            hint: 'This database commits each schema statement on its own, so the next run starts the step again and its first statement fails as existing.',
+            fix: HALF_FIX,
+          });
+        }
+        throw e;
+      }
     }
   }
 }

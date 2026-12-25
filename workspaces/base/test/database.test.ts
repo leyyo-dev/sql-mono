@@ -691,6 +691,90 @@ describe('transactions, streams and batches', () => {
     testMatch.same(rows, [{ id: 1 }, { id: 2 }]);
   });
 
+  test('[sql-t511] rootTransaction is the outermost transaction in every savepoint of it, and ends with it', async () => {
+    const db = FakeDatabase.create().configure(FILE).attach();
+    await db.connect();
+    assert.equal(db.rootTransaction(), undefined);
+    await db.transaction(async (tx) => {
+      assert.equal(db.rootTransaction(), tx);
+      const ended = await db.savepoint(async (outer) => {
+        assert.equal(db.rootTransaction(), tx);
+        await db.savepoint((inner) => {
+          assert.notEqual(inner, outer);
+          assert.equal(db.rootTransaction(), tx);
+          assert.equal(db.rootTransaction(inner), tx);
+          return Promise.resolve();
+        });
+        return outer;
+      });
+      assert.equal(db.rootTransaction(ended), undefined);
+      await db.outsideTransaction(async () => {
+        assert.equal(db.rootTransaction(), undefined);
+        await db.transaction((other) => {
+          assert.equal(db.rootTransaction(), other);
+          return Promise.resolve();
+        });
+      });
+    });
+    assert.equal(db.rootTransaction(), undefined);
+  });
+
+  test('[sql-t502] outsideTransaction runs its statements outside the open one, and a transaction inside is a new one', async () => {
+    const db = FakeDatabase.create().configure(FILE).attach();
+    await db.connect();
+    const own = new TypeError('a bug of the work');
+    const thrown = await testTool.rejectionOf(
+      db.transaction(async (tx) => {
+        assert.equal(db.activeTransaction(), tx);
+        const answer = await db.outsideTransaction(async () => {
+          assert.equal(db.activeTransaction(), undefined);
+          await db.execute('KEPT');
+          await db.transaction(async (inner) => {
+            assert.notEqual(inner, tx);
+            await inner.execute('KEPT TOO');
+          });
+          return 'done';
+        });
+        assert.equal(answer, 'done');
+        assert.equal(db.activeTransaction(), tx);
+        throw own;
+      }),
+    );
+    assert.equal(thrown, own);
+    testMatch.same(
+      db.native.calls.map((c) => c.sql),
+      ['BEGIN {}', 'KEPT', 'BEGIN {}', 'KEPT TOO', 'COMMIT', 'ROLLBACK'],
+    );
+    assert.equal(await db.outsideTransaction(() => Promise.resolve(1)), 1);
+  });
+
+  test('[sql-t509] a deadlock that took the savepoint with it is what the caller hears, and retries repeats', async () => {
+    const db = FakeDatabase.create().configure(FILE).attach();
+    await db.connect();
+    let runs = 0;
+    const work = (): Promise<string> =>
+      db.transaction(
+        async () => {
+          runs += 1;
+          return db.savepoint(async (tx) => {
+            if (runs === 1) {
+              db.native.next = fakeLibraryError('deadlock', 'victim');
+              try {
+                return String((await tx.execute('UPDATE 1')).rows.length);
+              } finally {
+                // The server ended the transaction: there is no savepoint to go back to.
+                db.native.next = fakeLibraryError('other', 'no transaction');
+              }
+            }
+            return 'done';
+          });
+        },
+        { retries: 1 },
+      );
+    assert.equal(await work(), 'done');
+    assert.equal(runs, 2);
+  });
+
   test('[sql-t74] an error of the own code of the work is thrown as it is, never mapped', async () => {
     const db = FakeDatabase.create().configure(FILE).attach();
     await db.connect();
@@ -813,6 +897,21 @@ describe('connect in flight', () => {
     assert.equal(db.clients.length, 1);
     assert.equal(db.clients[0]?.isClosed, true);
     assert.equal(db.isConnected, false);
+  });
+
+  test('[sql-t489] an open aborted without an error of its own is unavailable, no database error', async () => {
+    const db = FakeDatabase.create('aborted').configure({ file: ':memory:' }).attach();
+    const stop = new AbortController();
+    vi.spyOn(
+      db as unknown as { open(o: unknown, s: AbortSignal): Promise<never> },
+      'open',
+    ).mockImplementation(async (_options, signal) => {
+      stop.abort();
+      await Promise.resolve();
+      signal.throwIfAborted();
+      return assert.fail('not aborted');
+    });
+    await assert.rejects(db.connect(stop.signal), SqlUnavailableError);
   });
 
   test('[sql-t383] the signal of connect aborts the open: a client that opens anyway is closed, and the next connect opens anew', async () => {

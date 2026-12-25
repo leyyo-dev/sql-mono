@@ -128,7 +128,7 @@ was set.
 Timeouts (2026-11-15) are generous ceilings that only stop waiting forever; they never cut normal
 work short, and `0` turns each off (sql-t229). A connection opens within `connectTimeoutMs` (10 s, the
 `connect_timeout` of the Easy Connect string built from `host`; a `connectString` keeps its own); a
-caller waits for a free connection at most `pool.acquireTimeoutMs` (10 s, oracledb's
+caller waits for a free connection at most `pool.acquireTimeoutMs` (15 s, oracledb's
 `queueTimeout`, whose own default is 60 s), then `SqlTimeoutError` (504, `NJS-040`; a busy pool
 never marks the connection down); a statement runs at most `statementTimeoutMs` (5 min, the
 `callTimeout` of each round trip); a stream whose reader takes no row for `streamIdleTimeoutMs`
@@ -138,9 +138,15 @@ A statement past its `callTimeout` is `SqlTimeoutError` (504, `NJS-123`); a conn
 was refused, timed out or lost contact is `SqlUnavailableError` (503, `NJS-500`, `NJS-501`,
 `NJS-503`, `NJS-510`, `NJS-511`, `NJS-521`, `NJS-530`, `NJS-003`), in thin and thick mode alike.
 
+**Behaviour change (2026-12-25):** a statement ends at `statementTimeoutMs` and at most a second also
+when the server does not break it off (sql-t483): Oracle answers the break of a statement that waits
+for a locked row only once it has the lock (measured on 23ai in thin mode), and the caller waited as
+long as the lock was held. Its connection leaves the pool when the server lets go of it. The limit
+holds for the whole statement, the reading of its rows included, not for each round trip.
+
 A statement past its `callTimeout` is stopped on the server too: oracledb sends a break, Oracle
 cancels the call (ORA-01013) and the connection serves again. Two limits remain: a PL/SQL wait
-such as `DBMS_SESSION.SLEEP` ignores the break until it wakes, so the caller waits for it; and the
+such as `DBMS_SESSION.SLEEP` ignores the break until it wakes and keeps its session so long; and the
 break travels as TCP urgent data, which a proxy between the driver and the server may drop
 (`disableOOB` of `.native(...)` switches to in-band breaks there). In both cases the call ends only
 when the server ends it.
@@ -164,7 +170,7 @@ and never call its `commit`, `rollback` or `close` (the rules are in the README 
 | `SQL_ORACLE_POOL_MIN`                | integer \| undefined | (optional) |        |         |
 | `SQL_ORACLE_POOL_MAX`                | integer \| undefined | (optional) |        |         |
 | `SQL_ORACLE_POOL_IDLE_TIMEOUT_MS`    | integer \| undefined | (optional) |        |         |
-| `SQL_ORACLE_POOL_ACQUIRE_TIMEOUT_MS` | integer              | `10000`    |        |         |
+| `SQL_ORACLE_POOL_ACQUIRE_TIMEOUT_MS` | integer              | `15000`    |        |         |
 | `SQL_ORACLE_CONNECT_TIMEOUT_MS`      | integer              | `10000`    |        |         |
 | `SQL_ORACLE_STATEMENT_TIMEOUT_MS`    | integer              | `300000`   |        |         |
 | `SQL_ORACLE_STREAM_IDLE_TIMEOUT_MS`  | integer              | `60000`    |        |         |

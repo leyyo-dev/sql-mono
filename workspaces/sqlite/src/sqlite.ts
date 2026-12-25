@@ -28,8 +28,11 @@ import {
 import { sqliteFiles } from './sqlite-files.ts';
 import { sqliteWriters } from './sqlite-writers.ts';
 
-/** A statement that inserts: `INSERT` or `REPLACE`, after comments and white space. */
-const INSERT_STATEMENT = /^(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)*(?:insert|replace)\b/i;
+/**
+ * A statement that inserts: `INSERT` or `REPLACE`, after comments and white space. A comment ends at
+ * its first end mark in one way only: with `[\s\S]*?` every further comment doubled the time.
+ */
+const INSERT_STATEMENT = /^(?:\s|--[^\n]*\n|\/\*(?:[^*]|\*(?!\/))*\*\/)*(?:insert|replace)\b/i;
 
 const log = logger.named('leyyo.sql.SqlSqlite');
 

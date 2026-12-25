@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/sql-knex",
-  "version": "2.0.36",
+  "version": "2.0.37",
   "description": "Knex queries on a SQL connection of the Leyyo SQL base",
   "keywords": [
     "leyyo",
@@ -64,9 +64,9 @@
   },
   "peerDependencies": {
     "@leyyo/core": "^2.0.292",
-    "@leyyo/sql": "^2.0.11",
+    "@leyyo/sql": "^2.0.58",
     "@leyyo/sql-postgres": "^2.0.0",
-    "@leyyo/sql-mysql": "^2.0.0",
+    "@leyyo/sql-mysql": "^2.0.34",
     "@leyyo/sql-mssql": "^2.0.0",
     "@leyyo/sql-oracle": "^2.0.0",
     "@leyyo/sql-sqlite": "^2.0.0"

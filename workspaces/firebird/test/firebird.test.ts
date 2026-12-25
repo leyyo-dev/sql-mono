@@ -14,11 +14,13 @@ import {
   SqlTimeoutError,
   SqlUnavailableError,
   sqls,
+  type SqlNativeTransaction,
   type SqlServerOptions,
 } from '@leyyo/sql';
 import { sqlSuite } from '@leyyo/sql-testing';
 import { SqlFirebird, SqlFirebirdConfig, type SqlFirebirdOptions } from '@leyyo/sql-firebird';
-import type { Transaction } from 'node-firebird';
+import { Readable } from 'node:stream';
+import type { ConnectionPool, Transaction } from 'node-firebird';
 import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs against a real server when SQL_FIREBIRD_HOST is set, with the other SQL_FIREBIRD_* keys of
@@ -468,5 +470,66 @@ describe('error mapping', () => {
     ]) {
       assert.equal(db.mapError(error).params['isAmbiguous'], undefined, error.message);
     }
+  });
+});
+
+describe('a connection that knows an outdated schema', () => {
+  afterEach(() => {
+    sqls.$testReset();
+  });
+
+  test('[sql-t497] it is dropped, never given back to the pool, on every path that hears of it', async () => {
+    const stale = (): Error =>
+      Object.assign(new Error('table id 7529 is not defined'), { gdscode: 335544395 });
+    /** A pool of one connection whose every statement, and its commit, answer `stale`. */
+    const open = (): { pool: ConnectionPool; ends: string[] } => {
+      const ends: string[] = [];
+      const queryStream = (): Readable =>
+        new Readable({
+          objectMode: true,
+          read() {
+            this.destroy(stale());
+          },
+        });
+      const tx = {
+        queryAsync: () => Promise.reject(stale()),
+        queryStream,
+        commitAsync: () => Promise.reject(stale()),
+        rollbackAsync: () => Promise.resolve(),
+      };
+      const db = {
+        connection: { _pooled: true, _socket: { destroy: () => ends.push('dropped') } },
+        transactionAsync: () => Promise.resolve(tx),
+        queryStream,
+        detach: () => ends.push('given back'),
+        detachAsync: () => Promise.resolve(),
+      };
+      return { pool: { getAsync: () => Promise.resolve(db) } as unknown as ConnectionPool, ends };
+    };
+    const reach = SqlFirebird.create('stale')
+      .configure({ host: 'localhost', database: 'd', user: 'u', password: 'p' })
+      .attach() as unknown as {
+      begin(pool: ConnectionPool, options: object): Promise<SqlNativeTransaction>;
+      streamRows(pool: ConnectionPool, sql: string): AsyncIterable<unknown>;
+    };
+    const drain = async (rows: AsyncIterable<unknown>): Promise<void> => {
+      const iterator = rows[Symbol.asyncIterator]();
+      while ((await iterator.next()).done !== true);
+    };
+    const steps: Record<string, (tx: SqlNativeTransaction) => Promise<unknown>> = {
+      run: (tx) => tx.run('SELECT 1'),
+      stream: (tx) => drain(tx.stream?.('SELECT 1') ?? assert.fail('no stream')),
+      commit: (tx) => tx.commit(),
+    };
+    for (const [name, step] of Object.entries(steps)) {
+      const { pool, ends } = open();
+      const tx = await reach.begin(pool, {});
+      await assert.rejects(step(tx), name);
+      await tx.rollback();
+      testMatch.same(ends, ['dropped'], name);
+    }
+    const { pool, ends } = open();
+    await assert.rejects(drain(reach.streamRows(pool, 'SELECT 1')));
+    testMatch.same(ends, ['dropped']);
   });
 });

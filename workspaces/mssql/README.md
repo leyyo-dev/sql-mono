@@ -111,7 +111,7 @@ options set the same thing, the options win and a warning is logged.
 
 Timeouts (2026-11-15) are generous ceilings that only stop waiting forever; they never cut normal
 work short (sql-t176, sql-t177). A connection opens within `connectTimeoutMs` (10 s, `connectionTimeout`); a caller
-waits for a free connection at most `pool.acquireTimeoutMs` (10 s, tarn's `acquireTimeoutMillis`),
+waits for a free connection at most `pool.acquireTimeoutMs` (15 s, tarn's `acquireTimeoutMillis`),
 then `SqlTimeoutError` (504; a busy pool never marks the connection down); a statement runs at most
 `statementTimeoutMs` (5 min, `requestTimeout`; mssql's own default of 15 s would cut normal work
 short); a stream whose reader takes no row for `streamIdleTimeoutMs` (60 s) cancels its request
@@ -156,7 +156,7 @@ rules are in the README of `@leyyo/sql`).
 | `SQL_MSSQL_POOL_MIN`                | integer \| undefined | (optional) |        |         |
 | `SQL_MSSQL_POOL_MAX`                | integer \| undefined | (optional) |        |         |
 | `SQL_MSSQL_POOL_IDLE_TIMEOUT_MS`    | integer \| undefined | (optional) |        |         |
-| `SQL_MSSQL_POOL_ACQUIRE_TIMEOUT_MS` | integer              | `10000`    |        |         |
+| `SQL_MSSQL_POOL_ACQUIRE_TIMEOUT_MS` | integer              | `15000`    |        |         |
 | `SQL_MSSQL_CONNECT_TIMEOUT_MS`      | integer              | `10000`    |        |         |
 | `SQL_MSSQL_STATEMENT_TIMEOUT_MS`    | integer              | `300000`   |        |         |
 | `SQL_MSSQL_STREAM_IDLE_TIMEOUT_MS`  | integer              | `60000`    |        |         |

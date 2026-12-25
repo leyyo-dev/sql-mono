@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { testMatch } from '@leyyo/core/testing';
-import { sqls, type SqlBase, type SqlServerOptions } from '@leyyo/sql';
+import { SqlDeadlockError, sqls, type SqlBase, type SqlServerOptions } from '@leyyo/sql';
 import { kyselies, SqlKysely, SqlKyselyHost, type SqlKyselyType } from '@leyyo/sql-kysely';
 import { SqlMysql } from '@leyyo/sql-mysql';
 import { SqlPostgres } from '@leyyo/sql-postgres';
@@ -220,6 +220,115 @@ describe.skipIf(env['SQL_MYSQL_HOST'] === undefined)(
       await covers(database, item);
       await database.execute('DELETE FROM kysely_tx_note');
       await nests(database, item);
+      await database.close();
+    });
+
+    test('[sql-t505] a deadlock Kysely hears ends the transaction it joined: nothing after it is kept', async () => {
+      const options = server('SQL_MYSQL');
+      const database = SqlMysql.create().configure(options).attach();
+      const item = await shared(database, 'mysql', options);
+      await database.execute("INSERT INTO kysely_tx_note (id, title) VALUES (1, 'a'), (2, 'b')");
+      const touch = (id: number): Promise<unknown> =>
+        database.execute(`UPDATE kysely_tx_note SET title = 'other' WHERE id = ${String(id)}`);
+      const held = Promise.withResolvers<undefined>();
+      const other = Promise.withResolvers<undefined>();
+      // The larger transaction: MySQL rolls the smaller one back.
+      const winner = database.transaction(async () => {
+        await database.execute(
+          "INSERT INTO kysely_tx_note (id, title) VALUES (11, 'w'), (12, 'w'), (13, 'w'), (14, 'w')",
+        );
+        await touch(2);
+        held.resolve(undefined);
+        await other.promise;
+        await touch(1);
+      });
+      await held.promise;
+      const loser = database.transaction(async () => {
+        await touch(1);
+        other.resolve(undefined);
+        await assert.rejects(
+          item.native
+            .updateTable('kysely_tx_note')
+            .set({ title: 'x' })
+            .where('id', '=', 2)
+            .execute(),
+          { errno: 1213 },
+        );
+        await assert.rejects(
+          item.native.insertInto('kysely_tx_note').values({ id: 21, title: 'x' }).execute(),
+          { errno: 1213 },
+        );
+        await assert.rejects(
+          database.execute("INSERT INTO kysely_tx_note (id, title) VALUES (22, 'x')"),
+          SqlDeadlockError,
+        );
+      });
+      await assert.rejects(loser, SqlDeadlockError);
+      await winner;
+      testMatch.same(await idsOf(database), [1, 2, 11, 12, 13, 14]);
+      await database.close();
+    });
+
+    test('[sql-t508] a deadlock a stream hears ends the joined transaction too, and no stream runs after it', async () => {
+      const options = server('SQL_MYSQL');
+      const database = SqlMysql.create().configure(options).attach();
+      const item = await shared(database, 'mysql', options);
+      await database.execute("INSERT INTO kysely_tx_note (id, title) VALUES (1, 'a'), (2, 'b')");
+      const touch = (id: number): Promise<unknown> =>
+        database.execute(`UPDATE kysely_tx_note SET title = 'other' WHERE id = ${String(id)}`);
+      const read = async (): Promise<void> => {
+        for await (const row of item.native
+          .selectFrom('kysely_tx_note')
+          .selectAll()
+          .where('id', '=', 2)
+          .forUpdate()
+          .stream()) {
+          assert.ok(row);
+        }
+      };
+      const held = Promise.withResolvers<undefined>();
+      const other = Promise.withResolvers<undefined>();
+      const winner = database.transaction(async () => {
+        await database.execute(
+          "INSERT INTO kysely_tx_note (id, title) VALUES (11, 'w'), (12, 'w'), (13, 'w'), (14, 'w')",
+        );
+        await touch(2);
+        held.resolve(undefined);
+        await other.promise;
+        await touch(1);
+      });
+      await held.promise;
+      const loser = database.transaction(async () => {
+        await touch(1);
+        other.resolve(undefined);
+        await assert.rejects(read(), { errno: 1213 });
+        await assert.rejects(read(), { errno: 1213 });
+        await assert.rejects(
+          database.execute("INSERT INTO kysely_tx_note (id, title) VALUES (22, 'x')"),
+          SqlDeadlockError,
+        );
+      });
+      await assert.rejects(loser, SqlDeadlockError);
+      await winner;
+      testMatch.same(await idsOf(database), [1, 2, 11, 12, 13, 14]);
+      await database.close();
+    });
+    test('[sql-t510] queries of Kysely side by side in a transaction never give its connection back to the pool', async () => {
+      const options = { ...server('SQL_MYSQL'), pool: { max: 2 } };
+      const database = SqlMysql.create().configure(options).attach();
+      const item = await shared(database, 'mysql', options);
+      const all = (): Promise<unknown> =>
+        item.native.selectFrom('kysely_tx_note').selectAll().execute();
+      const idOf = async (): Promise<number | undefined> => {
+        const { rows } = await database.execute<{ id: number }>('SELECT CONNECTION_ID() AS id');
+        return rows[0]?.id;
+      };
+      await database.transaction(async () => {
+        const own = await idOf();
+        await Promise.all([all(), all(), all()]);
+        const others = await database.outsideTransaction(() => Promise.all([idOf(), idOf()]));
+        assert.ok(!others.includes(own), `${String(own)} of ${others.join()}`);
+      });
       await database.close();
     });
   },

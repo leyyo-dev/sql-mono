@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.37 (2026-12-25)
+
+sql: deadlocks, time limits and closing connections hold in every driver
+
 ## 2.0.35 (2026-12-24)
 
 SQLite transactions start as writers (BEGIN IMMEDIATE), so a second process that migrates or writes after a read waits; a second connection of the same process fails at once with its cause (common-2070)

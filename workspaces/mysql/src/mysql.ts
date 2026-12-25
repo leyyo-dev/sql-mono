@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { logger, transportPolicy, type TransportTls } from '@leyyo/core';
 import {
   SqlAuthenticationError,
@@ -100,10 +101,46 @@ const ERRNOS: Readonly<Record<number, SqlErrorClass>> = {
 /** The code of mysql2 for a connection that broke; the socket codes are the base's. */
 const CONNECTION_LOST = 'PROTOCOL_CONNECTION_LOST';
 
+/** The end of mysql2's message for a statement on a connection that is closed already. */
+const CLOSED_MESSAGE = 'when connection is in closed state';
 /** The code of mysql2 for a statement that ran past its own `timeout`. */
 const STATEMENT_TIMEOUT = 'PROTOCOL_SEQUENCE_TIMEOUT';
 
-/** ER_NO_SUCH_THREAD: the statement ended (and its connection with it) before `KILL QUERY`. */
+/** The attribute every connection of a pool tells the server when it logs in: whose it is. */
+const POOL_ATTRIBUTE = 'leyyo_pool';
+
+/** The thread to stop and the thread that asks, each with its pool when `attributes` joins it. */
+const threadsOf = (pool: string, attributes: string): string =>
+  `SELECT p.ID AS id, p.USER AS user, p.HOST AS host, p.COMMAND AS command, p.TIME AS seconds,
+  ${pool} AS pool, CONNECTION_ID() AS asker
+  FROM information_schema.PROCESSLIST p ${attributes}
+  WHERE p.ID IN (?, CONNECTION_ID())`;
+/** The view of the attributes holds those of the same user and client host and needs no right. */
+const THREADS = threadsOf(
+  'a.ATTR_VALUE',
+  `LEFT JOIN performance_schema.session_account_connect_attrs a
+    ON a.PROCESSLIST_ID = p.ID AND a.ATTR_NAME = '${POOL_ATTRIBUTE}'`,
+);
+/** For a server without that view, or one that refuses it. */
+const THREADS_ONLY = threadsOf('NULL', '');
+/** ER_DBACCESS_DENIED_ERROR, ER_TABLEACCESS_DENIED_ERROR, ER_NO_SUCH_TABLE: the view is not there. */
+const NO_VIEW: readonly unknown[] = [1044, 1142, 1146];
+
+/** A row of `THREADS`. */
+interface ThreadRow {
+  readonly id: number | string;
+  readonly user: string;
+  readonly host: string;
+  readonly command: string;
+  readonly seconds: number | string;
+  readonly pool: string | null;
+  readonly asker: number | string;
+}
+
+/** ER_LOCK_DEADLOCK: InnoDB rolled the whole transaction back, not only the statement. */
+const DEADLOCK = 1213;
+
+/** ER_NO_SUCH_THREAD: the statement ended (and its connection with it) before the kill. */
 const NO_SUCH_THREAD = 1094;
 
 /** Where MySQL names the constraint in its message. */
@@ -115,6 +152,12 @@ const CONSTRAINT_MESSAGES = [
 
 /** The table of a taken key, in front of its name since MySQL 8.0.19: `for key 'users.uq_email'`. */
 const KEY_TABLE = /for key '([^'.]+)\.[^']+'/;
+
+/** What a new connection of the pool offers: the callback connection of mysql2. */
+interface OpenedConnection {
+  readonly threadId?: number | null;
+  readonly stream?: { once(event: 'close', listener: () => void): unknown };
+}
 
 /** The callback connection under a pool connection of mysql2, whose queries stream rows. */
 interface CoreConnection {
@@ -132,6 +175,13 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
   private _timeoutMs: number | undefined;
   private _acquireTimeoutMs: number = SQL_TIMEOUT_DEFAULTS.acquireMs;
   private _config: PoolOptions | undefined;
+  /** The value of `POOL_ATTRIBUTE`. */
+  private readonly _poolId = randomUUID();
+  /** The open transactions of this connection, by mysql2's callback connection; see `deadlockOf`. */
+  private readonly _openTransactions = new WeakMap<object, { lost?: Error }>();
+  /** The open connections of the pool, by their thread id. */
+  private readonly _threads = new Map<number, object>();
+  private readonly _sharedThreads = new Set<number>();
   private _killTimeoutMs: number = SQL_MYSQL_KILL_TIMEOUT_DEFAULT_MS;
 
   /** The setup of a MySQL database. */
@@ -167,6 +217,35 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
 
   protected override readonly canAbortOpen = true;
 
+  /**
+   * Whether the ids of the connections are unique over all servers (TiDB with its global kill), so
+   * `killQuery` needs no look at the thread first.
+   */
+  protected get areThreadIdsShared(): boolean {
+    // Its process list shows the threads of one server only, its kill reaches all.
+    return this.tech === 'tidb';
+  }
+
+  /**
+   * Remembers the thread ids that two open connections of the pool had at once (behind a balancer,
+   * each server counts its own): such an id says nothing, and `killQuery` leaves it alone until the
+   * pool is opened again.
+   */
+  private _noteThread({ threadId, stream }: OpenedConnection): void {
+    if (typeof threadId !== 'number' || stream === undefined) {
+      return;
+    }
+    if (this._threads.has(threadId)) {
+      this._sharedThreads.add(threadId);
+    }
+    this._threads.set(threadId, stream);
+    stream.once('close', () => {
+      if (this._threads.get(threadId) === stream) {
+        this._threads.delete(threadId);
+      }
+    });
+  }
+
   protected async open(options: SqlMysqlOptions, signal?: AbortSignal): Promise<Pool> {
     signal?.throwIfAborted();
     // 5 min by default, a ceiling; `0` turns it off.
@@ -174,11 +253,25 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
     this._timeoutMs = timeoutMs > 0 ? timeoutMs : undefined;
     this._acquireTimeoutMs = this.acquireTimeoutOf(options);
     this._killTimeoutMs = options.killTimeoutMs ?? SQL_MYSQL_KILL_TIMEOUT_DEFAULT_MS;
-    this._config = this._configOf(options);
+    const config = this._configOf(options);
+    this._config = {
+      ...config,
+      // Ours first, and once: a server cuts what is too long from the end.
+      connectAttributes: Object.fromEntries([
+        [POOL_ATTRIBUTE, this._poolId],
+        ...Object.entries(config.connectAttributes ?? {}).filter(([n]) => n !== POOL_ATTRIBUTE),
+      ]),
+    };
     // Loaded on the first open: an application whose connection never opens never loads mysql2.
     const { default: mysql } = await import('mysql2/promise');
     signal?.throwIfAborted();
+    this._threads.clear();
+    this._sharedThreads.clear();
     const pool = mysql.createPool(this._config);
+    // The connection of the event is the callback one, whatever its type says.
+    pool.on('connection', (connection) => {
+      this._noteThread(connection);
+    });
     let candidate: PoolConnection | undefined;
     const canceled = Promise.withResolvers<never>();
     const discard = (): void => {
@@ -294,14 +387,23 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
     }
     // Set when a statement timed out: `_query` ended the connection, so the server rolls the
     // transaction back by itself, and a ROLLBACK would only queue behind the running statement.
-    const state = { isEnded: false };
+    // `lost` is the deadlock that ended the transaction on the server: the statements after it would
+    // commit one by one, and COMMIT would succeed with nothing of the ones before it.
+    const state: { isEnded: boolean; lost?: Error } = { isEnded: false };
+    // The callback connection, which the virtual layers run on.
+    const core = (connection as { connection?: object }).connection ?? connection;
+    this._openTransactions.set(core, state);
     const query = async <R>(sql: string, params?: SqlParams): Promise<SqlResult<R>> => {
+      if (state.lost !== undefined && sql !== 'ROLLBACK') {
+        throw state.lost;
+      }
       try {
         return await this._query<R>(connection, sql, params);
       } catch (e) {
         if (this._isTimedOut(e)) {
           state.isEnded = true;
         }
+        this.noteDeadlock(core, e);
         throw e;
       }
     };
@@ -310,9 +412,11 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
       run: (sql, params) => query(sql, params),
       commit: async () => {
         await query('COMMIT');
+        this._openTransactions.delete(core);
         connection.release();
       },
       rollback: async () => {
+        this._openTransactions.delete(core);
         if (state.isEnded) {
           return;
         }
@@ -423,7 +527,35 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
   }
 
   /**
-   * Stops the statement that runs on the server thread `threadId` (`KILL QUERY`): mysql2's
+   * The deadlock that ended the open transaction on `connection`, if one did: the server rolled the
+   * whole transaction back, so a later statement would be committed on its own. The virtual layers
+   * (knex, Kysely) ask it before they run a statement on the connection of an open transaction.
+   * @param connection - mysql2's callback connection.
+   */
+  deadlockOf(connection: object): Error | undefined {
+    return this._openTransactions.get(connection)?.lost;
+  }
+
+  /**
+   * Tells the open transaction on `connection` of an error a statement on it got: after a deadlock it
+   * refuses every later statement and its commit. Another error, and a connection without an open
+   * transaction, changes nothing.
+   * @param connection - mysql2's callback connection.
+   */
+  noteDeadlock(connection: object, error: unknown): void {
+    const state = this._openTransactions.get(connection);
+    if (
+      state !== undefined &&
+      error instanceof Error &&
+      this.fieldOf(error, 'errno') === DEADLOCK
+    ) {
+      state.lost ??= error;
+    }
+  }
+
+  /**
+   * Stops the statement that runs on the server thread `threadId`, with its connection
+   * (`KILL CONNECTION`): mysql2's
    * `timeout` only gives up on a statement, which keeps running on the server and holding its
    * locks after its connection was ended. It runs on a connection of its own, opened for it (the
    * pool may be full, which is often why the statement was slow), within `killTimeoutMs` (5 s by
@@ -431,12 +563,21 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
    * connection. It never rejects: a failure is logged as a
    * warning; a thread that already ended is no failure. The virtual layers (knex, Kysely) call it
    * for the statements they run on this connection's pool.
+   *
+   * Ids are counted per server, and the connection opened here may reach another one (after a
+   * failover, behind a balancer), where the id is somebody else's: a thread is stopped only when it
+   * is one of this pool's (`POOL_ATTRIBUTE`) and runs a statement. Where the server keeps no
+   * attributes (performance schema off, the default of MariaDB) or the two connections come from
+   * different addresses, it must have run its statement for
+   * as long as this one ran.
    * @param threadId - the server's id of the connection (`threadId` of mysql2).
+   * @param ranMs - how long the statement ran, `statementTimeoutMs` when missing.
    */
-  async killQuery(threadId: number): Promise<void> {
+  async killQuery(threadId: number, ranMs = this._timeoutMs ?? 0): Promise<void> {
     if (this._config === undefined || !Number.isSafeInteger(threadId) || threadId <= 0) {
       return;
     }
+    const cutAt = performance.now();
     let connection: Connection | undefined;
     try {
       const limit = this._killTimeoutMs > 0 ? this._killTimeoutMs : undefined;
@@ -448,10 +589,35 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
       // commands would emit with nobody listening, and the process would exit. Its command fails
       // by itself.
       connection.on('error', () => undefined);
-      await connection.query({
-        sql: `KILL QUERY ${String(threadId)}`,
-        ...(limit === undefined ? {} : { timeout: limit }),
-      });
+      const within = limit === undefined ? {} : { timeout: limit };
+      if (!this.areThreadIdsShared) {
+        const asker = connection;
+        // Its statement runs on while this connection opens: a thread that ran only as long as the
+        // limit by then is another's.
+        const runMs = ranMs + performance.now() - cutAt;
+        const look = async (sql: string): Promise<unknown> => {
+          // The native options of the pool never shape these rows.
+          const plain = { rowsAsArray: false, nestTables: false, typeCast: true } as const;
+          return (await asker.query({ sql, ...plain, ...within }, [threadId]))[0];
+        };
+        const rows = await look(THREADS).catch((e: unknown) => {
+          if (NO_VIEW.includes(this.fieldOf(e, 'errno'))) {
+            return look(THREADS_ONLY);
+          }
+          throw e;
+        });
+        if (!this._isOwnThread(rows, threadId, connection.threadId, runMs)) {
+          log.warn(
+            'A timed-out statement was not stopped: it ended already, or its thread is not known to be ours and it may still run',
+            { connection: this.name, driver: this.tech, threadId },
+          );
+          return;
+        }
+      }
+      // Our side gave the connection up already. `KILL QUERY` would end only the current step of a
+      // stored procedure, which goes on; TiDB has none.
+      const what = this.areThreadIdsShared ? 'QUERY' : 'CONNECTION';
+      await connection.query({ sql: `KILL ${what} ${String(threadId)}`, ...within });
     } catch (e) {
       if (this.fieldOf(e, 'errno') !== NO_SUCH_THREAD) {
         log.warn('A timed-out statement could not be stopped on the server', e, {
@@ -467,6 +633,29 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
     }
   }
 
+  /** Whether the thread is the one whose statement ran `ranMs`, by what `THREADS` answered. */
+  private _isOwnThread(answer: unknown, threadId: number, askerId: number, ranMs: number): boolean {
+    const rows = Array.isArray(answer) ? (answer as ThreadRow[]) : [];
+    const asker = rows.find((r) => Number(r.id) === Number(r.asker));
+    const thread = rows.find((r) => Number(r.id) === threadId);
+    if (
+      asker === undefined ||
+      thread === undefined ||
+      // A proxy tells ids of its own at the login: ours means nothing on the server.
+      Number(asker.asker) !== askerId ||
+      this._sharedThreads.has(threadId) ||
+      !['Query', 'Execute'].includes(thread.command)
+    ) {
+      return false;
+    }
+    const hostOf = ({ host }: ThreadRow): string => host.replace(/:\d+$/, '');
+    // From another address (a NAT with several, two balancers) the view hides the attributes.
+    if (asker.pool === this._poolId && (thread.pool !== null || hostOf(thread) === hostOf(asker))) {
+      return thread.pool === this._poolId;
+    }
+    return thread.user === asker.user && Number(thread.seconds) >= Math.floor(ranMs / 1000);
+  }
+
   protected errorClassOf(e: unknown): SqlErrorClass | undefined {
     const errno = this.fieldOf(e, 'errno');
     if (typeof errno === 'number' && ERRNOS[errno] !== undefined) {
@@ -477,7 +666,12 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
       return SqlTimeoutError;
     }
     const code = this.fieldOf(e, 'code');
-    if (this.isNetworkCode(code) || code === CONNECTION_LOST) {
+    if (
+      this.isNetworkCode(code) ||
+      code === CONNECTION_LOST ||
+      // A statement on a connection that was lost before it: mysql2 gives it no code.
+      (e instanceof Error && e.message.endsWith(CLOSED_MESSAGE))
+    ) {
       return SqlUnavailableError;
     }
     return undefined;

@@ -586,3 +586,16 @@ describe('@Transactional', () => {
     await db.close();
   });
 });
+
+test('[sql-t496] comments before a statement cost nothing, however many', async () => {
+  const db = SqlSqlite.create('comments').configure({ file: ':memory:' }).attach();
+  await db.connect();
+  await db.execute('CREATE TABLE t (id INTEGER PRIMARY KEY, n INTEGER)');
+  const comments = '/**/'.repeat(28);
+  assert.equal((await db.execute(`${comments} INSERT INTO t (n) VALUES (1)`)).insertId, 1);
+  const startedAt = performance.now();
+  await db.execute(`${comments} UPDATE t SET n = 2`);
+  assert.ok(performance.now() - startedAt < 200);
+  await db.close();
+  sqls.$testReset();
+});

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.37 (2026-12-25)
+
+sql: deadlocks, time limits and closing connections hold in every driver
+
 ## 2.0.36 (2026-12-24)
 
 docs: the known limits of common-2070 where the developer reads them

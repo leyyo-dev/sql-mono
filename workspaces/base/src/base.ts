@@ -282,6 +282,8 @@ export abstract class SqlBase<
   private readonly _activeTransactions = new WeakMap<object, SqlTransaction>();
   /** The client each open transaction runs on; `undefined` where the driver gives none. */
   private readonly _transactionNatives = new WeakMap<SqlTransaction, object | undefined>();
+  /** The outermost transaction of a savepoint's one; a transaction of its own has no entry. */
+  private readonly _transactionRoots = new WeakMap<SqlTransaction, SqlTransaction>();
   private _savepoints = 0;
   private _native: N | undefined;
   private readonly _settings: SqlSettings<O, C>;
@@ -452,7 +454,11 @@ export abstract class SqlBase<
       }
       this._native = native;
     } catch (e) {
-      throw this.mapError(e, 'connect');
+      // A signal aborted without an error of its own (`abort()`) says nothing about the database.
+      const isPlainAbort = signal.aborted && e === signal.reason && !(e instanceof BaseError);
+      throw isPlainAbort
+        ? new SqlUnavailableError({ connection: this.name, driver: this.tech, op: 'connect' })
+        : this.mapError(e, 'connect');
     }
     this._openedAt = Date.now();
     sourceHookTool.opened(sqlHooks, {
@@ -488,13 +494,16 @@ export abstract class SqlBase<
       return;
     }
     this._native = undefined;
+    // Taken before the wait: a `connect` meanwhile opens a connection with a time of its own.
+    const openedAt = this._openedAt;
+    this._openedAt = undefined;
     try {
       await this.shut(native);
     } catch (e) {
       throw this.mapError(e, 'close');
     } finally {
       // The connection counts as closed even when the library failed to close it.
-      this._closed();
+      this._closed(openedAt);
     }
   }
 
@@ -711,6 +720,17 @@ export abstract class SqlBase<
   }
 
   /**
+   * The outermost open transaction `candidate` belongs to: the same object in the transaction and
+   * in every savepoint of it, so what is remembered per transaction (the rows it wrote, a listener
+   * already added) is keyed by it. `candidate` is read as by `activeTransaction`, and the answer is
+   * undefined where that one is.
+   */
+  rootTransaction(candidate: object = this): SqlTransaction | undefined {
+    const tx = this.activeTransaction(candidate);
+    return tx === undefined ? undefined : (this._transactionRoots.get(tx) ?? tx);
+  }
+
+  /**
    * The client of the driver's library that holds the open transaction of this connection: the one
    * pooled client (pg's `PoolClient`, a mysql2 or Oracle connection, the `Transaction` of mssql or
    * node-firebird, the `DatabaseSync` of SQLite) its statements run on, for what must run inside
@@ -758,9 +778,9 @@ export abstract class SqlBase<
    * Runs `work` in a transaction on one connection of the pool: its statements (`tx.execute`,
    * `tx.stream`, `tx.batch`, and every `execute`, `stream` and `batch` of this connection made
    * while it runs, such as a repository's) are committed when it ends, rolled back when it throws;
-   * inside an open transaction of this connection the work joins it, which
-   * `transaction` throws again as it is (an error of the work's own code is never mapped). A conflict with another transaction (`SqlDeadlockError`) runs
-   * the whole work again, `retries` times, after 50, 100, 200... ms (at most 1 s, ±20 %), through
+   * the error of the work is thrown again as it is (one of its own code is never mapped). Inside an
+   * open transaction of this connection the work joins it. A conflict with another transaction
+   * (`SqlDeadlockError`) runs the whole work again, `retries` times, after 50, 100, 200... ms (at most 1 s, ±20 %), through
    * `retryTool` of `@leyyo/util-retry`; `signal` ends the waits.
    * @throws {SqlUnavailableError} when the connection is not open, and the other error classes,
    * mapped from the library's error.
@@ -782,6 +802,17 @@ export abstract class SqlBase<
       isRetryable: (e) => e instanceof SqlDeadlockError,
       signal: options.signal,
     });
+  }
+
+  /**
+   * Runs `work` outside the open transaction of this connection (Spring's `not_supported`): its
+   * statements run on connections of their own, are kept when the transaction is rolled back, and a
+   * `transaction` inside starts a new one. Without an open transaction it only runs `work`. The open
+   * transaction keeps its connection and its locks meanwhile: `work` needs a second connection of the
+   * pool, and waits for good (until a timeout) for a row the transaction holds.
+   */
+  outsideTransaction<T>(work: () => Promise<T>): Promise<T> {
+    return sqlTransactionScope.without(this.name, work);
   }
 
   /**
@@ -851,6 +882,7 @@ export abstract class SqlBase<
     this._activeTransactions.set(facade, facade);
     // A savepoint runs on the client of its transaction.
     this._transactionNatives.set(facade, this._transactionNatives.get(outer));
+    this._transactionRoots.set(facade, this._transactionRoots.get(outer) ?? outer);
     const end = (): void => {
       isOpen = false;
       this._activeTransactions.delete(facade);
@@ -867,7 +899,20 @@ export abstract class SqlBase<
       end();
       // A rollback to the savepoint that fails leaves the work's statements in the transaction:
       // that error is thrown, so the caller never commits them believing they were undone.
-      await outer.execute(statements.rollback);
+      try {
+        await outer.execute(statements.rollback);
+      } catch (failed) {
+        // A deadlock that ended the whole transaction (SQL Server) took the savepoint with it:
+        // the caller hears the deadlock, which `retries` repeats.
+        if (e instanceof SqlDeadlockError) {
+          throw e;
+        }
+        log.warn('the work of a savepoint failed, and its rollback too', e, {
+          connection: this.name,
+          driver: this.tech,
+        });
+        throw failed;
+      }
       throw e;
     }
     end();
@@ -1319,9 +1364,7 @@ export abstract class SqlBase<
   }
 
   /** Tells the hooks that the connection closed, with how long it was open. */
-  private _closed(): void {
-    const openedAt = this._openedAt;
-    this._openedAt = undefined;
+  private _closed(openedAt: number | undefined): void {
     if (openedAt !== undefined) {
       sourceHookTool.closed(sqlHooks, {
         area: 'sql',

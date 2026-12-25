@@ -177,6 +177,9 @@ await db.batch('INSERT INTO tags (id, name) VALUES ($1, $2)', tags.map((t) => [t
   `@leyyo/util-retry`); the work then does nothing but its statements. Without it the work runs
   once, on every driver, also those of leyyo/newsql-mono (sql-t70). `signal` of the options ends the waits:
   the last `SqlDeadlockError` is thrown.
+- `outsideTransaction(work)` runs `work` outside the open transaction, on other connections of the
+  pool: what it writes is kept when the transaction is rolled back (a counter, an audit line;
+  sql-t502). The transaction keeps its connection and locks meanwhile, so the pool needs a second one.
 - `stream` reads rows as they come where the library can (a server-side cursor on PostgreSQL,
   row streams on MySQL, SQL Server and Oracle, `iterate` on SQLite); breaking off the loop ends
   the statement. In a transaction `tx.stream` reads through the transaction's connection
@@ -199,7 +202,9 @@ Adapters that must join an existing transaction can call `db.activeTransaction(t
 whether the given transaction is still live and belongs to that connection. Pass the connection
 itself, or omit the argument, to resolve its current transaction from the async scope. A foreign
 or expired transaction, or a connection with no active scope, returns `undefined`. This lookup
-does not borrow a database connection.
+does not borrow a database connection. `db.rootTransaction(tx)` takes the same argument and gives
+the outermost transaction: the same object in the transaction and in every savepoint of it, the
+key for what an adapter remembers per transaction.
 
 `db.activeNative()` gives the client of the driver's library that holds that transaction, for an
 ORM or a query builder that shares the connection and must run its own statements inside it
@@ -488,7 +493,7 @@ cuts normal work short, each is a field of the driver's options and config, and 
 | Field                      | Default | What it bounds                                                                                      |
 | -------------------------- | ------- | --------------------------------------------------------------------------------------------------- |
 | `connectTimeoutMs`         | 10 s    | opening a connection                                                                                |
-| `pool.acquireTimeoutMs`    | 10 s    | waiting for a free connection of the pool (all held: a leak, a long transaction); `SqlTimeoutError` |
+| `pool.acquireTimeoutMs`    | 15 s    | waiting for a free connection of the pool (all held: a leak, a long transaction); `SqlTimeoutError` |
 | `statementTimeoutMs`       | 5 min   | one statement                                                                                       |
 | `streamIdleTimeoutMs`      | 60 s    | a stream whose reader takes no row: it ends, gives its connection back, the next read throws        |
 | `acquireTimeoutMs` (files) | 60 s    | a SQLite statement waiting for the one connection (`SqlFileOptions`)                                |

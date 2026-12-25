@@ -87,7 +87,9 @@ migrations.define({
   effect only at commit) (or run
   it outside transactions): a failing step
   there may leave part of its statements applied (not recorded), so keep one DDL statement per
-  step.
+  step. A SQL file of several statements leaves a row of the kind `migration-open` in the history
+  while it runs: the failure is logged with the number of its statement, and the next run warns that
+  the step was cut short, also when the process died (sql-t480, sql-t481; 2026-12-25).
 - **Statements.** A SQL file may hold several statements, split at the `;` that ends each, outside
   quotes, comments, PostgreSQL's dollar quotes and `BEGIN ... END` / `CASE ... END` blocks. A line
   of `GO` ends a batch on SQL Server; on Oracle a PL/SQL unit (`DECLARE`, `BEGIN`, `CREATE
@@ -97,7 +99,7 @@ PROCEDURE | FUNCTION | PACKAGE | TRIGGER | TYPE`) ends at a line of `/`; on Fire
 - **One pod.** The whole run of a connection holds its database's lock, so of several pods that
   start together one applies the steps and the others wait, then find them applied: PostgreSQL
   `pg_advisory_xact_lock`, SQL Server `sp_getapplock`, MySQL `GET_LOCK` (per database), Oracle
-  `LOCK TABLE leyyo_migrations IN EXCLUSIVE MODE`, Firebird (which has neither) a `lock` row of
+  `LOCK TABLE leyyo_migrations_lock IN EXCLUSIVE MODE` (a table of its own), Firebird (which has neither) a `lock` row of
   the history that is inserted and deleted again without ever being committed, so another pod's
   insert of it waits, SQLite the file's write lock, which the run's transaction takes when it starts
   (sql-t467). A pod waits at
@@ -106,7 +108,10 @@ PROCEDURE | FUNCTION | PACKAGE | TRIGGER | TYPE`) ends at a line of `/`; on Fire
   `SqlTimeoutError`: raise it (`SQL_SQLITE_BUSY_TIMEOUT_MS`) where the steps of a file that several
   processes migrate take longer together. MySQL, Oracle and Firebird hold the lock
   on one connection of the pool while the steps run on the others, so their pool needs at least two
-  connections; on Oracle the history rows are committed when the run ends. On Firebird a schema
+  connections. **Behaviour change (2026-12-25):** on Oracle each history row is committed with its
+  step, so a process that dies loses none (sql-t482); the user needs the right to create
+  `leyyo_migrations_lock`. A run waits for a pod of the older version, which locks the history
+  itself (sql-t488); that pod does not see the new lock, so none may start while a new one migrates. Before each step the connection of the lock is checked. On Firebird a schema
   statement of a step that meets another schema change in the database (Firebird refuses it at once
   instead of waiting) is run again by `@leyyo/sql-firebird`, so a run does not fail for it
   (sql-t407, sql-t451).

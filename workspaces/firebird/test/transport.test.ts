@@ -119,7 +119,7 @@ describe('transport policy (common-1660)', () => {
       password: 'p',
       role: 'READER',
       connectTimeout: 10000,
-      queueTimeoutMillis: 10000,
+      queueTimeoutMillis: 15000,
       wireCrypt: 1,
       encoding: 'UTF8',
       lowercase_keys: false,

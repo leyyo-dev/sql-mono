@@ -1,5 +1,6 @@
-import { afterAll, afterEach, beforeAll, describe, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, test, onTestFinished } from 'vitest';
 import { strict as assert } from 'node:assert';
+import { createConnection, createServer, type AddressInfo, type Socket } from 'node:net';
 import {
   config,
   DeveloperError,
@@ -341,7 +342,7 @@ describe('timeouts', () => {
     config.$testReset();
   });
 
-  test('[sql-t251] the config gives generous defaults: connect and acquire 10 s, statements 5 min, an idle stream 60 s', () => {
+  test('[sql-t251] the config gives generous defaults: connect 10 s, acquire 15 s, statements 5 min, an idle stream 60 s', () => {
     config.load({
       sources: [
         testTool.source(
@@ -359,7 +360,7 @@ describe('timeouts', () => {
     assert.equal(given.pool.acquireTimeoutMs, SQL_TIMEOUT_DEFAULTS.acquireMs);
     testMatch.like(SQL_TIMEOUT_DEFAULTS, {
       connectMs: 10_000,
-      acquireMs: 10_000,
+      acquireMs: 15_000,
       statementMs: 300_000,
       streamIdleMs: 60_000,
     });
@@ -429,8 +430,10 @@ describe.skipIf(!isSet)('PostgreSQL timeouts', () => {
       try {
         testMatch.like(db.native.options, {
           keepAlive: true,
+          keepAliveInitialDelayMillis: 10_000,
           connectionTimeoutMillis: 10_000,
           statement_timeout: 300_000,
+          query_timeout: 310_000,
         });
         const { rows } = await db.execute<{ statement_timeout: string }>('SHOW statement_timeout');
         testMatch.same(rows, [{ statement_timeout: '5min' }]);
@@ -453,6 +456,84 @@ describe.skipIf(!isSet)('PostgreSQL timeouts', () => {
         testMatch.same(after, [{ n: 1 }]);
         await assert.rejects(rows.next(), SqlTimeoutError);
         assert.equal(db.native.idleCount, 1);
+      } finally {
+        await db.close();
+      }
+    });
+  });
+
+  describe('a server that falls silent', () => {
+    /** A proxy to the server that can stop passing bytes on without closing a socket. */
+    const proxy = async (): Promise<{ port: number; silence(isOn: boolean): void }> => {
+      const sockets = new Set<Socket>();
+      let isSilent = false;
+      const server = createServer((from) => {
+        const to = createConnection({
+          host: SERVER['host'] ?? '',
+          port: Number(SERVER['port'] ?? 5432),
+        });
+        const lost = isSilent;
+        for (const [a, b] of [
+          [from, to],
+          [to, from],
+        ] as const) {
+          sockets.add(a);
+          a.on('data', (bytes: Buffer) => {
+            if (!isSilent && !lost) {
+              b.write(bytes);
+            }
+          });
+          a.on('error', () => undefined);
+          a.on('close', () => b.destroy());
+        }
+      });
+      await new Promise<void>((resolve) => {
+        server.listen(0, '127.0.0.1', resolve);
+      });
+      onTestFinished(() => {
+        sockets.forEach((s) => s.destroy());
+        server.close();
+      });
+      return {
+        port: (server.address() as AddressInfo).port,
+        silence: (isOn) => {
+          isSilent = isOn;
+        },
+      };
+    };
+
+    test('[sql-t477] costs the call its time limit and the pool its client, alone and in a transaction', async () => {
+      const between = await proxy();
+      const db = SqlPostgres.create('silent')
+        .configure({
+          host: '127.0.0.1',
+          port: between.port,
+          database: SERVER['database'] ?? '',
+          user: SERVER['user'] ?? '',
+          password: SERVER['password'],
+          pool: { max: 1, acquireTimeoutMs: 5000 },
+        })
+        .native({ query_timeout: 300 })
+        .attach();
+      await db.connect();
+      try {
+        between.silence(true);
+        await assert.rejects(db.execute('SELECT 1'), SqlTimeoutError);
+        between.silence(false);
+        assert.equal(db.native.totalCount, 0);
+        testMatch.same((await db.execute('SELECT 1 AS n')).rows, [{ n: 1 }]);
+        const startedAt = Date.now();
+        await assert.rejects(
+          db.transaction(async (tx) => {
+            between.silence(true);
+            await tx.execute('SELECT 1');
+          }),
+          SqlTimeoutError,
+        );
+        // The ROLLBACK does not wait behind the lost statement.
+        assert.ok(Date.now() - startedAt < 550);
+        between.silence(false);
+        testMatch.same((await db.execute('SELECT 1 AS n')).rows, [{ n: 1 }]);
       } finally {
         await db.close();
       }

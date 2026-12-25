@@ -127,7 +127,7 @@ and a warning is logged.
 
 Timeouts (2026-11-15) are generous ceilings that only stop waiting forever; they never cut normal
 work short, and `0` turns each off (sql-t251). A client opens within `connectTimeoutMs` (10 s, pg's
-`connectionTimeoutMillis`); a caller waits for a free client at most `pool.acquireTimeoutMs` (10 s;
+`connectionTimeoutMillis`); a caller waits for a free client at most `pool.acquireTimeoutMs` (15 s;
 pg's pool also ends that wait at `connectTimeoutMs`, it has one timer for both), then
 `SqlTimeoutError` (504; a busy pool never marks the connection down); a statement runs at most
 `statementTimeoutMs` (5 min, `statement_timeout`; `0` leaves the server's setting); a stream whose
@@ -135,14 +135,18 @@ reader takes no row for `streamIdleTimeoutMs` (60 s) ends, and the reader's next
 `SqlTimeoutError` (sql-t251, sql-t252). Ending a standalone stream early rolls back
 its cursor's transaction and gives the client back; a server that does not answer the ROLLBACK
 within 1 s costs the client, which is discarded with its socket (sql-t364, sql-t372).
-TCP keepalive is on (`keepAlive`), so a peer that died
+TCP keepalive is on (`keepAlive`, first asked after 10 s), so a peer that died
 while a client was idle is found. `.native(...)` may set pg's own values; the options win.
 
 A statement past `statementTimeoutMs` is stopped by the server itself: the limit is the session's
 `statement_timeout`, sent when a client connects, so PostgreSQL cancels the statement (`57014`,
-`SqlTimeoutError`) and frees its locks; the driver keeps no timer of its own that would give up
-while the statement still runs. A cursor's `FETCH` of a stream has the same limit. Leave pg's
-`query_timeout` out of `.native(...)`: it only stops waiting, and the statement would go on.
+`SqlTimeoutError`) and frees its locks. A cursor's `FETCH` of a stream has the same limit.
+**Behaviour change (2026-12-25):** a server that fell silent (a frozen host, a network that drops
+packets) ends nothing, so the driver itself gives up 10 s after `statementTimeoutMs` (pg's
+`query_timeout`): `SqlTimeoutError`, and the client is discarded with its socket (sql-t477). Before,
+such calls waited without end and used up the pool. A transaction that raises its own
+`statement_timeout` through the driver (`SET LOCAL statement_timeout = 0` in a migration, before a
+long index build) raises the driver's wait with it, until it ends (sql-t491).
 
 <!-- lists:start -->
 
@@ -176,7 +180,7 @@ send it `COMMIT` or `ROLLBACK` (the rules are in the README of `@leyyo/sql`).
 | `SQL_POSTGRES_POOL_MIN`                | integer \| undefined | (optional) |        |              |
 | `SQL_POSTGRES_POOL_MAX`                | integer \| undefined | (optional) |        |              |
 | `SQL_POSTGRES_POOL_IDLE_TIMEOUT_MS`    | integer \| undefined | (optional) |        |              |
-| `SQL_POSTGRES_POOL_ACQUIRE_TIMEOUT_MS` | integer              | `10000`    |        |              |
+| `SQL_POSTGRES_POOL_ACQUIRE_TIMEOUT_MS` | integer              | `15000`    |        |              |
 | `SQL_POSTGRES_CONNECT_TIMEOUT_MS`      | integer              | `10000`    |        |              |
 | `SQL_POSTGRES_STATEMENT_TIMEOUT_MS`    | integer              | `300000`   |        |              |
 | `SQL_POSTGRES_STREAM_IDLE_TIMEOUT_MS`  | integer              | `60000`    |        |              |

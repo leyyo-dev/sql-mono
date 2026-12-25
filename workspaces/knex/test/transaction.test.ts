@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { testMatch } from '@leyyo/core/testing';
-import { sqls, type SqlBase, type SqlServerOptions } from '@leyyo/sql';
+import { SqlDeadlockError, sqls, type SqlBase, type SqlServerOptions } from '@leyyo/sql';
 import { knexes, SqlKnex, SqlKnexHost, type SqlKnexType } from '@leyyo/sql-knex';
 import { SqlMssql } from '@leyyo/sql-mssql';
 import { SqlMysql } from '@leyyo/sql-mysql';
@@ -220,6 +220,88 @@ describe.skipIf(env['SQL_MYSQL_HOST'] === undefined)(
       await covers(database, item);
       await clear(item);
       await nests(database, item);
+      await database.close();
+    });
+
+    test('[sql-t504] a deadlock knex hears ends the transaction it joined: nothing after it is kept', async () => {
+      const options = server('SQL_MYSQL');
+      const database = SqlMysql.create().configure(options).attach();
+      const item = await shared(database, 'mysql', options);
+      await database.execute("INSERT INTO knex_tx_note (id, title) VALUES (1, 'a'), (2, 'b')");
+      const touch = (id: number): Promise<unknown> =>
+        database.execute(`UPDATE knex_tx_note SET title = 'other' WHERE id = ${String(id)}`);
+      const held = Promise.withResolvers<undefined>();
+      const other = Promise.withResolvers<undefined>();
+      // The larger transaction: MySQL rolls the smaller one back.
+      const winner = database.transaction(async () => {
+        await database.execute(
+          "INSERT INTO knex_tx_note (id, title) VALUES (11, 'w'), (12, 'w'), (13, 'w'), (14, 'w')",
+        );
+        await touch(2);
+        held.resolve(undefined);
+        await other.promise;
+        await touch(1);
+      });
+      await held.promise;
+      const loser = database.transaction(async () => {
+        await touch(1);
+        other.resolve(undefined);
+        await assert.rejects(
+          Promise.resolve(item.native('knex_tx_note').where({ id: 2 }).update({ title: 'x' })),
+          { errno: 1213 },
+        );
+        await assert.rejects(
+          Promise.resolve(item.native('knex_tx_note').insert({ id: 21, title: 'x' })),
+          { errno: 1213 },
+        );
+        await assert.rejects(
+          database.execute("INSERT INTO knex_tx_note (id, title) VALUES (22, 'x')"),
+          SqlDeadlockError,
+        );
+      });
+      await assert.rejects(loser, SqlDeadlockError);
+      await winner;
+      testMatch.same(await idsOf(item), [1, 2, 11, 12, 13, 14]);
+      await database.close();
+    });
+
+    test('[sql-t507] a deadlock a stream hears ends the joined transaction too, and no stream runs after it', async () => {
+      const options = server('SQL_MYSQL');
+      const database = SqlMysql.create().configure(options).attach();
+      const item = await shared(database, 'mysql', options);
+      await database.execute("INSERT INTO knex_tx_note (id, title) VALUES (1, 'a'), (2, 'b')");
+      const touch = (id: number): Promise<unknown> =>
+        database.execute(`UPDATE knex_tx_note SET title = 'other' WHERE id = ${String(id)}`);
+      const read = async (): Promise<void> => {
+        for await (const row of item.native('knex_tx_note').where({ id: 2 }).forUpdate().stream()) {
+          assert.ok(row);
+        }
+      };
+      const held = Promise.withResolvers<undefined>();
+      const other = Promise.withResolvers<undefined>();
+      const winner = database.transaction(async () => {
+        await database.execute(
+          "INSERT INTO knex_tx_note (id, title) VALUES (11, 'w'), (12, 'w'), (13, 'w'), (14, 'w')",
+        );
+        await touch(2);
+        held.resolve(undefined);
+        await other.promise;
+        await touch(1);
+      });
+      await held.promise;
+      const loser = database.transaction(async () => {
+        await touch(1);
+        other.resolve(undefined);
+        await assert.rejects(read(), { errno: 1213 });
+        await assert.rejects(read(), { errno: 1213 });
+        await assert.rejects(
+          database.execute("INSERT INTO knex_tx_note (id, title) VALUES (22, 'x')"),
+          SqlDeadlockError,
+        );
+      });
+      await assert.rejects(loser, SqlDeadlockError);
+      await winner;
+      testMatch.same(await idsOf(item), [1, 2, 11, 12, 13, 14]);
       await database.close();
     });
   },

@@ -550,6 +550,7 @@ describe('time limits on a MySQL pool (dsr.10.3)', () => {
           release: () => undefined,
         }),
       end: () => Promise.resolve(),
+      on: () => undefined,
     };
     return {
       promisePool,
@@ -643,7 +644,8 @@ describe('time limits on a MySQL pool (dsr.10.3)', () => {
     const { item, fake } = await open({ statementTimeoutMs: 1234 });
     fake.free();
     await assert.rejects(item.native.selectFrom('kysely_note').selectAll().execute());
-    testMatch.same(killQuery.mock.calls, [[1]]);
+    assert.equal(killQuery.mock.calls[0]?.[0], 1);
+    assert.equal(killQuery.mock.calls.length, 1);
   });
 });
 

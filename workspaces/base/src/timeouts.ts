@@ -7,7 +7,11 @@
 export const SQL_TIMEOUT_DEFAULTS: Readonly<{
   /** How long opening a connection may take (`connectTimeoutMs`). */
   connectMs: number;
-  /** How long a caller waits for a free connection of the pool (`pool.acquireTimeoutMs`). */
+  /**
+   * How long a caller waits for a free connection of the pool (`pool.acquireTimeoutMs`). Longer than
+   * `connectMs`: the wait covers the opening of a new connection too, and a server that does not
+   * answer is then reported as down, not as a busy pool.
+   */
   acquireMs: number;
   /** How long a statement may run (`statementTimeoutMs`). */
   statementMs: number;
@@ -30,7 +34,7 @@ export const SQL_TIMEOUT_DEFAULTS: Readonly<{
   closeMs: number;
 }> = {
   connectMs: 10_000,
-  acquireMs: 10_000,
+  acquireMs: 15_000,
   statementMs: 300_000,
   streamIdleMs: 60_000,
   fileAcquireMs: 60_000,

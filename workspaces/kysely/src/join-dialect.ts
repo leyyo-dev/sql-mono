@@ -75,8 +75,11 @@ export class SqlKyselyJoinDialect implements Dialect {
 class SqlKyselyJoinDriver implements Driver {
   private readonly _driver: Driver;
   private readonly _database: SqlBase;
-  /** The borrowed connections, each with the savepoints of the Kysely transactions open on it. */
-  private readonly _joined = new Map<DatabaseConnection, string[]>();
+  /**
+   * The borrowed connections, each with the savepoints of the Kysely transactions open on it and how
+   * often it is borrowed now: queries side by side in one transaction share it.
+   */
+  private readonly _joined = new Map<DatabaseConnection, { open: string[]; borrowed: number }>();
 
   constructor(driver: Driver, database: SqlBase) {
     this._driver = driver;
@@ -93,8 +96,10 @@ class SqlKyselyJoinDriver implements Driver {
     // Read before the pool is asked: the pool reads it in the same call.
     const isJoined = this._database.activeNative() !== undefined;
     const connection = await this._driver.acquireConnection(...args);
-    if (isJoined && !this._joined.has(connection)) {
-      this._joined.set(connection, []);
+    if (isJoined) {
+      const state = this._joined.get(connection) ?? { open: [], borrowed: 0 };
+      state.borrowed += 1;
+      this._joined.set(connection, state);
     }
     return connection;
   }
@@ -103,7 +108,7 @@ class SqlKyselyJoinDriver implements Driver {
     connection: DatabaseConnection,
     settings: TransactionSettings,
   ): Promise<void> {
-    const open = this._joined.get(connection);
+    const open = this._joined.get(connection)?.open;
     if (open === undefined) {
       return this._driver.beginTransaction(connection, settings);
     }
@@ -114,7 +119,7 @@ class SqlKyselyJoinDriver implements Driver {
   }
 
   async commitTransaction(connection: DatabaseConnection): Promise<void> {
-    const name = this._joined.get(connection)?.pop();
+    const name = this._joined.get(connection)?.open.pop();
     if (name === undefined) {
       return this._driver.commitTransaction(connection);
     }
@@ -122,7 +127,7 @@ class SqlKyselyJoinDriver implements Driver {
   }
 
   async rollbackTransaction(connection: DatabaseConnection): Promise<void> {
-    const name = this._joined.get(connection)?.pop();
+    const name = this._joined.get(connection)?.open.pop();
     if (name === undefined) {
       return this._driver.rollbackTransaction(connection);
     }
@@ -134,12 +139,13 @@ class SqlKyselyJoinDriver implements Driver {
     connection: DatabaseConnection,
     ...rest: Parameters<Driver['releaseConnection']> extends [unknown, ...infer R] ? R : never
   ): Promise<void> {
-    const open = this._joined.get(connection);
-    if (open === undefined) {
+    const state = this._joined.get(connection);
+    if (state === undefined) {
       return this._driver.releaseConnection(connection, ...rest);
     }
     // Borrowed from the transaction, which gives its client back itself.
-    if (open.length === 0) {
+    state.borrowed -= 1;
+    if (state.borrowed === 0) {
       this._joined.delete(connection);
     }
     return Promise.resolve();

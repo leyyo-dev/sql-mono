@@ -347,9 +347,13 @@ export class SqlSetup<D extends SqlBase, O extends object, C extends object = O,
     this._leyyo ??= {
       build: () => {
         this._assertOpen();
-        const database = this._build();
-        sqls.$leyyo.untrack(this);
-        return database;
+        // Also when the build fails: the caller has the error, and the pool must not build this
+        // connection of another area again and report it at its next read.
+        try {
+          return this._build();
+        } finally {
+          sqls.$leyyo.untrack(this);
+        }
       },
     };
     return this._leyyo;

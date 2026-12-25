@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.59 (2026-12-25)
+
+sql: a connection another area builds for itself is not built again by the pool when that build failed
+
 ## 2.0.58 (2026-12-25)
 
 sql: deadlocks, time limits and closing connections hold in every driver

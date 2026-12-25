@@ -34,6 +34,14 @@ describe('only the application attaches (prv.6.5, prv.6.6)', () => {
     );
   });
 
+  test('[sql-t512] a database another area builds for itself is not built again by the pool when that build failed', () => {
+    assert.throws(
+      () => FakeDatabase.create('own').$leyyo.build(),
+      testMatch.error({ code: 'leyyo.sql.missing-options' }),
+    );
+    assert.deepEqual(sqls.list(), []);
+  });
+
   test('[sql-t41] another package builds a connection it owns through sqlLayerConnections.build: no attach, not in the pool', () => {
     packageGuard.register(
       '@test/attacher',

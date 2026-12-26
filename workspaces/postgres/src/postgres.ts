@@ -428,9 +428,15 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
     return e instanceof Error && e.message === SILENT_MESSAGE;
   }
 
-  /** A listener holds its client until it stops. */
-  protected override poolMaxOf(native: Pool): number {
-    return native.options.max - this._listeners.size;
+  /**
+   * A listener holds its client until it stops. A pool without `options` (a stand-in of a test, a
+   * library that only looks like pg) tells no size, so nothing is limited.
+   */
+  protected override poolMaxOf(native: {
+    readonly options?: { readonly max: number };
+  }): number | undefined {
+    const max = native.options?.max;
+    return max === undefined ? undefined : max - this._listeners.size;
   }
 
   protected override async begin(

@@ -112,6 +112,14 @@ describe('error mapping', () => {
     }
   });
 
+  test('[sql-t517] the free connection is counted from pool.max; a stand-in pool without options limits nothing', () => {
+    const db = SqlPostgres.create().configure(SQL).attach() as unknown as {
+      poolMaxOf(native: object): number | undefined;
+    };
+    assert.equal(db.poolMaxOf({ options: { max: 7 } }), 7);
+    assert.equal(db.poolMaxOf({}), undefined);
+  });
+
   test('[sql-t240] RAISE EXCEPTION keeps its message; a constraint keeps its name', () => {
     const db = SqlPostgres.create().configure(SQL).attach();
     const raised = db.mapError(

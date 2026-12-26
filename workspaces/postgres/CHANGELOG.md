@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.42 (2026-12-26)
+
+postgres: a stand-in pool without options no longer fails a transaction (sql-t517)
+
 ## 2.0.41 (2026-12-26)
 
 sql: open transactions leave one connection of the pool free for the work beside them (sql-t513 to sql-t516)

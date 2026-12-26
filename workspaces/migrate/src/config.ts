@@ -24,6 +24,16 @@ export class SqlMigrateConfig {
    */
   @Field('boolean')
   shouldCheck = true;
+
+  /**
+   * `SQL_MIGRATE_IS_ALL_OR_NOTHING`: a failing migration takes back the migrations the same run
+   * applied before it, so a run applies all of its pending migrations or none (TypeORM's
+   * `--transaction all`, Flyway's `group`). Only on a database that rolls back schema changes
+   * (PostgreSQL, SQL Server, SQLite); on another the run is refused before its first step. Off by
+   * default: the migrations applied before a failure stay applied. Seeds are not affected.
+   */
+  @Field('boolean')
+  isAllOrNothing = false;
 }
 
 /** Whether the seeds run when the application starts, `SQL_SEED_*`. */

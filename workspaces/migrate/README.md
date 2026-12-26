@@ -83,7 +83,10 @@ migrations.define({
   runs; a step in the history that no longer exists is a warning. Fix a mistake with a new step.
 - **Transactions.** On PostgreSQL, SQL Server and SQLite every step runs in a transaction (a
   savepoint of the run's transaction), so a failing step leaves neither its DDL nor its history
-  row; the steps before it stay applied. MySQL, Oracle, Firebird and the NewSQL databases commit DDL on their own (Firebird's takes
+  row; the steps before it stay applied, unless `SQL_MIGRATE_IS_ALL_OR_NOTHING` is on: then a
+  failing migration takes back the migrations of its run too, with their history rows, and a
+  warning names them (`Migrations taken back with the failed one`; TypeORM's `--transaction all`,
+  Flyway's `group`; seeds are not affected; sql-t519, sql-t520). MySQL, Oracle, Firebird and the NewSQL databases commit DDL on their own (Firebird's takes
   effect only at commit) (or run
   it outside transactions): a failing step
   there may leave part of its statements applied (not recorded), so keep one DDL statement per
@@ -220,16 +223,17 @@ whose steps are SQL files only imports it for that, in `src/main.ts`:
 import '@leyyo/sql-migrate';
 ```
 
-| How                        | What                                                                            |
-| -------------------------- | ------------------------------------------------------------------------------- |
-| `leyyo run sql.migrate`    | the migrations of every attached connection that has some                       |
-| `leyyo run sql.seed`       | the seeds of `DEPLOY_ENV` of every attached connection that has some            |
-| `... --postgres`           | only the PostgreSQL connection `main`                                           |
-| `... --mysql reports`      | only the MySQL connection `reports`; `--<tech> [name]` may repeat               |
-| `SQL_MIGRATE_ON_START`     | migrations at start (`leyyo start --migrate`), off by default                   |
-| `SQL_SEED_ON_START`        | seeds at start (`leyyo start --seed`), off by default                           |
-| `SQL_MIGRATE_SHOULD_CHECK` | with `SQL_MIGRATE_ON_START` off, a check of the history at start, on by default |
-| `sqlMigrate.migrate(...)`  | the same from code, with the arguments of the task; `sqlMigrate.seed(...)`      |
+| How                             | What                                                                                                                                                                                                        |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `leyyo run sql.migrate`         | the migrations of every attached connection that has some                                                                                                                                                   |
+| `leyyo run sql.seed`            | the seeds of `DEPLOY_ENV` of every attached connection that has some                                                                                                                                        |
+| `... --postgres`                | only the PostgreSQL connection `main`                                                                                                                                                                       |
+| `... --mysql reports`           | only the MySQL connection `reports`; `--<tech> [name]` may repeat                                                                                                                                           |
+| `SQL_MIGRATE_ON_START`          | migrations at start (`leyyo start --migrate`), off by default                                                                                                                                               |
+| `SQL_SEED_ON_START`             | seeds at start (`leyyo start --seed`), off by default                                                                                                                                                       |
+| `SQL_MIGRATE_SHOULD_CHECK`      | with `SQL_MIGRATE_ON_START` off, a check of the history at start, on by default                                                                                                                             |
+| `SQL_MIGRATE_IS_ALL_OR_NOTHING` | a failing migration takes back the migrations of its run; PostgreSQL, SQL Server and SQLite only (elsewhere `leyyo.sql.migrate.all-or-nothing-unsupported` before the first step, sql-t521), off by default |
+| `sqlMigrate.migrate(...)`       | the same from code, with the arguments of the task; `sqlMigrate.seed(...)`                                                                                                                                  |
 
 A task runs after the bootstrap stage, with the container ready; a connection that is not eager
 opens on the task's first statement on it. At start, the migrations run at bootstrap right after

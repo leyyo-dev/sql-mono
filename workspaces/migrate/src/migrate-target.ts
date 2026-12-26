@@ -1,4 +1,4 @@
-import { DeveloperError, logger } from '@leyyo/core';
+import { config, DeveloperError, logger } from '@leyyo/core';
 import {
   SqlDeadlockError,
   SqlTimeoutError,
@@ -17,6 +17,7 @@ import {
   type MigrateTarget,
 } from '@leyyo/migrate';
 import { retryTool } from '@leyyo/util-retry';
+import { SqlMigrateConfig } from './config.ts';
 
 const log = logger.named('leyyo.sql.SqlMigrateTarget');
 
@@ -236,6 +237,14 @@ interface OpenStep {
   readonly isAgain: boolean;
 }
 
+/** What a run did so far, for the all-or-nothing migrations. */
+interface RunState {
+  /** The versions of the migrations the run applied, in order. */
+  readonly migrations: number[];
+  /** Whether the step that failed was a migration. */
+  isMigrationFailed: boolean;
+}
+
 /** A transaction held open by code outside it, until `end`. */
 interface HeldTransaction {
   readonly tx: SqlTransaction;
@@ -309,6 +318,8 @@ export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
   ): Promise<T> {
     const db = this._db;
     const dialect = this._dialect;
+    const state: RunState = { migrations: [], isMigrationFailed: false };
+    const isAllOrNothing = this._isAllOrNothing();
     let failure: { readonly error: unknown } | undefined;
     let result: T | undefined;
     try {
@@ -323,9 +334,14 @@ export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
           await this._lock(db);
         }
         try {
-          result = await work(this._session(db));
+          result = await work(this._session(db, state));
         } catch (e) {
           failure = { error: e };
+          if (isAllOrNothing && state.isMigrationFailed) {
+            // Thrown inside, the transaction is rolled back: the migrations of the run before the
+            // failed one and their rows of the history go with it.
+            throw e;
+          }
         }
       });
     } catch (e) {
@@ -337,6 +353,32 @@ export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
       throw failure.error;
     }
     return result as T;
+  }
+
+  /** `SQL_MIGRATE_IS_ALL_OR_NOTHING`, read when a run takes the lock. */
+  private _isAllOrNothing(): boolean {
+    return config.get(SqlMigrateConfig).isAllOrNothing;
+  }
+
+  /**
+   * Refuses a migration on a database that does not roll back schema changes while the setting is
+   * on: before its first step, so nothing is applied.
+   * @throws {DeveloperError} `leyyo.sql.migrate.all-or-nothing-unsupported`.
+   */
+  private _assertAllOrNothing(): void {
+    if (this._dialect.isTransactional || !this._isAllOrNothing()) {
+      return;
+    }
+    throw new DeveloperError(
+      'leyyo.sql.migrate.all-or-nothing-unsupported',
+      `The ${this.tech} connection ${this.name} cannot take back the migrations of a run`,
+      {
+        tech: this.tech,
+        connection: this.name,
+        hint: 'This database commits each schema statement on its own, so the migrations applied before a failure cannot be rolled back.',
+        fix: 'Unset SQL_MIGRATE_IS_ALL_OR_NOTHING for this application, or keep its migrations on PostgreSQL, SQL Server or SQLite.',
+      },
+    );
   }
 
   /**
@@ -490,12 +532,15 @@ export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
   }
 
   /** The history and the steps on `history` (the connection, or the transaction of the lock). */
-  private _session(history: SqlExecutor): MigrateSession<SqlBase> {
+  private _session(history: SqlExecutor, state?: RunState): MigrateSession<SqlBase> {
     const db = this._db;
     const dialect = this._dialect;
     return {
       applied: () => this._read(history),
       apply: async (step: MigrateStep<SqlBase>): Promise<number> => {
+        if (step.kind === 'migration') {
+          this._assertAllOrNothing();
+        }
         const savepoint = dialect.savepoint;
         if (savepoint !== undefined) {
           await db.execute(savepoint.save);
@@ -524,8 +569,23 @@ export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
           if (savepoint?.release !== undefined) {
             await db.execute(savepoint.release);
           }
+          if (step.kind === 'migration') {
+            state?.migrations.push(step.version);
+          }
           return durationMs;
         } catch (e) {
+          if (state !== undefined && step.kind === 'migration') {
+            state.isMigrationFailed = true;
+            if (state.migrations.length > 0 && this._isAllOrNothing()) {
+              // The engine logged each of them as applied; this line says they are taken back.
+              log.warn('Migrations taken back with the failed one', {
+                tech: this.tech,
+                connection: this.name,
+                versions: [...state.migrations],
+                failed: step.version,
+              });
+            }
+          }
           if (savepoint !== undefined) {
             // A rollback that fails leaves the transaction to fail its commit; the step's error
             // says why.

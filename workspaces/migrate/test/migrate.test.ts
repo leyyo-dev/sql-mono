@@ -221,6 +221,57 @@ describe('migrations', () => {
     assert.doesNotMatch(inspect(calls, { depth: 12 }), /hunter2/);
   });
 
+  test('[sql-t519] SQL_MIGRATE_IS_ALL_OR_NOTHING: a failing migration takes back the migrations of its run, with their history, and says so', async () => {
+    const db = await sqlite();
+    load({ SQL_MIGRATE_IS_ALL_OR_NOTHING: 'true' });
+    write('migrations/sqlite/main/V1__one.sql', 'CREATE TABLE one (id integer);');
+    write('migrations/sqlite/main/V2__two.sql', 'CREATE TABLE two (id integer);');
+    write('migrations/sqlite/main/V3__broken.sql', 'INSERT INTO missing VALUES (1);');
+    const logs = recordLogs();
+    await assert.rejects(sqlMigrate.migrate());
+    testMatch.same(await tablesOf(db), []);
+    // The history table was made in the same transaction, so it is gone too.
+    const { rows } = await db.execute(
+      "SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'leyyo_migrations'",
+    );
+    testMatch.same(rows, [{ n: 0 }]);
+    testMatch.like(
+      logs.warn.mock.calls.find((c) => c[0] === 'Migrations taken back with the failed one'),
+      [
+        'Migrations taken back with the failed one',
+        { tech: 'sqlite', connection: 'main', versions: [1, 2], failed: 3 },
+      ],
+    );
+    // Fixed, the next run applies all three.
+    write('migrations/sqlite/main/V3__broken.sql', 'CREATE TABLE three (id integer);');
+    const [report] = await sqlMigrate.migrate();
+    testMatch.same(
+      report?.applied.map((a) => a.version),
+      [1, 2, 3],
+    );
+  });
+
+  test('[sql-t520] without SQL_MIGRATE_IS_ALL_OR_NOTHING the migrations before a failure stay, and seeds keep theirs with it on', async () => {
+    const db = await sqlite();
+    write('migrations/sqlite/main/V1__one.sql', 'CREATE TABLE one (id integer);');
+    write('migrations/sqlite/main/V2__broken.sql', 'INSERT INTO missing VALUES (1);');
+    const logs = recordLogs();
+    await assert.rejects(sqlMigrate.migrate());
+    testMatch.same(await tablesOf(db), ['one']);
+    assert.ok(
+      !logs.warn.mock.calls.some((c) => c[0] === 'Migrations taken back with the failed one'),
+    );
+    config.$testReset();
+    load({ SQL_MIGRATE_IS_ALL_OR_NOTHING: 'true' });
+    write('migrations/sqlite/main/V2__broken.sql', 'CREATE TABLE two (id integer);');
+    await sqlMigrate.migrate();
+    write('seeds/sqlite/main/test/S1__first.sql', 'INSERT INTO one VALUES (1);');
+    write('seeds/sqlite/main/test/S2__broken.sql', 'INSERT INTO missing VALUES (1);');
+    await assert.rejects(sqlMigrate.seed());
+    const { rows } = await db.execute('SELECT id FROM one');
+    testMatch.same(rows, [{ id: 1 }]);
+  });
+
   test('[sql-t156] a step in the history that no longer exists is a warning', async () => {
     await sqlite();
     write('migrations/sqlite/main/V1__one.sql', 'CREATE TABLE one (id integer);');

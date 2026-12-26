@@ -1,5 +1,6 @@
 {
   "leyyo.sql.migrate.SqlMigrateConfig": "2.0.0",
+  "leyyo.sql.migrate.SqlMigrateConfig.isAllOrNothing": "2.0.0",
   "leyyo.sql.migrate.SqlMigrateConfig.onStart": "2.0.0",
   "leyyo.sql.migrate.SqlMigrateConfig.shouldCheck": "2.0.0",
   "leyyo.sql.migrate.SqlSeedConfig": "2.0.0",

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.37 (2026-12-27)
+
+sql-migrate: SQL_MIGRATE_IS_ALL_OR_NOTHING, a failing migration takes back the migrations of its run (nvl-1046, sql-t519 to sql-t521)
+
 ## 2.0.36 (2026-12-26)
 
 sql-migrate: a failing statement is logged by its number, line and masked text (nvl-1046, sql-t518)

@@ -45,6 +45,42 @@ describe.skipIf(env['host'] === undefined)('MySQL', () => {
     config.$testReset();
   });
 
+  test('[sql-t521] SQL_MIGRATE_IS_ALL_OR_NOTHING is refused before the first step: MySQL commits each schema statement on its own', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'leyyo-migrate-'));
+    packageAssets.useAppDir(dir);
+    try {
+      config.load({
+        sources: [
+          testTool.source({ DEPLOY_ENV: 'test', SQL_MIGRATE_IS_ALL_OR_NOTHING: 'true' }, 'env'),
+        ],
+      });
+      const db = await connection('main');
+      await db.execute(`DROP TABLE IF EXISTS ${TABLE}`);
+      await db.execute('DROP TABLE IF EXISTS leyyo_migrations');
+      migrations.define({
+        connection: 'main',
+        version: 1,
+        name: 'create',
+        up: async (d) => {
+          await d.execute(`CREATE TABLE ${TABLE} (id int)`);
+        },
+      });
+      await assert.rejects(sqlMigrate.migrate(), (e: unknown) => {
+        testMatch.like(e, {
+          code: 'leyyo.sql.migrate.all-or-nothing-unsupported',
+          params: { tech: 'mysql', connection: 'main' },
+        });
+        return true;
+      });
+      const { rows } = await db.execute(
+        `SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '${TABLE}'`,
+      );
+      assert.equal(Number(rows[0]?.['n']), 0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('[sql-t416] the check reads the history without the lock; a missing one is empty and stays missing', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'leyyo-migrate-'));
     packageAssets.useAppDir(dir);

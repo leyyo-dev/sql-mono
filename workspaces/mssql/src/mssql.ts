@@ -49,6 +49,9 @@ const ISOLATION: Readonly<Record<SqlIsolation, keyof MssqlLibrary['ISOLATION_LEV
 /** The rows a stream keeps before it pauses its request. */
 const STREAM_BUFFER = 500;
 
+/** The connections of the pool when the options give no `pool.max`, mssql's own. */
+const DEFAULT_POOL_MAX = 10;
+
 /**
  * The setup of `SqlMssql`: `.configure(...)`, `.native(...)` with the config of mssql
  * (`options.instanceName`, `options.trustServerCertificate`, `authentication`, ...), `.attach()`.
@@ -270,6 +273,10 @@ export class SqlMssql extends SqlBase<ConnectionPool, SqlMssqlOptions> {
    */
   override activeNative(candidate?: object): Transaction | undefined {
     return super.activeNative(candidate) as Transaction | undefined;
+  }
+
+  protected override poolMaxOf(): number {
+    return this.$leyyo.options().pool?.max ?? this._library.pool?.max ?? DEFAULT_POOL_MAX;
   }
 
   /**

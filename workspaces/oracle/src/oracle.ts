@@ -460,6 +460,10 @@ export class SqlOracle extends SqlBase<Pool, SqlOracleOptions> {
     return super.activeNative(candidate) as Connection | undefined;
   }
 
+  protected override poolMaxOf(native: Pool): number {
+    return native.poolMax;
+  }
+
   /**
    * A transaction on one connection of the pool. Oracle has two isolation levels: read
    * uncommitted runs as read committed, repeatable read as serializable, the next stronger one

@@ -106,6 +106,9 @@ const CLOSED_MESSAGE = 'when connection is in closed state';
 /** The code of mysql2 for a statement that ran past its own `timeout`. */
 const STATEMENT_TIMEOUT = 'PROTOCOL_SEQUENCE_TIMEOUT';
 
+/** The connections of the pool when the options give no `pool.max`, mysql2's own. */
+const DEFAULT_POOL_MAX = 10;
+
 /** The attribute every connection of a pool tells the server when it logs in: whose it is. */
 const POOL_ATTRIBUTE = 'leyyo_pool';
 
@@ -357,6 +360,10 @@ export class SqlMysql extends SqlBase<Pool, SqlMysqlOptions> {
    */
   override activeNative(candidate?: object): PoolConnection | undefined {
     return super.activeNative(candidate) as PoolConnection | undefined;
+  }
+
+  protected override poolMaxOf(): number {
+    return this._config?.connectionLimit ?? DEFAULT_POOL_MAX;
   }
 
   /**

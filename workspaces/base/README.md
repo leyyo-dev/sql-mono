@@ -180,6 +180,17 @@ await db.batch('INSERT INTO tags (id, name) VALUES ($1, $2)', tags.map((t) => [t
 - `outsideTransaction(work)` runs `work` outside the open transaction, on other connections of the
   pool: what it writes is kept when the transaction is rolled back (a counter, an audit line;
   sql-t502). The transaction keeps its connection and locks meanwhile, so the pool needs a second one.
+- Open transactions leave one connection of the pool free for that work: with `pool.max` 10 at most
+  9 are open at once, and the next one waits for its turn, at most `pool.acquireTimeoutMs`
+  (`SqlTimeoutError`, `op` `acquire`). Work beside an open transaction (`outsideTransaction`,
+  `requires-new`) never waits for a turn. A pool of one has none to leave. Work beside that needs
+  a third connection of its own may still wait for good (until the timeout) in a full pool.
+
+  **Behaviour change (2026-12-26):** transactions could take the whole pool; when each then needed a second
+  connection (a counter), all of them waited for each other and failed after the timeout
+  (sql-t513, sql-t514). A pool of 2 runs one transaction at a time now: raise `pool.max` where two
+  must be open at once.
+
 - `stream` reads rows as they come where the library can (a server-side cursor on PostgreSQL,
   row streams on MySQL, SQL Server and Oracle, `iterate` on SQLite); breaking off the loop ends
   the statement. In a transaction `tx.stream` reads through the transaction's connection

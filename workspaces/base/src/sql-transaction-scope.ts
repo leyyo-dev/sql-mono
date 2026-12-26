@@ -3,7 +3,8 @@ import type { SqlTransaction } from './base.ts';
 
 /** The open transaction of a connection in the running call, and whether it is still open. */
 interface Active {
-  readonly tx: SqlTransaction;
+  /** `undefined` in work that runs beside it (`without`). */
+  readonly tx: SqlTransaction | undefined;
   readonly isOpen: () => boolean;
 }
 
@@ -18,6 +19,8 @@ export interface SqlTransactionScope {
   current(name: string): SqlTransaction | undefined;
   /** Runs `fn` with `tx` as the open transaction of `name`. */
   run<R>(name: string, tx: SqlTransaction, isOpen: () => boolean, fn: () => R): R;
+  /** Whether the running call is work beside an open transaction of `name`, which waits for it. */
+  isBeside(name: string): boolean;
   /** Runs `fn` with no open transaction of `name` (one that suspends the caller's). */
   without<R>(name: string, fn: () => R): R;
 }
@@ -31,6 +34,11 @@ class SqlTransactionScopeImpl implements SqlTransactionScope {
     return active?.isOpen() === true ? active.tx : undefined;
   }
 
+  isBeside(name: string): boolean {
+    const active = this._store.getStore()?.get(name);
+    return active !== undefined && active.tx === undefined && active.isOpen();
+  }
+
   run<R>(name: string, tx: SqlTransaction, isOpen: () => boolean, fn: () => R): R {
     const next = new Map(this._store.getStore());
     next.set(name, { tx, isOpen });
@@ -39,11 +47,12 @@ class SqlTransactionScopeImpl implements SqlTransactionScope {
 
   without<R>(name: string, fn: () => R): R {
     const current = this._store.getStore();
-    if (current?.has(name) !== true) {
+    const active = current?.get(name);
+    if (active?.tx === undefined) {
       return fn();
     }
     const next = new Map(current);
-    next.delete(name);
+    next.set(name, { tx: undefined, isOpen: active.isOpen });
     return this._store.run(next, fn);
   }
 }

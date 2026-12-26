@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.12 (2026-12-26)
+
+sql: open transactions leave one connection of the pool free for the work beside them (sql-t513 to sql-t516)
+
 ## 2.0.11 (2026-12-25)
 
 sql: a connection another area builds for itself is not built again by the pool when that build failed

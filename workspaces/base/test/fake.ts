@@ -93,6 +93,10 @@ export class FakeDatabase extends SqlBase<FakeClient, SqlFileOptions> {
   openGate: Promise<void> | undefined;
   /** The clients `open` gave, in order. */
   readonly clients: FakeClient[] = [];
+  /** The size of the pool the fake pretends to have; no pool without it. */
+  poolMax: number | undefined;
+  /** How long a transaction waits for its turn. */
+  acquireMs = 1000;
   /** When set, a transaction gives it as its native client (`activeNative`); none without it. */
   transactionClient: object | undefined;
   /** When set, `shut` waits for it before the client counts as closed. */
@@ -160,6 +164,14 @@ export class FakeDatabase extends SqlBase<FakeClient, SqlFileOptions> {
     } finally {
       this.held--;
     }
+  }
+
+  protected override poolMaxOf(): number | undefined {
+    return this.poolMax;
+  }
+
+  protected override acquireTimeoutOf(): number {
+    return this.acquireMs;
   }
 
   /** Writes BEGIN (with its options), COMMIT and ROLLBACK into the calls. */

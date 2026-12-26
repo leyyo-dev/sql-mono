@@ -428,6 +428,11 @@ export class SqlPostgres extends SqlBase<Pool, SqlPostgresOptions> {
     return e instanceof Error && e.message === SILENT_MESSAGE;
   }
 
+  /** A listener holds its client until it stops. */
+  protected override poolMaxOf(native: Pool): number {
+    return native.options.max - this._listeners.size;
+  }
+
   protected override async begin(
     native: Pool,
     options: SqlTransactionOptions,

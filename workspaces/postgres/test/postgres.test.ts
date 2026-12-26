@@ -59,6 +59,14 @@ describe.skipIf(!isSet)('PostgreSQL server', () => {
         .configure(config.get(SqlPostgresConfig))
         .uniques(uniques ?? {})
         .attach(),
+    attachPool: (name, poolMax) =>
+      SqlPostgres.create(name)
+        .configure(
+          Object.assign({}, config.get(SqlPostgresConfig), {
+            pool: { max: poolMax, acquireTimeoutMs: 10_000 },
+          }),
+        )
+        .attach(),
     insertNative: (native, t, id, name) =>
       (native as PoolClient).query(`INSERT INTO ${t} (id, name) VALUES ($1, $2)`, [id, name]),
     dialect: {

@@ -27,6 +27,7 @@ import { sqlLimits } from './limits.ts';
 import type { SqlConnectionScope } from './sql-connection-scope.ts';
 import type { SqlIsolation } from './sql-isolation.ts';
 import { sqlTransactionScope } from './sql-transaction-scope.ts';
+import { TransactionSlots } from './transaction-slots.ts';
 import { sqlHooks, type SqlHook } from './hooks.ts';
 import { sqlMetrics } from './metrics.ts';
 import { sqlStatementLog, type SqlStatement } from './statement-log.ts';
@@ -284,6 +285,10 @@ export abstract class SqlBase<
   private readonly _transactionNatives = new WeakMap<SqlTransaction, object | undefined>();
   /** The outermost transaction of a savepoint's one; a transaction of its own has no entry. */
   private readonly _transactionRoots = new WeakMap<SqlTransaction, SqlTransaction>();
+  /** The turns of the transactions, which leave one connection of the pool free. */
+  private readonly _slots = new TransactionSlots(() =>
+    this._native === undefined ? undefined : this.poolMaxOf?.(this._native),
+  );
   private _savepoints = 0;
   private _native: N | undefined;
   private readonly _settings: SqlSettings<O, C>;
@@ -572,6 +577,13 @@ export abstract class SqlBase<
     const given = (options as { readonly statementTimeoutMs?: unknown }).statementTimeoutMs;
     return typeof given === 'number' ? given : SQL_TIMEOUT_DEFAULTS.statementMs;
   }
+
+  /**
+   * The most connections the pool of `native` may have now, less those held for good (a `LISTEN`):
+   * of a pool of two or more, open transactions leave one free for the work beside them.
+   * A driver without it, or `undefined`, has no pool or no limit.
+   */
+  protected poolMaxOf?(native: N): number | undefined;
 
   /**
    * How long a caller waits for a free connection of the pool: `pool.acquireTimeoutMs` of the
@@ -950,8 +962,45 @@ export abstract class SqlBase<
    */
   protected readonly transactionRetries: number = 0;
 
-  /** One run of a transaction. */
+  /**
+   * One run of a transaction, once open transactions leave a connection of the pool free for the
+   * work beside them. A transaction beside an open one takes that connection: the open one waits
+   * for it.
+   */
   private async _transactionOnce<T>(
+    work: (tx: SqlTransaction) => Promise<T>,
+    options: SqlTransactionOptions,
+  ): Promise<T> {
+    if (sqlTransactionScope.isBeside(this.name)) {
+      return this._transactionOn(work, options);
+    }
+    const connection = connections.find('sql', this.name);
+    connection?.assertUp();
+    // Opened first: the size of the pool is known then.
+    await this._openOnUse(connection);
+    const timeoutMs = this.acquireTimeoutOf(this._options());
+    const release = await this._slots.take(
+      timeoutMs,
+      () =>
+        new SqlTimeoutError(
+          `SQL database ${this.name} had no free connection for a transaction for ${String(timeoutMs)} ms`,
+          {
+            connection: this.name,
+            driver: this.tech,
+            op: 'acquire',
+            acquireTimeoutMs: timeoutMs,
+          },
+        ),
+    );
+    try {
+      return await this._transactionOn(work, options);
+    } finally {
+      release();
+    }
+  }
+
+  /** The transaction itself, on a connection of the pool. */
+  private async _transactionOn<T>(
     work: (tx: SqlTransaction) => Promise<T>,
     options: SqlTransactionOptions,
   ): Promise<T> {

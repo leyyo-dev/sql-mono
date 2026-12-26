@@ -59,6 +59,14 @@ describe.skipIf(!isSet)('Oracle server', () => {
         .configure(config.get(SqlOracleConfig))
         .uniques(uniques ?? {})
         .attach(),
+    attachPool: (name, poolMax) =>
+      SqlOracle.create(name)
+        .configure(
+          Object.assign({}, config.get(SqlOracleConfig), {
+            pool: { max: poolMax, acquireTimeoutMs: 10_000 },
+          }),
+        )
+        .attach(),
     insertNative: (native, t, id, name) =>
       (native as Connection).execute(`INSERT INTO ${t} (id, name) VALUES (:id, :name)`, {
         id,

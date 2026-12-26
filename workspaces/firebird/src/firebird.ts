@@ -384,6 +384,10 @@ export class SqlFirebird extends SqlBase<ConnectionPool, SqlFirebirdOptions> {
     return super.activeNative(candidate) as Transaction | undefined;
   }
 
+  protected override poolMaxOf(): number {
+    return this.$leyyo.options().pool?.max ?? DEFAULT_POOL_MAX;
+  }
+
   /**
    * A transaction on one connection of the pool, with the isolation level of the options (see
    * `ISOLATION`) and Firebird's `READ ONLY` for a read-only one. A batch goes through Firebird's

@@ -59,6 +59,14 @@ describe.skipIf(!isSet)('Firebird server', () => {
         .configure(config.get(SqlFirebirdConfig))
         .uniques(uniques ?? {})
         .attach(),
+    attachPool: (name, poolMax) =>
+      SqlFirebird.create(name)
+        .configure(
+          Object.assign({}, config.get(SqlFirebirdConfig), {
+            pool: { max: poolMax, acquireTimeoutMs: 10_000 },
+          }),
+        )
+        .attach(),
     insertNative: (native, t, id, name) =>
       (native as Transaction).queryAsync(`INSERT INTO ${t} (id, name) VALUES (?, ?)`, [id, name]),
     dialect: {

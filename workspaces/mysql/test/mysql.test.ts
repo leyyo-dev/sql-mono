@@ -65,6 +65,14 @@ describe.skipIf(!isSet)('MySQL server', () => {
         .configure(config.get(SqlMysqlConfig))
         .uniques(uniques ?? {})
         .attach(),
+    attachPool: (name, poolMax) =>
+      SqlMysql.create(name)
+        .configure(
+          Object.assign({}, config.get(SqlMysqlConfig), {
+            pool: { max: poolMax, acquireTimeoutMs: 10_000 },
+          }),
+        )
+        .attach(),
     insertNative: (native, t, id, name) =>
       (native as PoolConnection).query(`INSERT INTO ${t} (id, name) VALUES (?, ?)`, [id, name]),
     dialect: {

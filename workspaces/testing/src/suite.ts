@@ -67,6 +67,12 @@ export interface SqlSuiteTarget {
    * `.uniques(...)` of the setup when given.
    */
   readonly attach: (name: string, uniques?: SqlUniques) => SqlBase;
+  /**
+   * Creates an attached, unopened connection whose pool has at most `poolMax` connections. Given,
+   * the suite checks that open transactions leave one of them free for the work beside them;
+   * without it (a database without a pool) the test is skipped.
+   */
+  readonly attachPool?: (name: string, poolMax: number) => SqlBase;
   /** The statements of the database. */
   readonly dialect: SqlSuiteDialect;
   /**
@@ -131,6 +137,36 @@ export function sqlSuite(_file: number, target: SqlSuiteTarget): void {
       assert.equal(result.affected, 1);
       testMatch.same(result.rows, []);
     });
+  });
+
+  const { attachPool } = target;
+  describe.skipIf(attachPool === undefined)(`a full pool`, () => {
+    test(`[sql-t513] more transactions than connections, each with work beside it, all end`, async () => {
+      assert.ok(attachPool !== undefined);
+      const small = attachPool(`small-${suffix}`, 3);
+      const rows = `${table}_pool`;
+      await db.execute(dialect.create(rows));
+      try {
+        await small.connect();
+        const one = (id: number): Promise<void> =>
+          small.transaction(async (tx) => {
+            await tx.execute(dialect.insert(rows), dialect.params(id, `in ${String(id)}`));
+            // Long enough for every transaction that may to be open.
+            await testTool.settle(100);
+            const beside = id + 100;
+            await small.outsideTransaction(() =>
+              small.transaction((own) =>
+                own.execute(dialect.insert(rows), dialect.params(beside, `by ${String(id)}`)),
+              ),
+            );
+          });
+        await Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map(one));
+        assert.equal((await small.execute(dialect.selectAll(rows))).rows.length, 16);
+      } finally {
+        await small.close();
+        await db.execute(dialect.drop(rows));
+      }
+    }, 60_000);
   });
 
   describe(`errors`, () => {

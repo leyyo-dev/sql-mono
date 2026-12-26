@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/sql-mssql",
-  "version": "2.0.36",
+  "version": "2.0.37",
   "description": "The Microsoft SQL Server driver of the Leyyo SQL base, on mssql",
   "keywords": [
     "leyyo",

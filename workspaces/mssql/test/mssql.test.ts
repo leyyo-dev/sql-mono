@@ -56,6 +56,15 @@ describe.skipIf(!isSet)('MSSQL server', () => {
         .native({ options: { trustServerCertificate: true } })
         .uniques(uniques ?? {})
         .attach(),
+    attachPool: (name, poolMax) =>
+      SqlMssql.create(name)
+        .configure(
+          Object.assign({}, config.get(SqlMssqlConfig), {
+            pool: { max: poolMax, acquireTimeoutMs: 10_000 },
+          }),
+        )
+        .native({ options: { trustServerCertificate: true } })
+        .attach(),
     insertNative: (native, t, id, name) =>
       new mssql.Request(native as Transaction)
         .input('id', id)

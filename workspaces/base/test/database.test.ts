@@ -748,6 +748,87 @@ describe('transactions, streams and batches', () => {
     assert.equal(await db.outsideTransaction(() => Promise.resolve(1)), 1);
   });
 
+  test('[sql-t514] open transactions leave one connection of the pool free; the next ones wait in order, the work beside an open one never', async () => {
+    const db = FakeDatabase.create().configure(FILE).attach();
+    db.poolMax = 3;
+    await db.connect();
+    const gates = [1, 2, 3, 4].map(() => Promise.withResolvers<undefined>());
+    const begun: number[] = [];
+    const all = gates.map((gate, index) =>
+      db.transaction(async () => {
+        begun.push(index);
+        await gate.promise;
+        if (index === 0) {
+          // The two turns are taken, so these need the connection that is left.
+          await db.outsideTransaction(() => db.transaction((tx) => tx.execute('BESIDE')));
+        }
+      }),
+    );
+    await testTool.settle(20);
+    assert.deepEqual(begun, [0, 1]);
+    gates[0]?.resolve(undefined);
+    await all[0];
+    await testTool.settle(20);
+    assert.ok(db.native.calls.some((c) => c.sql === 'BESIDE'));
+    assert.deepEqual(begun, [0, 1, 2]);
+    gates[1]?.resolve(undefined);
+    await testTool.settle(20);
+    assert.deepEqual(begun, [0, 1, 2, 3]);
+    gates[2]?.resolve(undefined);
+    gates[3]?.resolve(undefined);
+    await Promise.all(all);
+  });
+
+  test('[sql-t515] a transaction without a turn in time is SqlTimeoutError and leaves the queue; one that fails gives its turn back', async () => {
+    const db = FakeDatabase.create().configure(FILE).attach();
+    db.poolMax = 2;
+    db.acquireMs = 30;
+    await db.connect();
+    const gate = Promise.withResolvers<undefined>();
+    const own = new TypeError('a bug of the work');
+    const first = testTool.rejectionOf(
+      db.transaction(async () => {
+        await gate.promise;
+        throw own;
+      }),
+    );
+    const late = await testTool.rejectionOf(db.transaction(() => Promise.resolve()));
+    assert.ok(late instanceof SqlTimeoutError);
+    testMatch.like(late.params, { op: 'acquire', acquireTimeoutMs: 30 });
+    gate.resolve(undefined);
+    assert.equal(await first, own);
+    assert.equal(await db.transaction(() => Promise.resolve('next')), 'next');
+  });
+
+  test('[sql-t516] a pool of one connection has none to leave, and work that outlives its transaction waits like any other', async () => {
+    const db = FakeDatabase.create().configure(FILE).attach();
+    db.poolMax = 1;
+    db.acquireMs = 30;
+    await db.connect();
+    assert.equal(await db.transaction(() => Promise.resolve('alone')), 'alone');
+
+    db.poolMax = 2;
+    const ended = Promise.withResolvers<undefined>();
+    const later: Promise<unknown>[] = [];
+    await db.transaction(() => {
+      later.push(
+        testTool.rejectionOf(
+          db.outsideTransaction(async () => {
+            await ended.promise;
+            return db.transaction(() => Promise.resolve());
+          }),
+        ),
+      );
+      return Promise.resolve();
+    });
+    const gate = Promise.withResolvers<undefined>();
+    const holder = db.transaction(() => gate.promise);
+    ended.resolve(undefined);
+    assert.ok((await later[0]) instanceof SqlTimeoutError);
+    gate.resolve(undefined);
+    await holder;
+  });
+
   test('[sql-t509] a deadlock that took the savepoint with it is what the caller hears, and retries repeats', async () => {
     const db = FakeDatabase.create().configure(FILE).attach();
     await db.connect();

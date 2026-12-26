@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { inspect } from 'node:util';
 import { dirname, join } from 'node:path';
 import {
   config,
@@ -182,6 +183,42 @@ describe('migrations', () => {
     assert.equal(error.code, 'leyyo.migrate.changed-checksum');
     assert.equal(error.params['version'], 1);
     testMatch.same(await tablesOf(db), ['one']);
+  });
+
+  test('[sql-t518] a failing statement is logged by its number, its line and its text with the literals masked; no line holds the secret', async () => {
+    await sqlite();
+    write(
+      'migrations/sqlite/main/V1__users.sql',
+      "CREATE TABLE users (id integer, secret text);\n\nINSERT INTO missing VALUES (1, 'hunter2-secret');\n",
+    );
+    const calls: unknown[][] = [];
+    for (const level of ['error', 'warn', 'info', 'debug'] as const) {
+      vi.spyOn(
+        Logger.prototype as unknown as Record<string, unknown>,
+        level,
+        'get',
+      ).mockReturnValue((...args: unknown[]) => calls.push([level, ...args]));
+    }
+    await assert.rejects(sqlMigrate.migrate());
+    testMatch.like(
+      calls.find((c) => c[1] === 'a statement of a step failed'),
+      [
+        'error',
+        'a statement of a step failed',
+        {
+          connection: 'main',
+          version: 1,
+          name: 'users',
+          statement: 2,
+          statements: 2,
+          line: 3,
+          text: "INSERT INTO missing VALUES (1, '***')",
+        },
+      ],
+    );
+    // The error of the driver, logged beside it by the engine, does not bring the text back.
+    assert.ok(calls.some((c) => c[1] === 'Step failed'));
+    assert.doesNotMatch(inspect(calls, { depth: 12 }), /hunter2/);
   });
 
   test('[sql-t156] a step in the history that no longer exists is a warning', async () => {

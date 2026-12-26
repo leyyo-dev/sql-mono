@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.36 (2026-12-26)
+
+sql-migrate: a failing statement is logged by its number, line and masked text (nvl-1046, sql-t518)
+
 ## 2.0.35 (2026-12-25)
 
 sql: a connection another area builds for itself is not built again by the pool when that build failed

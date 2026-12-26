@@ -90,6 +90,13 @@ migrations.define({
   step. A SQL file of several statements leaves a row of the kind `migration-open` in the history
   while it runs: the failure is logged with the number of its statement, and the next run warns that
   the step was cut short, also when the process died (sql-t480, sql-t481; 2026-12-25).
+- **A failing statement** of a SQL file is logged before the engine's `Step failed`: `a statement
+of a step failed`, with its number, the number of statements, the file (`origin`), the line it
+  starts on and its text with every string literal, dollar-quoted body and comment masked
+  (`sqlSplitter.mask` of `@leyyo/migrate`): a migration may hold a password or a personal value
+  in a literal, and a log line leaves the service (sql-t518, nvl-1046). The message of the
+  database is logged as the database wrote it, and some echo a value they could not read
+  (PostgreSQL's `invalid input syntax for type integer: "..."`).
 - **Statements.** A SQL file may hold several statements, split at the `;` that ends each, outside
   quotes, comments, PostgreSQL's dollar quotes and `BEGIN ... END` / `CASE ... END` blocks. A line
   of `GO` ends a batch on SQL Server; on Oracle a PL/SQL unit (`DECLARE`, `BEGIN`, `CREATE

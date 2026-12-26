@@ -613,11 +613,29 @@ export class SqlMigrateTarget implements MigrateTarget<SqlBase> {
       await step.run(this._db);
       return;
     }
-    const statements = sqlSplitter.split(step.text ?? '', this.tech);
+    const text = step.text ?? '';
+    const statements = sqlSplitter.split(text, this.tech);
+    let searchFrom = 0;
     for (const [index, statement] of statements.entries()) {
+      const at = text.indexOf(statement, searchFrom);
+      searchFrom = at < 0 ? searchFrom : at + statement.length;
       try {
         await this._db.execute(statement);
       } catch (e) {
+        // TypeORM prints the statement that failed (nvl-1046); this line names it by its number
+        // and its line in the file, with its literals masked: a migration may hold a password.
+        log.error('a statement of a step failed', {
+          connection: this.name,
+          driver: this.tech,
+          kind: step.kind,
+          version: step.version,
+          name: step.name,
+          origin: step.origin,
+          statement: index + 1,
+          statements: statements.length,
+          line: at < 0 ? undefined : text.slice(0, at).split('\n').length,
+          text: sqlSplitter.mask(statement, this.tech),
+        });
         if (mark !== undefined && index === 0 && !mark.isAgain) {
           // Nothing of the step is applied: it is as if it never began.
           await this._db.execute(this._unmark(mark)).catch(() => undefined);

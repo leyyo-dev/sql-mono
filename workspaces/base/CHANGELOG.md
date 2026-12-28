@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.63 (2026-12-28)
+
+texts of SqlQuotaError and the nested propagation
+
 ## 2.0.62 (2026-12-28)
 
 leyyo build and leyyo extract in place of the build chain and leyyo gen (cli-1087)

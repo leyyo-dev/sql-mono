@@ -8,7 +8,8 @@
     "SqlDeadlockError": "SQL database {{connection}} stopped the statement for a deadlock ({{op}})",
     "SqlRaisedError": "SQL database {{connection}} raised an error ({{op}})",
     "SqlQueryError": "SQL database {{connection}} could not run the statement ({{op}})",
-    "SqlDatabaseError": "SQL database {{connection}} failed ({{op}})"
+    "SqlDatabaseError": "SQL database {{connection}} failed ({{op}})",
+    "SqlQuotaError": "SQL database {{connection}} refused the statement: a limit was reached ({{op}})"
   },
   "leyyo.sql.SqlConnectionScope": {
     "process": "One client for the process",
@@ -26,6 +27,7 @@
     "supports": "Join if open",
     "mandatory": "Must be open",
     "never": "Must not be open",
-    "not-supported": "Run outside"
+    "not-supported": "Run outside",
+    "nested": "Run after a savepoint"
   }
 }

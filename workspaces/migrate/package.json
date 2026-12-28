@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/sql-migrate",
-  "version": "2.0.38",
+  "version": "2.0.39",
   "description": "Versioned migrations and seeds of the SQL connections of the Leyyo SQL base",
   "keywords": [
     "leyyo",
@@ -42,7 +42,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
+    "build": "leyyo build",
     "test": "vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
@@ -58,22 +58,22 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.317",
+    "@leyyo/core": "^2.0.321",
     "@leyyo/lock": "^2.0.4",
-    "@leyyo/migrate": "^2.0.35",
+    "@leyyo/migrate": "^2.0.37",
     "@leyyo/sql": "^2.0.59",
-    "@leyyo/util-retry": "^2.0.1"
+    "@leyyo/util-retry": "^2.0.15"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.317",
+    "@leyyo/core": "^2.0.321",
     "@leyyo/lock": "^2.0.4",
-    "@leyyo/migrate": "^2.0.35",
+    "@leyyo/migrate": "^2.0.37",
     "@leyyo/sql": "*",
     "@leyyo/sql-firebird": "*",
     "@leyyo/sql-mysql": "*",
     "@leyyo/sql-oracle": "*",
     "@leyyo/sql-postgres": "*",
     "@leyyo/sql-sqlite": "*",
-    "@leyyo/util-retry": "^2.0.1"
+    "@leyyo/util-retry": "^2.0.15"
   }
 }

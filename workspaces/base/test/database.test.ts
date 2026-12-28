@@ -5,7 +5,7 @@ import {
   ConfigLoadError,
   ConflictError,
   DeveloperError,
-  errorTexts,
+  errorI18n,
   Injectable,
   UnprocessableContentError,
   Logger,
@@ -278,7 +278,7 @@ describe('execute and errors', () => {
     const json = taken.toPublicJSON();
     assert.deepEqual(json.params, { op: 'insert' });
     assert.equal(json.message, 'SQL database rejected the statement: the key is taken (insert)');
-    assert.equal(errorTexts.localize(taken), json.message);
+    assert.equal(errorI18n.localize(taken), json.message);
   });
 
   test('[sql-t476] every error class of the package keeps the same params out of an answer', () => {

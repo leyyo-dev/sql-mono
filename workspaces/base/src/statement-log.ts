@@ -1,9 +1,10 @@
 import { logger } from '@leyyo/core';
 import type { SqlParams } from './base.ts';
 import type { SqlQueryResult } from './metrics.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** The logger of the statement lines; its level turns them on (`LOG_LEVELS_RULES`). */
-const log = logger.named('leyyo.sql.SqlStatements');
+const log = logger.named(FQN.of('SqlStatements'));
 
 /** A statement that ended, as `sqlStatementLog` writes it. */
 export interface SqlStatement {

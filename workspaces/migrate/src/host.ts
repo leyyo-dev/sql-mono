@@ -2,7 +2,7 @@ import { config, developerWarnings, Injectable, OnBootstrap, OnVerify } from '@l
 import { createStartRuns, migrateHooks } from '@leyyo/migrate';
 import { SQL_MAX_TIMER_MS, SqlHost, sqls } from '@leyyo/sql';
 import { sqlArea } from './area.ts';
-import { SqlMigrateConfig, SqlSeedConfig } from './config.ts';
+import { SqlMigrateConfig, SqlSeedConfig } from './config/migrate.config.ts';
 
 /** The steps of the start, connection by connection; nothing runs in a task. */
 const sqlStartRuns = createStartRuns({

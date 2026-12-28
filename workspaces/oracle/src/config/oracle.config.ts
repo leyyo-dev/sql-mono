@@ -9,9 +9,10 @@ import {
   type TransportInsecure,
 } from '@leyyo/core';
 import { SqlPoolConfig, type SqlServerOptions, sqlLimits } from '@leyyo/sql';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `SqlOracleConfig`, its token in `.configure(...)`. */
-export const SQL_ORACLE_CONFIG = 'leyyo.sql.oracle.SqlOracleConfig';
+export const SQL_ORACLE_CONFIG = FQN.of('SqlOracleConfig');
 
 /**
  * The options of an Oracle connection: `database` is the service name. With `connectString` (an

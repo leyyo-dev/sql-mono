@@ -1,5 +1,5 @@
 import { BaseError, ErrorDef } from '@leyyo/core';
-import { FQN } from '../namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 import { SQL_INTERNAL_PARAMS } from './internal-params.ts';
 
 /** The database code raised an error on purpose; the message is the database's. */

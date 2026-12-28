@@ -10,9 +10,10 @@ import {
   type TransportInsecure,
 } from '@leyyo/core';
 import { SqlPoolConfig, type SqlServerOptions, sqlLimits } from '@leyyo/sql';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `SqlFirebirdConfig`, its token in `.configure(...)`. */
-export const SQL_FIREBIRD_CONFIG = 'leyyo.sql.firebird.SqlFirebirdConfig';
+export const SQL_FIREBIRD_CONFIG = FQN.of('SqlFirebirdConfig');
 
 /** The options of a Firebird connection. */
 export interface SqlFirebirdOptions extends SqlServerOptions {

@@ -9,9 +9,10 @@ import {
   type TransportInsecure,
 } from '@leyyo/core';
 import { SqlPoolConfig, type SqlServerOptions, sqlLimits } from '@leyyo/sql';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `SqlMssqlConfig`, its token in `.configure(...)`. */
-export const SQL_MSSQL_CONFIG = 'leyyo.sql.mssql.SqlMssqlConfig';
+export const SQL_MSSQL_CONFIG = FQN.of('SqlMssqlConfig');
 
 /**
  * How long stopping a timed-out statement on the server may take by default (`cancelTimeoutMs`):

@@ -31,8 +31,9 @@ import { TransactionSlots } from './transaction-slots.ts';
 import { sqlHooks, type SqlHook } from './hooks.ts';
 import { sqlMetrics } from './metrics.ts';
 import { sqlStatementLog, type SqlStatement } from './statement-log.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.sql.SqlBase');
+const log = logger.named(FQN.of('SqlBase'));
 
 /**
  * The isolation levels as the SQL standard writes them (`SET TRANSACTION ISOLATION LEVEL ...`);

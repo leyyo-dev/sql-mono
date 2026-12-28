@@ -1,7 +1,8 @@
 import { Config, Field } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `SqlConfig`. */
-export const SQL_CONFIG = 'leyyo.sql.SqlConfig';
+export const SQL_CONFIG = FQN.of('SqlConfig');
 
 /**
  * The settings of every SQL connection of the process, `SQL_*`: operations force the open at start

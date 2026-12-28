@@ -1,14 +1,15 @@
 import { builtin, registry } from '@leyyo/core';
 import { kyselies, type SqlKysely } from './kysely.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** What `@InjectKysely` was given. */
 interface InjectKyselyOptions {
   readonly name?: string;
 }
 
-const injectKyselyDef = builtin('leyyo.sql.InjectKysely', () =>
+const injectKyselyDef = builtin(FQN.of('InjectKysely'), () =>
   registry.define<InjectKyselyOptions, 'accessor'>({
-    fqn: 'leyyo.sql.InjectKysely',
+    fqn: FQN.of('InjectKysely'),
     targets: ['accessor'],
     category: 'di',
     tags: ['sql', 'kysely'],

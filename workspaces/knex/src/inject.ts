@@ -1,14 +1,15 @@
 import { builtin, registry } from '@leyyo/core';
 import { knexes, type SqlKnex } from './knex.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** What `@InjectKnex` was given. */
 interface InjectKnexOptions {
   readonly name?: string;
 }
 
-const injectKnexDef = builtin('leyyo.sql.InjectKnex', () =>
+const injectKnexDef = builtin(FQN.of('InjectKnex'), () =>
   registry.define<InjectKnexOptions, 'accessor'>({
-    fqn: 'leyyo.sql.InjectKnex',
+    fqn: FQN.of('InjectKnex'),
     targets: ['accessor'],
     category: 'di',
     tags: ['sql', 'knex'],

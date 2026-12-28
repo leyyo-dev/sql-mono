@@ -1,4 +1,4 @@
-import './guard.ts';
+import './leyyo/guard.ts';
 
 export { SqlKnexHost } from './host.ts';
 export { InjectKnex } from './inject.ts';

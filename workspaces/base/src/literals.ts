@@ -4,7 +4,8 @@ import { defineLiteral } from '@leyyo/core';
 import { SqlConnectionScopeItems } from './sql-connection-scope.ts';
 import { SqlIsolationItems } from './sql-isolation.ts';
 import { SqlPropagationItems } from './sql-propagation.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-defineLiteral(SqlConnectionScopeItems, 'leyyo.sql.SqlConnectionScope');
-defineLiteral(SqlIsolationItems, 'leyyo.sql.SqlIsolation');
-defineLiteral(SqlPropagationItems, 'leyyo.sql.SqlPropagation');
+defineLiteral(SqlConnectionScopeItems, FQN.of('SqlConnectionScope'));
+defineLiteral(SqlIsolationItems, FQN.of('SqlIsolation'));
+defineLiteral(SqlPropagationItems, FQN.of('SqlPropagation'));

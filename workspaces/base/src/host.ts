@@ -15,8 +15,9 @@ import { SqlUnavailableError } from './errors/sql-unavailable.error.ts';
 import { sqls } from './pool.ts';
 import { SQL_TIMEOUT_DEFAULTS } from './timeouts.ts';
 import type { SqlBase } from './base.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.sql.SqlHost');
+const log = logger.named(FQN.of('SqlHost'));
 /** The watch of the pool (`@leyyo/core`): tells of a late attach and keeps the work it began. */
 const watch = sqls.$leyyo.watch;
 

@@ -16,6 +16,7 @@ import { SQL_DEFAULT_NAME, type SqlBase, type SqlSettings, type SqlUniques } fro
 import type { SqlHook } from './hooks.ts';
 import { sqls } from './pool.ts';
 import type { SqlConnectionScope } from './sql-connection-scope.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 // The pool with the methods the package uses itself.
 
@@ -124,7 +125,7 @@ export interface SqlFileOptions {
  * Its FQN lets the data-source hooks find it by the field's type, so the pool's values reach
  * their `fields` (an object no class describes is left out there).
  */
-@Fqn('leyyo.sql.SqlPoolConfig')
+@Fqn(FQN)
 export class SqlPoolConfig implements SqlPoolOptions {
   /** The fewest connections kept open. */
   @Field('leyyo.core.Integer | undefined')

@@ -1,10 +1,11 @@
 import { Config, Field } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `SqlMigrateConfig`. */
-export const SQL_MIGRATE_CONFIG = 'leyyo.sql.migrate.SqlMigrateConfig';
+export const SQL_MIGRATE_CONFIG = FQN.of('SqlMigrateConfig');
 
 /** The FQN of `SqlSeedConfig`. */
-export const SQL_SEED_CONFIG = 'leyyo.sql.migrate.SqlSeedConfig';
+export const SQL_SEED_CONFIG = FQN.of('SqlSeedConfig');
 
 /** Whether the migrations run when the application starts, `SQL_MIGRATE_*`. */
 @Config(SQL_MIGRATE_CONFIG, { prefix: 'SQL_MIGRATE' })

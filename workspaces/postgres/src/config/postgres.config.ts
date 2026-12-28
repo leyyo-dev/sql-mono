@@ -10,9 +10,10 @@ import {
   type TransportInsecure,
 } from '@leyyo/core';
 import { SqlPoolConfig, type SqlServerOptions, sqlLimits } from '@leyyo/sql';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `SqlPostgresConfig`, its token in `.configure(...)`. */
-export const SQL_POSTGRES_CONFIG = 'leyyo.sql.postgres.SqlPostgresConfig';
+export const SQL_POSTGRES_CONFIG = FQN.of('SqlPostgresConfig');
 
 /** The options of a PostgreSQL connection. */
 export interface SqlPostgresOptions extends SqlServerOptions {

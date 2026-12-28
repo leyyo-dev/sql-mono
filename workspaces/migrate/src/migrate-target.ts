@@ -17,7 +17,7 @@ import {
   type MigrateTarget,
 } from '@leyyo/migrate';
 import { retryTool } from '@leyyo/util-retry';
-import { SqlMigrateConfig } from './config.ts';
+import { SqlMigrateConfig } from './config/migrate.config.ts';
 
 const log = logger.named('leyyo.sql.SqlMigrateTarget');
 

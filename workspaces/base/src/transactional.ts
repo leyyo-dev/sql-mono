@@ -3,6 +3,7 @@ import type { SqlTransactionOptions } from './base.ts';
 import { sqls } from './pool.ts';
 import type { SqlPropagation } from './sql-propagation.ts';
 import { sqlTransactionScope } from './sql-transaction-scope.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** The options of `@Transactional`. */
 export interface TransactionalOptions extends Omit<SqlTransactionOptions, 'signal'> {
@@ -13,7 +14,7 @@ export interface TransactionalOptions extends Omit<SqlTransactionOptions, 'signa
 }
 
 const transactionalDef = defineMethodInterceptor<TransactionalOptions | undefined>({
-  fqn: 'leyyo.sql.Transactional',
+  fqn: FQN.of('Transactional'),
   around: async (call, next) => {
     const { database = 'main', propagation = 'required', ...options } = call.options ?? {};
     const where = `${call.cls.name}.${call.member}`;

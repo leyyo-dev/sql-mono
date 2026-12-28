@@ -67,7 +67,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
   every data source (`sourceHooks` of core) or the connection's own may be there without the
   area's; `sourceHookTool` decides and builds nothing when no hook would take the event. Tests
   that use `sourceHooks` reset it with `sourceHooks.$testReset()`.
-- Every package registers itself with `packageGuard` in `src/guard.ts`, the first import of its
+- Every package registers itself with `packageGuard` in `src/leyyo/guard.ts`, the first import of its
   `index.ts`, with `import.meta.url`: `attachGuard` and the `where` of developer errors know the
   package's frames only then, so a connection created or attached by another package's code is
   refused. A connection a virtual layer builds for itself (`build()`, outside `sqls`) is no attach:

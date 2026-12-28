@@ -1,8 +1,9 @@
 import { Config, Field, Fqn, Sealed } from '@leyyo/core';
 import { sqlLimits, type SqlFileOptions } from '@leyyo/sql';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `SqlSqliteConfig`, its token in `.configure(...)`. */
-export const SQL_SQLITE_CONFIG = 'leyyo.sql.sqlite.SqlSqliteConfig';
+export const SQL_SQLITE_CONFIG = FQN.of('SqlSqliteConfig');
 
 /** The options of a SQLite connection. */
 export interface SqlSqliteOptions extends SqlFileOptions {
@@ -30,7 +31,7 @@ export interface SqlSqliteSecondLibrary {
 }
 
 /** `secondLibrary` as a part of the config: `SQL_SQLITE_SECOND_LIBRARY_REASON`. */
-@Fqn('leyyo.sql.sqlite.SqlSqliteSecondLibraryConfig')
+@Fqn(FQN)
 export class SqlSqliteSecondLibraryConfig implements SqlSqliteSecondLibrary {
   /** `SQL_SQLITE_SECOND_LIBRARY_REASON`: why a second copy of SQLite may read the file. */
   @Field('leyyo.core.PlainText | undefined')

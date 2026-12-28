@@ -1,6 +1,7 @@
 import { builtin, connections, registry } from '@leyyo/core';
 import type { SqlBase } from './base.ts';
 import { sqls, type SqlBaseClass } from './pool.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** What `@InjectSql` was given. */
 interface InjectSqlOptions {
@@ -8,9 +9,9 @@ interface InjectSqlOptions {
   readonly name?: string;
 }
 
-const injectSqlDef = builtin('leyyo.sql.InjectSql', () =>
+const injectSqlDef = builtin(FQN.of('InjectSql'), () =>
   registry.define<InjectSqlOptions, 'accessor'>({
-    fqn: 'leyyo.sql.InjectSql',
+    fqn: FQN.of('InjectSql'),
     targets: ['accessor'],
     category: 'di',
     tags: ['sql'],

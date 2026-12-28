@@ -1,4 +1,4 @@
-import './guard.ts';
+import './leyyo/guard.ts';
 
 export { SqlKyselyHost } from './host.ts';
 export { InjectKysely } from './inject.ts';

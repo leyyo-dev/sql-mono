@@ -9,9 +9,10 @@ import {
   type TransportInsecure,
 } from '@leyyo/core';
 import { SqlPoolConfig, type SqlServerOptions, sqlLimits } from '@leyyo/sql';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `SqlMysqlConfig`, its token in `.configure(...)`. */
-export const SQL_MYSQL_CONFIG = 'leyyo.sql.mysql.SqlMysqlConfig';
+export const SQL_MYSQL_CONFIG = FQN.of('SqlMysqlConfig');
 
 /**
  * How long stopping a timed-out statement on the server may take by default

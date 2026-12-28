@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.38 (2026-12-28)
+
+the leyyo files stand in src/leyyo/ and names are FQN.of (fil.2); the system files are the ones every repository shares (tol.3.1); every lint rule of leyyo is on
+
 ## 2.0.37 (2026-12-27)
 
 sql-migrate: SQL_MIGRATE_IS_ALL_OR_NOTHING, a failing migration takes back the migrations of its run (nvl-1046, sql-t519 to sql-t521)

@@ -11,9 +11,10 @@ import {
 import type { SqlBase } from './base.ts';
 import { sqls } from './pool.ts';
 import { sqlBuildScope } from './setup.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const connectionsLog = logger.named('leyyo.sql.SqlLayerConnections');
-const poolLog = logger.named('leyyo.sql.SqlLayerPool');
+const connectionsLog = logger.named(FQN.of('SqlLayerConnections'));
+const poolLog = logger.named(FQN.of('SqlLayerPool'));
 
 /** The name of a layer item created without one. */
 const DEFAULT_NAME = 'main';

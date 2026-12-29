@@ -14,6 +14,8 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+_A common SQL access layer and adapters for relational databases._
+
 🟩 leyyo
 🟩 monorepo
 

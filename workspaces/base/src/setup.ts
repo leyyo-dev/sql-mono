@@ -30,7 +30,7 @@ export interface SqlPoolOptions {
   readonly idleTimeoutMs?: number | undefined;
   /**
    * How long a caller waits for a free connection when all are held; then `SqlTimeoutError`.
-   * 10 s by default (`SQL_TIMEOUT_DEFAULTS.acquireMs`); `0` waits as long as it takes.
+   * 15 s by default (`SQL_TIMEOUT_DEFAULTS.acquireMs`); `0` waits as long as it takes.
    */
   readonly acquireTimeoutMs?: number | undefined;
 }

@@ -75,7 +75,9 @@ class ReportService {
   a bounded close (8 s) that never holds the process.
 - The driver is the only package that installs its library, so one copy runs per process.
 - `connectionScope` (`process`, `request`) is in the options already, so a driver that opens a
-  client per request on an edge runtime comes later without changing the API.
+  client per request on an edge runtime comes later without changing the API. `request` is only
+  reserved today: every driver runs `process` only and refuses it at attach
+  (`leyyo.sql.unsupported-scope`).
 
 **sql-u13**
 

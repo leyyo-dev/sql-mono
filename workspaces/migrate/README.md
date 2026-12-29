@@ -49,6 +49,19 @@ the engine every data source area shares (its order, history, checksums, selecti
 `leyyo.migrate.*` errors); this package gives the SQL files, the history table, the locks and the
 transactions.
 
+## What it leaves out, on purpose
+
+Following Flyway means three things an ORM's migration tool has are not here. The steps are SQL
+against `@leyyo/sql`, which has no model of the tables, so there is nothing to compare a database
+with. TypeORM, the usual choice under NestJS, has all three (`migration:generate`,
+`migration:generate --check`, `migration:revert`), so a team coming from it gives them up:
+
+| Not here                       | Why                                 | What a team does instead                                                                                                                                                                                                                                       |
+| ------------------------------ | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a generator of migrations      | no model to diff with the database  | writes each step by hand; `leyyo generate migration` names the next file of the connection                                                                                                                                                                     |
+| a drift check for CI           | no model to compare the schema with | relies on what the history checks: a SQL file changed after it ran is a developer error, `--dry-run` lists the pending steps, the check at start warns when the history is ahead. A statement changed without its step is found by the first call that runs it |
+| `down` steps and a revert task | forward only: each step runs once   | writes a new step that fixes forward, reviewed and run in every environment like any other                                                                                                                                                                     |
+
 ## Steps
 
 SQL files live in the application's assets, by the connection's type and name, so a project with

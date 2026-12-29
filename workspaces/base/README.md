@@ -77,16 +77,16 @@ its keys. A connection named other than `main` reads `SQL_{DRIVER}_{NAME}_*` fro
 driver makes for the name. Never pass `config.get(...)` to `.configure(...)`: the config is loaded
 after `.attach()`.
 
-| Member                                      | What it does                                                                           |
-| ------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `execute(sql, params?)`                     | one statement, parameters as the database writes them; `{ rows, affected, insertId? }` |
-| `transaction(work, options?)`               | the statements of `work` committed together, or rolled back together                   |
-| `stream(sql, params?)`                      | the rows of a select as they come (`for await`)                                        |
-| `batch(sql, paramSets)`                     | one statement for many parameter sets, all or none; `{ affected }`                     |
-| `native`                                    | the library's client (a pool), once the connection is open                             |
-| `connectionScope`                           | `process` or `request`: how long the client lives (see below)                          |
-| `mapError(e, op?)`                          | turns an error of `native` into the classes below                                      |
-| `sqls.get(name?)`, `sqls.get(Class, name?)` | the connection of a name (`main` without one), typed by its class                      |
+| Member                                      | What it does                                                                                                                |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `execute(sql, params?)`                     | one statement, parameters as the database writes them; `{ rows, affected, insertId? }`                                      |
+| `transaction(work, options?)`               | the statements of `work` committed together, or rolled back together                                                        |
+| `stream(sql, params?)`                      | the rows of a select as they come (`for await`)                                                                             |
+| `batch(sql, paramSets)`                     | one statement for many parameter sets, all or none; `{ affected }`                                                          |
+| `native`                                    | the library's client (a pool), once the connection is open                                                                  |
+| `connectionScope`                           | `process` (the default) or `request`: how long the client lives; `request` is reserved, every driver refuses it (see below) |
+| `mapError(e, op?)`                          | turns an error of `native` into the classes below                                                                           |
+| `sqls.get(name?)`, `sqls.get(Class, name?)` | the connection of a name (`main` without one), typed by its class                                                           |
 
 Errors: `SqlUnavailableError` (503), `SqlTimeoutError` (504: a statement timeout, a lock or a
 busy file waited for too long, no free connection of the pool in time, a stream whose reader stopped

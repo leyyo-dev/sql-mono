@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.41 (2026-12-29)
+
+docs: the pool waits 15 s for a connection, the request scope is reserved, what the migrations leave out on purpose
+
 ## 2.0.40 (2026-12-28)
 
 texts of SqlQuotaError and the nested propagation

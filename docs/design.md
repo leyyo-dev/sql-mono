@@ -115,7 +115,7 @@ interface SqlServerOptions {
   statementTimeoutMs?: number; // 5 min
   streamIdleTimeoutMs?: number; // 60 s
   ssl?: boolean; // the details go to `.native(...)`
-  connectionScope?: 'process' | 'request'; // 'process'; also on SqlFileOptions
+  connectionScope?: 'process' | 'request'; // 'process'; 'request' is reserved, every driver refuses it; also on SqlFileOptions
 }
 
 interface SqlFileOptions {
@@ -268,7 +268,7 @@ Each driver has a mapper from its library's errors to these classes; the origina
   database down, so it never marks the connection down.
 - Default timeouts (2026-11-15, the user): generous ceilings that only stop waiting forever and
   never cut normal work short, each configurable (a field with its unit) and `0` turns it off:
-  connect 10 s, a free connection of the pool 10 s, a statement 5 min, a stream whose reader takes
+  connect 10 s, a free connection of the pool 15 s, a statement 5 min, a stream whose reader takes
   no row 60 s, a SQLite statement waiting for its one connection 60 s (`SQL_TIMEOUT_DEFAULTS`).
 - The busy timeout of a SQLite file (2026-12-24, by proposal, scheduler-375; not by the user yet):
   `busyTimeoutMs` of `SqlSqliteOptions` (`SQL_SQLITE_BUSY_TIMEOUT_MS`), 5 s by default, passed as
@@ -513,6 +513,20 @@ top of the connections (`workspaces/migrate`), never inside a driver.
   `migrations.define({ connection: 'main', version: 2, name: 'fill-totals', up: (db) => ... })`.
   Both kinds run in one order, by version; a version given twice is a developer error.
 - **Forward only.** No down steps; a mistake is fixed by a new step.
+- **What Flyway's model leaves out (written down 2026-12-29).** The steps are SQL against
+  `@leyyo/sql`, which has no model of the tables (ORMs are not here, see the scope above), so there
+  is nothing to compare a database with. Three things follow, each a decision, and each something
+  TypeORM under NestJS has (`migration:generate`, `migration:generate --check`,
+  `migration:revert`; the `migration` topic of leyyo/vs-nest-mono measures them):
+  - **No generator.** Every step is written by hand; `leyyo generate migration` only names the
+    next file of the connection. A team coming from TypeORM loses the generated first draft.
+  - **No drift check.** Nothing fails a CI job because the code and the schema differ. What is
+    checked is the history: a SQL file changed after it ran is a developer error, `--dry-run`
+    lists the pending steps, and the check at start warns when the history is ahead of the code.
+    A statement changed without its step is found by the first call that runs it.
+  - **No going back.** No `down` and no task that reverts; the team writes a new step that
+    fixes forward, reviewed and run in every environment like any other. Where the database rolls
+    back DDL, a failing step leaves nothing behind (Transactions, below).
 - **History.** A table `leyyo_migrations` on each connection: version, name, kind (`migration` or
   `seed`), checksum (SHA-256 of a SQL file), applied at, duration. A SQL file whose checksum
   changed after it ran is a developer error (Flyway's validate); a step in the history that no
